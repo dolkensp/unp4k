@@ -38,7 +38,7 @@ namespace unp4k.fs.Fuse
 			foreach (var op in Enum.GetValues<Op>().Where(o => o != Op.Count))
 			{
 				var calls = Interlocked.Read(ref Calls[(Int32)op]);
-				var ms = Stopwatch.GetElapsedTime(0, Interlocked.Read(ref Ticks[(Int32)op])).TotalMilliseconds;
+				var ms = Interlocked.Read(ref Ticks[(Int32)op]) * 1000.0 / Stopwatch.Frequency;
 				Console.Error.WriteLine($"[FUSE] {op,-12} {calls,10} {ms,12:F0} {(calls == 0 ? 0 : ms / calls),9:F2}");
 			}
 		}
