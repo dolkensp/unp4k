@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Reflection;
 using System.Runtime.InteropServices;
 
@@ -222,6 +222,9 @@ namespace unp4k.fs.Fuse
 
 		[DllImport(LibraryName, EntryPoint = "fuse_loop")]
 		internal static extern Int32 Loop(IntPtr fuse);
+
+		[DllImport(LibraryName, EntryPoint = "fuse_loop_mt")]
+		internal static extern Int32 LoopMt(IntPtr fuse);
 
 		[DllImport(LibraryName, EntryPoint = "fuse_exit")]
 		internal static extern void Exit(IntPtr fuse);

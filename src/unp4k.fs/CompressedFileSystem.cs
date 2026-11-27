@@ -36,13 +36,20 @@ namespace unp4k.fs
 					{
 						if (System.IO.Path.GetExtension(segment).Equals(".dcb", StringComparison.InvariantCultureIgnoreCase))
 						{
-							using var bufferedStream = new MemoryStream();
-							using var s = p4k.GetInputStream(entry);
-							s.CopyTo(bufferedStream);
-						
+							// The buffer must outlive this method: records are generated from it on demand
+							var bufferedStream = new MemoryStream();
+							using (var s = p4k.GetInputStream(entry))
+							{
+								s.CopyTo(bufferedStream);
+							}
+
+							var buffer = bufferedStream.GetBuffer();
+							var length = (Int32)bufferedStream.Length;
+
 							// It's a DataForge file
 							var df = new DataForge(bufferedStream);
-							var dfRoot = DataForgeFileSystem.BuildFileTree(df) as VirtualDirectoryNode;
+							var readers = DataForgeFileSystem.CreateReaderPool(df, () => df.CreateReader(new MemoryStream(buffer, 0, length, writable: false)));
+							var dfRoot = DataForgeFileSystem.BuildFileTree(df, readers) as VirtualDirectoryNode;
 								
 							foreach (var child in dfRoot.Children)
 							{

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -12,7 +12,7 @@ namespace unp4k.fs.Fuse
 	internal sealed unsafe class FuseFileSystem : IDisposable
 	{
 		// libfuse callbacks are static (UnmanagedCallersOnly), so the active filesystem lives here.
-		// Only one mount per process is supported.
+		// Only one mount per process is supported. Callbacks run concurrently (fuse_loop_mt).
 		private static VirtualFileSystem _vfs;
 		private static UInt32 _uid;
 		private static UInt32 _gid;
@@ -90,7 +90,7 @@ namespace unp4k.fs.Fuse
 				throw new InvalidOperationException("fuse_new failed");
 
 			var fuse = this._fuse;
-			this._loopThread = new Thread(() => FuseNative.Loop(fuse))
+			this._loopThread = new Thread(() => FuseNative.LoopMt(fuse))
 			{
 				IsBackground = true,
 				Name = "FUSE loop",
@@ -113,6 +113,8 @@ namespace unp4k.fs.Fuse
 			if (this._channel != IntPtr.Zero) FuseNative.Unmount(this._mountPoint, this._channel);
 
 			this._loopThread?.Join(TimeSpan.FromSeconds(10));
+
+			FuseStats.Print();
 
 			if (this._fuse != IntPtr.Zero) FuseNative.Destroy(this._fuse);
 
@@ -144,6 +146,7 @@ namespace unp4k.fs.Fuse
 		[UnmanagedCallersOnly]
 		private static Int32 GetAttr(Byte* pathPtr, FuseNative.Stat* st)
 		{
+			using var _ = FuseStats.Track(FuseStats.Op.GetAttr);
 			try
 			{
 				*st = default;
@@ -181,6 +184,7 @@ namespace unp4k.fs.Fuse
 		[UnmanagedCallersOnly]
 		private static Int32 Open(Byte* pathPtr, FuseNative.FileInfo* fi)
 		{
+			using var _ = FuseStats.Track(FuseStats.Op.Open);
 			try
 			{
 				if ((fi->flags & FuseNative.O_ACCMODE) != 0) return -FuseNative.EROFS;
@@ -200,6 +204,7 @@ namespace unp4k.fs.Fuse
 		[UnmanagedCallersOnly]
 		private static Int32 Read(Byte* pathPtr, Byte* buffer, UIntPtr size, Int64 offset, FuseNative.FileInfo* fi)
 		{
+			using var _ = FuseStats.Track(FuseStats.Op.Read);
 			try
 			{
 				var file = _vfs.GetFileNode(GetPath(pathPtr).Trim('/'));
@@ -225,6 +230,7 @@ namespace unp4k.fs.Fuse
 		[UnmanagedCallersOnly]
 		private static Int32 OpenDir(Byte* pathPtr, FuseNative.FileInfo* fi)
 		{
+			using var _ = FuseStats.Track(FuseStats.Op.OpenDir);
 			try
 			{
 				return _vfs.GetDirectoryNode(GetPath(pathPtr).Trim('/')) != null ? 0 : -FuseNative.ENOENT;
@@ -239,10 +245,14 @@ namespace unp4k.fs.Fuse
 		[UnmanagedCallersOnly]
 		private static Int32 ReadDir(Byte* pathPtr, IntPtr buf, delegate* unmanaged<IntPtr, Byte*, FuseNative.Stat*, Int64, Int32> filler, Int64 offset, FuseNative.FileInfo* fi)
 		{
+			using var _ = FuseStats.Track(FuseStats.Op.ReadDir);
 			try
 			{
 				var directory = _vfs.GetDirectoryNode(GetPath(pathPtr).Trim('/'));
 				if (directory == null) return -FuseNative.ENOENT;
+
+				// A listing is usually followed by a stat of every entry, so start generating sizes now
+				_vfs.Prefetch(directory);
 
 				AddEntry(buf, filler, ".");
 				AddEntry(buf, filler, "..");
@@ -277,6 +287,7 @@ namespace unp4k.fs.Fuse
 		[UnmanagedCallersOnly]
 		private static Int32 StatFs(Byte* pathPtr, FuseNative.StatVfs* st)
 		{
+			using var _ = FuseStats.Track(FuseStats.Op.StatFs);
 			*st = default;
 
 			const UInt32 blockSize = 4096;

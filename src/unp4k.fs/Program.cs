@@ -4,6 +4,7 @@ using ICSharpCode.SharpZipLib.Zip;
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using unforge;
 using unp4k.fs.Fuse;
@@ -27,7 +28,7 @@ namespace unp4k.fs
 			{
 				Console.WriteLine($"Creating virtual filesystem from {filePath}...");
 
-				var vfs = GetFileSystem(filePath);
+				using var vfs = GetFileSystem(filePath);
 
 				if (Path.GetFullPath(workspaceDirectory) == Path.GetPathRoot(workspaceDirectory))
 				{
@@ -63,12 +64,21 @@ namespace unp4k.fs
 
 				using var mount = MountFileSystem(vfs, workspaceDirectory);
 
-				Console.CancelKeyPress += (object sender, ConsoleCancelEventArgs e) =>
+				vfs.Start(DataForgeFileSystem.PrefetchWorkers, backgroundIndexing: true);
+
+				// Unmount before the process dies (Ctrl-C, terminal closed, kill), otherwise the mount point is left stale.
+				// The process then terminates as it normally would for that signal.
+				void Shutdown(PosixSignalContext context)
 				{
-					// Unmount before the process dies, otherwise the mount point is left stale.
 					mount.Dispose();
+					vfs.Dispose();
 					if (cleanupWorkspaceDirectory) TryDeleteDirectory(workspaceDirectory);
-				};
+				}
+
+				using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, Shutdown);
+				using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Shutdown);
+				using var sighup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Shutdown);
+				using var sigquit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, Shutdown);
 
 				{
 					// TODO: Put a menu system here for unmounting, remounting, etc.
@@ -86,6 +96,9 @@ namespace unp4k.fs
 						Console.WriteLine($"1: Adjust Max Reference Depth ({DataForge.MaxReferenceDepth})");
 						Console.WriteLine($"2: Adjust Max Pointer Depth   ({DataForge.MaxPointerDepth})");
 						Console.WriteLine($"3: Adjust Max Nodes           ({DataForge.MaxNodes})");
+						Console.Write(blank);
+						var (known, total) = vfs.IndexProgress;
+						Console.WriteLine(total == 0 ? "" : $"Record sizes indexed: {known:N0} / {total:N0} (press any other key to refresh)");
 						Console.Write(blank);
 						Console.WriteLine("Q / ESC: Quit");
 						var position = Console.GetCursorPosition();
@@ -225,7 +238,7 @@ namespace unp4k.fs
 
 				var rootNode = CompressedFileSystem.BuildFileTree(p4k);
 
-				return new VirtualFileSystem(rootNode)
+				return new VirtualFileSystem(rootNode, filePath)
 				{
 					VolumeLabel = "Star Citizen",
 					FileSystemName = "P4K Compressed Archive",
@@ -242,9 +255,10 @@ namespace unp4k.fs
 
 				Console.WriteLine("DataForge file loaded. Creating virtual filesystem...");
 
-				var rootNode = DataForgeFileSystem.BuildFileTree(df);
+				var readers = DataForgeFileSystem.CreateReaderPool(df, df.CreateReader);
+				var rootNode = DataForgeFileSystem.BuildFileTree(df, readers);
 
-				return new VirtualFileSystem(rootNode)
+				return new VirtualFileSystem(rootNode, filePath)
 				{
 					VolumeLabel = "Star Citizen",
 					FileSystemName = $"DataForge {df.FileVersion}",

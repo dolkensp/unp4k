@@ -7,7 +7,21 @@ namespace unp4k.fs
 {
 	internal class DataForgeFileSystem : VirtualDirectoryNode
 	{
-		public static VirtualNode BuildFileTree(DataForge dataForge)
+		/// <summary>Background workers generating DataForge records in parallel.</summary>
+		public static Int32 PrefetchWorkers { get; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
+
+		/// <summary>
+		/// A pool with a reader per prefetch worker, plus headroom so on-demand reads don't queue behind prefetching.
+		/// Extra readers come from <see cref="DataForge.CreateReader()"/>, which shares the parsed tables.
+		/// </summary>
+		public static ObjectPool<DataForge> CreateReaderPool(DataForge primary, Func<DataForge> factory) =>
+			new ObjectPool<DataForge>(PrefetchWorkers + 2, factory, primary);
+
+		/// <summary>
+		/// Builds the record tree. Content is generated with readers rented from <paramref name="readers"/>,
+		/// since a DataForge reader can only produce one record at a time.
+		/// </summary>
+		public static VirtualNode BuildFileTree(DataForge dataForge, ObjectPool<DataForge> readers)
 		{
 			var root = new DataForgeFileSystem { Path = String.Empty };
 			var paths = dataForge.PathToRecordMap.Keys;
@@ -26,14 +40,24 @@ namespace unp4k.fs
 						currentNode.Children[segment] = new VirtualFileNode
 						{
 							Path = path,
+							IsGenerated = true,
 
 							GetContent = () =>
 							{
-								using (var ms = new MemoryStream())
-								{
-									dataForge.WriteRecordsByPath(path, ms);
+								var reader = readers.Rent();
 
-									return ms.ToArray();
+								try
+								{
+									using (var ms = new MemoryStream())
+									{
+										reader.WriteRecordsByPath(path, ms);
+
+										return ms.ToArray();
+									}
+								}
+								finally
+								{
+									readers.Return(reader);
 								}
 							}
 						};

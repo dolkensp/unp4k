@@ -1,0 +1,137 @@
+using System;
+using System.Collections.Concurrent;
+using System.IO;
+using System.Security.Cryptography;
+using System.Text;
+using System.Threading;
+using unforge;
+
+namespace unp4k.fs
+{
+	/// <summary>
+	/// Persists the lengths of generated files across mounts, so directory listings don't have to regenerate content.
+	/// The cache file is keyed on the source file's identity, the DataForge output settings, and the unforge build,
+	/// so a patched game file, changed settings, or a new converter all start from an empty cache.
+	/// </summary>
+	internal sealed class SizeCache
+	{
+		private const Int32 FormatVersion = 1;
+
+		private readonly ConcurrentDictionary<String, Int64> _sizes = new(StringComparer.OrdinalIgnoreCase);
+		private readonly String _cacheFile;
+		private readonly Object _saveLock = new();
+		private Int32 _dirty;
+
+		private SizeCache(String cacheFile)
+		{
+			this._cacheFile = cacheFile;
+		}
+
+		public Int32 Count => this._sizes.Count;
+
+		public static SizeCache Open(String sourcePath)
+		{
+			var cache = new SizeCache(GetCacheFile(sourcePath));
+			cache.Load();
+			return cache;
+		}
+
+		/// <summary>An in-memory cache that never touches disk.</summary>
+		public static SizeCache InMemory() => new SizeCache(null);
+
+		public Boolean TryGet(String path, out Int64 length) => this._sizes.TryGetValue(path, out length);
+
+		public void Set(String path, Int64 length)
+		{
+			this._sizes[path] = length;
+			Volatile.Write(ref this._dirty, 1);
+		}
+
+		public void Save()
+		{
+			if (this._cacheFile == null || Interlocked.Exchange(ref this._dirty, 0) == 0) return;
+
+			lock (this._saveLock)
+			{
+				try
+				{
+					Directory.CreateDirectory(Path.GetDirectoryName(this._cacheFile));
+
+					var tempFile = this._cacheFile + ".tmp";
+
+					using (var writer = new BinaryWriter(File.Create(tempFile), Encoding.UTF8))
+					{
+						var snapshot = this._sizes.ToArray();
+
+						writer.Write(FormatVersion);
+						writer.Write(snapshot.Length);
+
+						foreach (var (path, length) in snapshot)
+						{
+							writer.Write(path);
+							writer.Write(length);
+						}
+					}
+
+					File.Move(tempFile, this._cacheFile, overwrite: true);
+				}
+				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+				{
+					Volatile.Write(ref this._dirty, 1);
+					Console.Error.WriteLine($"Unable to save size cache {this._cacheFile}: {ex.Message}");
+				}
+			}
+		}
+
+		private void Load()
+		{
+			if (this._cacheFile == null || !File.Exists(this._cacheFile)) return;
+
+			try
+			{
+				using var reader = new BinaryReader(File.OpenRead(this._cacheFile), Encoding.UTF8);
+
+				if (reader.ReadInt32() != FormatVersion) return;
+
+				var count = reader.ReadInt32();
+
+				for (var i = 0; i < count; i++)
+				{
+					var path = reader.ReadString();
+					this._sizes[path] = reader.ReadInt64();
+				}
+			}
+			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EndOfStreamException)
+			{
+				// A truncated or unreadable cache is just a cold cache
+				this._sizes.Clear();
+			}
+		}
+
+		private static String GetCacheFile(String sourcePath)
+		{
+			var info = new FileInfo(sourcePath);
+
+			var key = String.Join("|",
+				info.FullName,
+				info.Length,
+				info.LastWriteTimeUtc.Ticks,
+				DataForge.MaxReferenceDepth,
+				DataForge.MaxPointerDepth,
+				DataForge.MaxNodes,
+				typeof(DataForge).Assembly.ManifestModule.ModuleVersionId);
+
+			var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..32].ToLowerInvariant();
+
+			return Path.Combine(GetCacheRoot(), "sizes", $"{Path.GetFileName(sourcePath)}.{hash}.bin");
+		}
+
+		private static String GetCacheRoot()
+		{
+			if (OperatingSystem.IsMacOS())
+				return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), "Library", "Caches", "unp4k");
+
+			return Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "unp4k", "cache");
+		}
+	}
+}
