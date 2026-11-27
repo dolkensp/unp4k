@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.IO;
 using System.Security.Cryptography;
@@ -19,19 +19,22 @@ namespace unp4k.fs
 
 		private readonly ConcurrentDictionary<String, Int64> _sizes = new(StringComparer.OrdinalIgnoreCase);
 		private readonly String _cacheFile;
+		private readonly String _stalePattern;
 		private readonly Object _saveLock = new();
 		private Int32 _dirty;
 
-		private SizeCache(String cacheFile)
+		private SizeCache(String cacheFile, String stalePattern = null)
 		{
 			this._cacheFile = cacheFile;
+			this._stalePattern = stalePattern;
 		}
 
 		public Int32 Count => this._sizes.Count;
 
 		public static SizeCache Open(String sourcePath)
 		{
-			var cache = new SizeCache(GetCacheFile(sourcePath));
+			var (cacheFile, stalePattern) = GetCacheFile(sourcePath);
+			var cache = new SizeCache(cacheFile, stalePattern);
 			cache.Load();
 			return cache;
 		}
@@ -74,12 +77,28 @@ namespace unp4k.fs
 					}
 
 					File.Move(tempFile, this._cacheFile, overwrite: true);
+					this.DeleteStaleCaches();
 				}
 				catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 				{
 					Volatile.Write(ref this._dirty, 1);
 					Console.Error.WriteLine($"Unable to save size cache {this._cacheFile}: {ex.Message}");
 				}
+			}
+		}
+
+		/// <summary>
+		/// Removes caches for the same source file made under other settings or unforge builds, which would
+		/// otherwise accumulate with every update. Only the most recently saved cache per source file is kept.
+		/// </summary>
+		private void DeleteStaleCaches()
+		{
+			foreach (var file in Directory.EnumerateFiles(Path.GetDirectoryName(this._cacheFile), this._stalePattern))
+			{
+				if (file == this._cacheFile) continue;
+
+				try { File.Delete(file); }
+				catch (IOException) { }
 			}
 		}
 
@@ -108,7 +127,11 @@ namespace unp4k.fs
 			}
 		}
 
-		private static String GetCacheFile(String sourcePath)
+		/// <summary>
+		/// The cache file is "&lt;name&gt;.&lt;source path hash&gt;.&lt;settings hash&gt;.bin", so caches for the same source
+		/// (and only that source; LIVE and PTU both have a Data.p4k) share the stale-cache pattern.
+		/// </summary>
+		private static (String CacheFile, String StalePattern) GetCacheFile(String sourcePath)
 		{
 			var info = new FileInfo(sourcePath);
 
@@ -121,9 +144,15 @@ namespace unp4k.fs
 				DataForge.MaxNodes,
 				typeof(DataForge).Assembly.ManifestModule.ModuleVersionId);
 
-			var hash = Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..32].ToLowerInvariant();
+			var sourceHash = Hash(info.FullName, 12);
+			var prefix = $"{info.Name}.{sourceHash}.";
 
-			return Path.Combine(GetCacheRoot(), "sizes", $"{Path.GetFileName(sourcePath)}.{hash}.bin");
+			return (Path.Combine(GetCacheRoot(), "sizes", $"{prefix}{Hash(key, 32)}.bin"), $"{prefix}*.bin");
+		}
+
+		private static String Hash(String value, Int32 length)
+		{
+			return Convert.ToHexString(SHA256.HashData(Encoding.UTF8.GetBytes(value)))[..length].ToLowerInvariant();
 		}
 
 		private static String GetCacheRoot()
