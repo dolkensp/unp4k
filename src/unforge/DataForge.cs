@@ -259,6 +259,11 @@ namespace unforge
 
 		public List<(UInt32, UInt32)> StructStack { get; set; } = new List<(UInt32, UInt32)> { };
 
+		/// <summary>
+		/// Struct instances written so far in the current record
+		/// </summary>
+		public HashSet<(UInt32, UInt32)> WrittenStructs { get; set; } = new HashSet<(UInt32, UInt32)> { };
+
 		public XmlElement ReadStructAtIndexAsXml(XmlElement xmlNode, UInt32 structIndex, UInt32 variantIndex)
 		{
 			var position = this.Position;
@@ -268,6 +273,7 @@ namespace unforge
 			try
 			{
 				this.StructStack.Add((structIndex, variantIndex));
+				this.WrittenStructs.Add((structIndex, variantIndex));
 
 				var dataStruct = this.ReadStructDefinitionAtIndex(structIndex);
 				var dataMapping = this.ReadDataMappingAtIndex(structIndex);

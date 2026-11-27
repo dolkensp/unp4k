@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml;
@@ -21,7 +22,18 @@ namespace unforge
 
 			var xmlElement = xmlNode as XmlElement;
 			
-			xmlElement = this.StreamReader.ReadStructAtIndexAsXml(xmlElement, this.StructIndex, this.VariantIndex);
+			// Instances already written are tracked per record, so give a nested record its own set
+			var writtenStructs = this.StreamReader.WrittenStructs;
+			this.StreamReader.WrittenStructs = new HashSet<(UInt32, UInt32)> { };
+
+			try
+			{
+				xmlElement = this.StreamReader.ReadStructAtIndexAsXml(xmlElement, this.StructIndex, this.VariantIndex);
+			}
+			finally
+			{
+				this.StreamReader.WrittenStructs = writtenStructs;
+			}
 
 			if (xmlElement == null) return null;
 

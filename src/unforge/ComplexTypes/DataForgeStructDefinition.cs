@@ -256,8 +256,14 @@ namespace unforge
 						{
 							var pointer = this.StreamReader.ReadWeakPointerAtIndex(offset + firstIndex);
 							if (pointer.StructIndex == 0xFFFFFFFF) return null;
-							
+
 							var dataMapping = this.StreamReader.ReadDataMappingAtIndex(pointer.StructIndex);
+
+							// A weak pointer does not own its target. Write it out the first time the
+							// record meets it, and as a reference (like a single weak pointer) after that.
+							// Inlining every time let sibling instances that point at each other expand
+							// into every path through them (gigabytes).
+							if (this.StreamReader.WrittenStructs.Contains((pointer.StructIndex, pointer.VariantIndex))) return parentNode.CreateElementWithValue(dataMapping.Name, String.Format("{0}[{1:X4}]", dataMapping.Name, pointer.VariantIndex));
 
 							return this.StreamReader.ReadStructAtIndexAsXml(parentNode.OwnerDocument.CreateElement(dataMapping.Name), pointer.StructIndex, pointer.VariantIndex);
 						}
