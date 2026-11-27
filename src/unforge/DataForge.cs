@@ -92,6 +92,14 @@ namespace unforge
 
 		private MemoryMappedFile _mappedFile;
 
+		// Names (struct, property, record) live in the blob section and are read for every property
+		// of every struct instance, so they are cached. Strings are immutable, so readers made by
+		// CreateReader share this cache. Definitions refer to their reader, so they are cached per reader.
+		private System.Collections.Concurrent.ConcurrentDictionary<Int64, String> _blobNames = new();
+		private DataForgeStructDefinition[] _structDefinitions;
+		private DataForgePropertyDefinition[] _propertyDefinitions;
+		private DataForgeDataMapping[] _dataMappings;
+
 		/// <summary>
 		/// Opens a .dcb file through a read-only memory map. Records are read with many small seeks,
 		/// which a FileStream turns into syscalls; mapping the file is ~3x faster with lower memory use.
@@ -198,6 +206,7 @@ namespace unforge
 				this.PathToRecordMap = shared.PathToRecordMap;
 				this.ReferenceToRecordMap = shared.ReferenceToRecordMap;
 				this.StructToDataOffsetMap = shared.StructToDataOffsetMap;
+				this._blobNames = shared._blobNames;
 				return;
 			}
 
@@ -273,6 +282,15 @@ namespace unforge
 
 			if (offset > this.BlobLength) throw new IndexOutOfRangeException($"Offset {offset} is out of range for Blob values (length: {this.TextLength})");
 
+			if (this._blobNames.TryGetValue(offset, out var cached)) return cached;
+
+			var name = this.ReadBlobAtOffsetUncached(offset);
+			if (name != null) this._blobNames.TryAdd(offset, name);
+			return name;
+		}
+
+		private String ReadBlobAtOffsetUncached(Int64 offset)
+		{
 			var position = this.Position;
 
 			try
@@ -290,6 +308,17 @@ namespace unforge
 		internal DataForgeDataMapping ReadDataMappingAtIndex(Int64 index)
 		{
 			if (index > this.DataMappingCount) throw new IndexOutOfRangeException($"Index {index} is out of range for Data Mapping values (count: {this.DataMappingCount})");
+
+			var cache = this._dataMappings ??= new DataForgeDataMapping[this.DataMappingCount + 1];
+			if (index >= 0 && index < cache.Length && cache[index] != null) return cache[index];
+
+			var definition = this.ReadDataMappingAtIndexUncached(index);
+			if (index >= 0 && index < cache.Length) cache[index] = definition;
+			return definition;
+		}
+
+		private DataForgeDataMapping ReadDataMappingAtIndexUncached(Int64 index)
+		{
 
 			var position = this.Position;
 
@@ -381,6 +410,17 @@ namespace unforge
 		{
 			if (index > this.StructDefinitionCount) throw new IndexOutOfRangeException($"Index {index} is out of range for Struct Definition values (count: {this.StructDefinitionCount})");
 
+			var cache = this._structDefinitions ??= new DataForgeStructDefinition[this.StructDefinitionCount + 1];
+			if (index >= 0 && index < cache.Length && cache[index] != null) return cache[index];
+
+			var definition = this.ReadStructDefinitionAtIndexUncached(index);
+			if (index >= 0 && index < cache.Length) cache[index] = definition;
+			return definition;
+		}
+
+		private DataForgeStructDefinition ReadStructDefinitionAtIndexUncached(Int64 index)
+		{
+
 			var position = this.Position;
 
 			try
@@ -398,6 +438,17 @@ namespace unforge
 		internal DataForgePropertyDefinition ReadPropertyDefinitionAtIndex(Int64 index)
 		{
 			if (index > this.PropertyDefinitionCount) throw new IndexOutOfRangeException($"Index {index} is out of range for Property Definition values (count: {this.PropertyDefinitionCount})");
+
+			var cache = this._propertyDefinitions ??= new DataForgePropertyDefinition[this.PropertyDefinitionCount + 1];
+			if (index >= 0 && index < cache.Length && cache[index] != null) return cache[index];
+
+			var definition = this.ReadPropertyDefinitionAtIndexUncached(index);
+			if (index >= 0 && index < cache.Length) cache[index] = definition;
+			return definition;
+		}
+
+		private DataForgePropertyDefinition ReadPropertyDefinitionAtIndexUncached(Int64 index)
+		{
 
 			var position = this.Position;
 

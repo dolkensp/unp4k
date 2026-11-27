@@ -5,7 +5,8 @@ namespace unforge
 	public class DataForgeDataMapping : DataForgeTypeReader
     {
 		public UInt32 NameOffset { get => this.StreamReader.ReadStructDefinitionAtIndex(this.StructIndex).NameOffset; }
-		public String Name { get => this.StreamReader.ReadBlobAtOffset(this.NameOffset); }
+		private String _name;
+		public String Name => this._name ??= this.StreamReader.ReadBlobAtOffset(this.NameOffset);
 
 		public static Int32 RecordSizeInBytes = 4;
 		public static Int32 RecordSizeInBytesV6 = 8;

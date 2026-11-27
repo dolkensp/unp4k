@@ -11,7 +11,8 @@ namespace unforge
 		public static Int32 RecordSizeInBytes = 16;
 
 		public UInt32 NameOffset { get; }
-		public String Name { get => this.StreamReader.ReadBlobAtOffset(this.NameOffset); }
+		private String _name;
+		public String Name => this._name ??= this.StreamReader.ReadBlobAtOffset(this.NameOffset);
 
         public UInt32 ParentTypeIndex { get; }
 
@@ -56,16 +57,20 @@ namespace unforge
 			}
 		}
 
-		public IEnumerable<DataForgePropertyDefinition> PropertyDefinitions
+		private DataForgePropertyDefinition[] _propertyDefinitions;
+
+		/// <summary>
+		/// Properties of this struct and its parents, parents first (built once per definition)
+		/// </summary>
+		public IReadOnlyList<DataForgePropertyDefinition> PropertyDefinitions => this._propertyDefinitions ??= this.ReadPropertyDefinitions().ToArray();
+
+		private IEnumerable<DataForgePropertyDefinition> ReadPropertyDefinitions()
 		{
-			get
+			foreach (var dataStruct in this.Hierarchy)
 			{
-				foreach (var dataStruct in this.Hierarchy)
+				for (var propertyIndex = dataStruct.FirstPropertyIndex; propertyIndex < dataStruct.FirstPropertyIndex + dataStruct.PropertyCount; propertyIndex++)
 				{
-					for (var propertyIndex = dataStruct.FirstPropertyIndex; propertyIndex < dataStruct.FirstPropertyIndex + dataStruct.PropertyCount; propertyIndex++)
-					{
-						yield return this.StreamReader.ReadPropertyDefinitionAtIndex(propertyIndex);
-					}
+					yield return this.StreamReader.ReadPropertyDefinitionAtIndex(propertyIndex);
 				}
 			}
 		}
