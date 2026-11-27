@@ -20,22 +20,29 @@ namespace unforge
 			if (xmlNode is XmlDocument xmlDocument) xmlNode = xmlDocument.CreateElement(this.Name);
 			else if (xmlNode is XmlElement xmlRoot) xmlNode = xmlRoot.OwnerDocument.CreateElement(this.Name);
 
-			var xmlElement = xmlNode as XmlElement;
-			
+			var recordElement = xmlNode as XmlElement;
+
+			// The struct is already open further up (a cycle through references): nothing to write
+			if (this.StreamReader.StructStack.Contains((this.StructIndex, this.VariantIndex))) return null;
+
 			// Instances already written are tracked per record, so give a nested record its own set
 			var writtenStructs = this.StreamReader.WrittenStructs;
 			this.StreamReader.WrittenStructs = new HashSet<(UInt32, UInt32)> { };
 
+			XmlElement xmlElement;
+
 			try
 			{
-				xmlElement = this.StreamReader.ReadStructAtIndexAsXml(xmlElement, this.StructIndex, this.VariantIndex);
+				xmlElement = this.StreamReader.ReadStructAtIndexAsXml(recordElement, this.StructIndex, this.VariantIndex);
 			}
 			finally
 			{
 				this.StreamReader.WrittenStructs = writtenStructs;
 			}
 
-			if (xmlElement == null) return null;
+			// A record whose struct has no properties, or only null/empty values, still exists: write
+			// it with its identity attributes rather than dropping it
+			xmlElement ??= recordElement;
 
 			// if (!this.StreamReader.FollowReferences)
 			// {
