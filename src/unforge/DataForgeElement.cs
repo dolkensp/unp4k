@@ -20,41 +20,36 @@ namespace unforge
 
 		public DataForgeElement(String name)
 		{
-			CheckName(name, ElementNameErrors, isAttribute: false);
-			this.Name = name;
+			this.Name = ValidName(name, ElementNames, isAttribute: false);
 		}
 
 		#region Name validation
 
-		// System.Xml's DOM rejects names it cannot write, and DataForge has records whose names it
-		// rejects (e.g. "ResourceType.Genmod Seeds"). Checks are cached per distinct name; the
-		// value is the DOM's error message, or empty for a valid name.
-		private static readonly ConcurrentDictionary<String, String> ElementNameErrors = new();
-		private static readonly ConcurrentDictionary<String, String> AttributeNameErrors = new();
+		// DataForge has records and properties whose names are not valid XML names (e.g.
+		// "ResourceType.Genmod Seeds"). Those are written encoded with XmlConvert.EncodeLocalName
+		// ("ResourceType.Genmod_x0020_Seeds"), which XmlConvert.DecodeName reverses; valid names
+		// are left as they are. Results are cached per distinct name.
+		private static readonly ConcurrentDictionary<String, String> ElementNames = new();
+		private static readonly ConcurrentDictionary<String, String> AttributeNames = new();
 		private static readonly XmlDocument NameChecker = new();
 
-		private static void CheckName(String name, ConcurrentDictionary<String, String> cache, Boolean isAttribute)
+		private static String ValidName(String name, ConcurrentDictionary<String, String> cache, Boolean isAttribute) => cache.GetOrAdd(name, n =>
 		{
-			var error = cache.GetOrAdd(name, n =>
+			lock (NameChecker)
 			{
-				lock (NameChecker)
+				try
 				{
-					try
-					{
-						if (isAttribute) NameChecker.CreateAttribute(n);
-						else NameChecker.CreateElement(n);
+					if (isAttribute) NameChecker.CreateAttribute(n);
+					else NameChecker.CreateElement(n);
 
-						return String.Empty;
-					}
-					catch (Exception ex)
-					{
-						return ex.Message;
-					}
+					return n;
 				}
-			});
-
-			if (error.Length > 0) throw new XmlException(error);
-		}
+				catch (XmlException)
+				{
+					return XmlConvert.EncodeLocalName(n);
+				}
+			}
+		});
 
 		#endregion
 
@@ -75,7 +70,7 @@ namespace unforge
 		/// </summary>
 		public void AppendAttribute(String name, String value)
 		{
-			CheckName(name, AttributeNameErrors, isAttribute: true);
+			name = ValidName(name, AttributeNames, isAttribute: true);
 
 			var attributes = this._attributes ??= new List<KeyValuePair<String, String>>(4);
 
