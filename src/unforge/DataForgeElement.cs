@@ -26,9 +26,10 @@ namespace unforge
 		#region Name validation
 
 		// DataForge has records and properties whose names are not valid XML names (e.g.
-		// "ResourceType.Genmod Seeds"). Those are written encoded with XmlConvert.EncodeLocalName
-		// ("ResourceType.Genmod_x0020_Seeds"), which XmlConvert.DecodeName reverses; valid names
-		// are left as they are. Results are cached per distinct name.
+		// "ResourceType.Genmod Seeds"). In those, each invalid character becomes '_'
+		// ("ResourceType.Genmod_Seeds"); valid names are left as they are. Records still carry
+		// __ref and __path, so a name made ambiguous by this still identifies its record.
+		// Results are cached per distinct name.
 		private static readonly ConcurrentDictionary<String, String> ElementNames = new();
 		private static readonly ConcurrentDictionary<String, String> AttributeNames = new();
 		private static readonly XmlDocument NameChecker = new();
@@ -39,17 +40,51 @@ namespace unforge
 			{
 				try
 				{
-					if (isAttribute) NameChecker.CreateAttribute(n);
-					else NameChecker.CreateElement(n);
-
+					Check(n, isAttribute);
 					return n;
 				}
 				catch (XmlException)
 				{
-					return XmlConvert.EncodeLocalName(n);
+					var readable = Readable(n);
+
+					try
+					{
+						Check(readable, isAttribute);
+						return readable;
+					}
+					catch (XmlException)
+					{
+						// Nothing readable is valid (unlikely); fall back to reversible encoding
+						return XmlConvert.EncodeLocalName(n);
+					}
 				}
 			}
 		});
+
+		private static void Check(String name, Boolean isAttribute)
+		{
+			if (isAttribute) NameChecker.CreateAttribute(name);
+			else NameChecker.CreateElement(name);
+		}
+
+		/// <summary>
+		/// Replaces characters that are not allowed in an XML name with '_', and prefixes '_' if the
+		/// first character cannot start a name
+		/// </summary>
+		internal static String Readable(String name)
+		{
+			if (name.Length == 0) return "_";
+
+			var chars = name.ToCharArray();
+
+			for (var i = 0; i < chars.Length; i++)
+			{
+				if (!XmlConvert.IsNCNameChar(chars[i])) chars[i] = '_';
+			}
+
+			var result = new String(chars);
+			return XmlConvert.IsStartNCNameChar(result[0]) ? result : "_" + result;
+		}
 
 		#endregion
 
