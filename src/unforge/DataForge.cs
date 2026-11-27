@@ -330,7 +330,11 @@ namespace unforge
 		/// </summary>
 		public HashSet<(UInt32, UInt32)> WrittenStructs { get; set; } = new HashSet<(UInt32, UInt32)> { };
 
-		public XmlElement ReadStructAtIndexAsXml(XmlElement xmlNode, UInt32 structIndex, UInt32 variantIndex)
+		/// <summary>
+		/// Reads a struct instance into <paramref name="element"/>. Returns null if the instance is
+		/// already open further up (a cycle), the depth limit is reached, or it has no content.
+		/// </summary>
+		internal DataForgeElement ReadStructAtIndex(DataForgeElement element, UInt32 structIndex, UInt32 variantIndex)
 		{
 			var position = this.Position;
 
@@ -353,10 +357,11 @@ namespace unforge
 				else
 				{
 					throw new KeyNotFoundException($"Struct Index {structIndex} not found in Struct to Data Offset Map");
-					// this.Position = this.DataOffset;
 				}
 
-				return this.ReadStructAsXml(xmlNode, dataStruct);
+				dataStruct.ReadInto(element, limitAdded: true);
+
+				return element.IsEmpty ? null : element;
 			}
 			finally
 			{
@@ -366,22 +371,11 @@ namespace unforge
 			}
 		}
 
-		public XmlElement ReadStructAsXml(XmlElement xmlNode, DataForgeStructDefinition dataStruct)
-		{
-			var i = 0;
-
-			foreach (var childNode in dataStruct.ReadAsXml(xmlNode).Where(x => x != null))
-			{
-				if (childNode is XmlAttribute attribute) xmlNode.Attributes.Append(attribute);
-				else if (childNode is XmlElement element) xmlNode.AppendChild(element);
-
-				if (++i >= DataForge.MaxNodes) break;
-			}
-
-			if (xmlNode.ChildNodes.Count == 0 && xmlNode.Attributes.Count == 0) return null;
-
-			return xmlNode;
-		}
+		/// <summary>
+		/// Reads a struct instance as a System.Xml element (compatibility; prefer the record writers)
+		/// </summary>
+		public XmlElement ReadStructAtIndexAsXml(XmlElement xmlNode, UInt32 structIndex, UInt32 variantIndex) =>
+			this.ReadStructAtIndex(new DataForgeElement(xmlNode.Name), structIndex, variantIndex)?.ToXmlElement(xmlNode.OwnerDocument);
 
 		internal DataForgeStructDefinition ReadStructDefinitionAtIndex(Int64 index)
 		{
@@ -820,6 +814,11 @@ namespace unforge
 			}
 		}
 
+		/// <summary>
+		/// The record(s) at a path as a System.Xml element. A path with several records is wrapped in
+		/// a <see cref="SharedPathRootName"/> element. Prefer <see cref="WriteRecordsByPath"/>, which
+		/// streams without building a DOM.
+		/// </summary>
 		public XmlElement ReadRecordByPathAsXml(String path)
 		{
 			if (!this.PathToRecordMap.TryGetValue(path, out var recordIndexes)) throw new FileNotFoundException();
@@ -828,7 +827,7 @@ namespace unforge
 
 			lock (this.BaseStream)
 			{
-				if (recordIndexes.Count == 1) return this.ReadRecordAtIndexAsXml(xml, recordIndexes[0]);
+				if (recordIndexes.Count == 1) return this.ReadRecordAtIndex(recordIndexes[0])?.ToXmlElement(xml);
 
 				// Several records share this path, so wrap them in one root element
 				var root = xml.CreateElement(SharedPathRootName);
@@ -836,8 +835,8 @@ namespace unforge
 
 				foreach (var recordIndex in recordIndexes)
 				{
-					var node = this.ReadRecordAtIndexAsXml(xml, recordIndex);
-					if (node != null) root.AppendChild(node);
+					var record = this.ReadRecordAtIndex(recordIndex);
+					if (record != null) root.AppendChild(record.ToXmlElement(xml));
 				}
 
 				return root.HasChildNodes ? root : null;
@@ -866,14 +865,14 @@ namespace unforge
 			{
 				foreach (var recordIndex in recordIndexes)
 				{
-					XmlElement node;
+					DataForgeElement record;
 
 					lock (this.BaseStream)
 					{
-						node = this.ReadRecordAtIndexAsXml(new XmlDocument(), recordIndex);
+						record = this.ReadRecordAtIndex(recordIndex);
 					}
 
-					if (node == null) continue;
+					if (record == null) continue;
 
 					if (shared && !written)
 					{
@@ -881,7 +880,7 @@ namespace unforge
 						writer.WriteAttributeString("__path", path);
 					}
 
-					node.WriteTo(writer);
+					record.WriteTo(writer);
 					written = true;
 				}
 
@@ -891,16 +890,22 @@ namespace unforge
 			return written;
 		}
 
-		public XmlElement ReadRecordByReferenceAsXml(XmlNode xmlNode, Guid reference)
+		internal DataForgeElement ReadRecordByReference(Guid reference)
 		{
 			if (!this.ReferenceToRecordMap.TryGetValue(reference, out var recordIndex)) throw new FileNotFoundException();
 
-			return this.ReadRecordAtIndexAsXml(xmlNode, recordIndex);
+			return this.ReadRecordAtIndex(recordIndex);
 		}
+
+		public XmlElement ReadRecordByReferenceAsXml(XmlNode xmlNode, Guid reference) => this.ReadRecordByReference(reference)?.ToXmlElement(xmlNode as XmlDocument ?? xmlNode.OwnerDocument);
 
 		public List<Int32> RecordStack { get; set; } = new List<Int32> { };
 
-		public XmlElement ReadRecordAtIndexAsXml(XmlNode xmlNode, Int32 recordIndex)
+		/// <summary>
+		/// Reads a record. Returns null if it is already being read further up (a cycle) or the
+		/// reference depth is reached; a failure is returned as an Error element.
+		/// </summary>
+		internal DataForgeElement ReadRecordAtIndex(Int32 recordIndex)
 		{
 			var position = this.Position;
 
@@ -912,11 +917,11 @@ namespace unforge
 
 				var record = this.ReadRecordDefinitionAtIndex(recordIndex);
 
-				return record.ReadAsXml(xmlNode);
+				return record.Read();
 			}
 			catch (Exception ex)
 			{
-				return xmlNode.CreateElementWithValue("Error", ex.Message);
+				return DataForgeElement.WithValue("Error", ex.Message);
 			}
 			finally
 			{
@@ -925,6 +930,8 @@ namespace unforge
 				this.RecordStack.Remove(recordIndex);
 			}
 		}
+
+		public XmlElement ReadRecordAtIndexAsXml(XmlNode xmlNode, Int32 recordIndex) => this.ReadRecordAtIndex(recordIndex)?.ToXmlElement(xmlNode as XmlDocument ?? xmlNode.OwnerDocument);
 
 		private void ReportOffsets()
 		{
