@@ -6,6 +6,7 @@ using System.IO;
 using System.Linq;
 using System.Threading;
 using unforge;
+using unp4k.fs.Fuse;
 
 namespace unp4k.fs
 {
@@ -60,24 +61,15 @@ namespace unp4k.fs
 				Console.WriteLine($"File system created. Mounting filesystem to {workspaceDirectory}...");
 				Console.WriteLine();
 
-				using var mre = new ManualResetEvent(false);
-				using var dokanLogger = new ConsoleLogger("[Dokan] ");
-				using var dokan = new Dokan(dokanLogger);
+				using var mount = MountFileSystem(vfs, workspaceDirectory);
 
 				Console.CancelKeyPress += (object sender, ConsoleCancelEventArgs e) =>
 				{
-					e.Cancel = true;
-					mre.Set();
+					// Unmount before the process dies, otherwise the mount point is left stale.
+					mount.Dispose();
+					if (cleanupWorkspaceDirectory) TryDeleteDirectory(workspaceDirectory);
 				};
 
-				var dokanBuilder = new DokanInstanceBuilder(dokan)
-					.ConfigureOptions(options =>
-					{
-						options.Options = DokanOptions.WriteProtection; // DokanOptions.DebugMode | DokanOptions.StderrOutput;
-						options.MountPoint = workspaceDirectory;
-					});
-
-				using (var dokanInstance = dokanBuilder.Build(vfs))
 				{
 					// TODO: Put a menu system here for unmounting, remounting, etc.
 
@@ -164,7 +156,62 @@ namespace unp4k.fs
 			}
 			finally
 			{
-				if (cleanupWorkspaceDirectory) Directory.Delete(workspaceDirectory);
+				if (cleanupWorkspaceDirectory) TryDeleteDirectory(workspaceDirectory);
+			}
+		}
+
+		private static void TryDeleteDirectory(String path)
+		{
+			try
+			{
+				if (Directory.Exists(path)) Directory.Delete(path);
+			}
+			catch (IOException ex)
+			{
+				Console.Error.WriteLine($"Unable to remove mount point {path}: {ex.Message}");
+			}
+		}
+
+		private static IDisposable MountFileSystem(VirtualFileSystem vfs, String mountPoint)
+		{
+			if (OperatingSystem.IsWindows()) return MountDokan(vfs, mountPoint);
+
+			if (OperatingSystem.IsMacOS())
+			{
+				if (!FuseNative.IsAvailable())
+					throw new PlatformNotSupportedException("No FUSE library found. Install FUSE-T (brew install macos-fuse-t/homebrew-cask/fuse-t) or macFUSE.");
+
+				return new FuseFileSystem(vfs, mountPoint);
+			}
+
+			throw new PlatformNotSupportedException("unp4k.fs currently supports Windows (Dokan) and macOS (FUSE-T / macFUSE)");
+		}
+
+		private static IDisposable MountDokan(VirtualFileSystem vfs, String mountPoint)
+		{
+			var dokanLogger = new ConsoleLogger("[Dokan] ");
+			var dokan = new Dokan(dokanLogger);
+
+			var dokanInstance = new DokanInstanceBuilder(dokan)
+				.ConfigureOptions(options =>
+				{
+					options.Options = DokanOptions.WriteProtection; // DokanOptions.DebugMode | DokanOptions.StderrOutput;
+					options.MountPoint = mountPoint;
+				})
+				.Build(vfs);
+
+			return new DisposableGroup(dokanInstance, dokan, dokanLogger);
+		}
+
+		private sealed class DisposableGroup(params IDisposable[] items) : IDisposable
+		{
+			private Int32 _disposed;
+
+			public void Dispose()
+			{
+				if (Interlocked.Exchange(ref this._disposed, 1) != 0) return;
+
+				foreach (var item in items) item.Dispose();
 			}
 		}
 

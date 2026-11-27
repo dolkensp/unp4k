@@ -4,8 +4,8 @@
 		<TargetFrameworks>net6.0;net8.0;net10.0</TargetFrameworks>
 		<LangVersion>Latest</LangVersion>
 		<PlatformTarget>AnyCPU</PlatformTarget>
-		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
 		<OutputType>Exe</OutputType>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
 		<StartupObject>unp4k.fs.Program</StartupObject>
 	</PropertyGroup>
 

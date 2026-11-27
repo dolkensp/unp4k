@@ -144,7 +144,7 @@ namespace unp4k.fs
 			return NtStatus.Success;
 		}
 
-		private VirtualDirectoryNode GetDirectoryNode(String path)
+		internal VirtualDirectoryNode GetDirectoryNode(String path)
 		{
 			VirtualDirectoryNode current = (VirtualDirectoryNode)this._rootNode;
 
@@ -178,7 +178,7 @@ namespace unp4k.fs
 			return current;
 		}
 
-		private VirtualFileNode GetFileNode(String path)
+		internal VirtualFileNode GetFileNode(String path)
 		{
 			VirtualDirectoryNode current = (VirtualDirectoryNode)this._rootNode;
 
@@ -432,7 +432,17 @@ namespace unp4k.fs
 			return NtStatus.Success;
 		}
 
-		private Byte[] GetCachedContent(VirtualFileNode fileNode)
+		internal Int64 GetLength(VirtualFileNode fileNode)
+		{
+			if (!fileNode.Length.HasValue)
+			{
+				fileNode.Length = this.GetCachedContent(fileNode).Length;
+			}
+
+			return fileNode.Length.Value;
+		}
+
+		internal Byte[] GetCachedContent(VirtualFileNode fileNode)
 		{
 			var content = MemoryCache.Default.Get(fileNode.Path) as Byte[];
 
