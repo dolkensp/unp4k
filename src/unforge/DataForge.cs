@@ -122,7 +122,28 @@ namespace unforge
 			if (disposing) this._mappedFile?.Dispose();
 		}
 
-		public DataForge(Stream stream) : base(stream)
+		/// <summary>
+		/// A further reader over the same data that shares this reader's lookup tables, so several
+		/// threads can read records at once (each thread uses its own reader). It has its own stream
+		/// position and recursion state. Dispose it when done; it must not outlive this reader.
+		/// Readers made from <see cref="Open"/> get a new view of the same memory map.
+		/// </summary>
+		public DataForge CreateReader()
+		{
+			if (this._mappedFile == null) throw new NotSupportedException("CreateReader() needs a reader made by DataForge.Open; pass a stream over the same data instead");
+
+			return this.CreateReader(this._mappedFile.CreateViewStream(0, this.BaseStream.Length, MemoryMappedFileAccess.Read));
+		}
+
+		/// <summary>
+		/// A further reader that shares this reader's lookup tables, reading from
+		/// <paramref name="stream"/>, which must hold the same data. The reader owns the stream.
+		/// </summary>
+		public DataForge CreateReader(Stream stream) => new DataForge(stream, this);
+
+		public DataForge(Stream stream) : this(stream, null) { }
+
+		private DataForge(Stream stream, DataForge shared) : base(stream)
 		{
 			this.BaseStream.Seek(0, SeekOrigin.Begin);
 
@@ -168,6 +189,17 @@ namespace unforge
 
 			this.TextLength = this.ReadUInt32();
 			this.BlobLength = this.IsLegacy ? 0 : this.ReadUInt32();
+
+			if (shared != null)
+			{
+				// The tables are only read after construction, so readers can share them
+				if (shared.BaseStream.Length != stream.Length) throw new ArgumentException("The stream does not hold the same data as the reader being shared", nameof(stream));
+
+				this.PathToRecordMap = shared.PathToRecordMap;
+				this.ReferenceToRecordMap = shared.ReferenceToRecordMap;
+				this.StructToDataOffsetMap = shared.StructToDataOffsetMap;
+				return;
+			}
 
 			this.PathToRecordMap = new Dictionary<String, List<Int32>> { };
 			this.ReferenceToRecordMap = new Dictionary<Guid, Int32> { };
