@@ -1,4 +1,4 @@
-using ICSharpCode.SharpZipLib.Checksum;
+﻿using ICSharpCode.SharpZipLib.Checksum;
 using ICSharpCode.SharpZipLib.Core;
 using ICSharpCode.SharpZipLib.Encryption;
 using ICSharpCode.SharpZipLib.Zip.Compression;
@@ -676,6 +676,16 @@ namespace ICSharpCode.SharpZipLib.Zip
 			return (index >= 0) ? (ZipEntry)entries_[index].Clone() : null;
 		}
 
+		/// <summary>Zstandard frame magic number 0xFD2FB528, little endian.</summary>
+		private static Boolean IsZstdStream(Byte[] buffBytes, Int64 buffLen)
+		{
+			return buffLen > 3
+				&& buffBytes[0] == 0x28
+				&& buffBytes[1] == 0xB5
+				&& buffBytes[2] == 0x2F
+				&& buffBytes[3] == 0xFD;
+		}
+
 		/// <summary>
 		/// Gets an input stream for reading the given zip entry data in an uncompressed form.
 		/// Normally the <see cref="ZipEntry"/> should be an entry returned by GetEntry().
@@ -766,25 +776,22 @@ namespace ICSharpCode.SharpZipLib.Zip
 					break;
 
 				case CompressionMethod.ZStd:
+					// ZstdSharp is a managed port, so p4k archives decompress on every platform
 					var buffBytes = new Byte[4];
 
 					if (result.CanSeek && result.Read(buffBytes, 0, 4) > 0)
 					{
-						if (Zstd.Net.InputStream.IsZstdStream(buffBytes, result.Length))
-						{
-							result.Seek(-4, SeekOrigin.Current);
+						result.Seek(-4, SeekOrigin.Current);
 
-							result = new Zstd.Net.InputStream(result, false);
-						}
-						else
+						if (IsZstdStream(buffBytes, result.Length))
 						{
-							result.Seek(-4, SeekOrigin.Current);
+							result = new ZstdSharp.DecompressionStream(result, leaveOpen: false);
 						}
 					}
 					else
 					{
 						// Assume it's Zstd with no check
-						result = new Zstd.Net.InputStream(result, false);
+						result = new ZstdSharp.DecompressionStream(result, leaveOpen: false);
 					}
 					break;
 

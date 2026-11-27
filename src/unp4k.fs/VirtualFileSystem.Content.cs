@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Collections.Specialized;
@@ -27,6 +27,7 @@ namespace unp4k.fs
 		private SizeCache _sizeCache;
 		private Int32 _epoch;
 		private Int32 _indexCursor;
+		private Int32 _indexFailures;
 		private Boolean _backgroundIndexing;
 		private Int32 _disposed;
 
@@ -83,9 +84,42 @@ namespace unp4k.fs
 			}
 		}
 
-		internal Int64 GetLength(VirtualFileNode fileNode)
+		internal Int64 GetLength(VirtualFileNode fileNode) => this.EnsureLength(fileNode, keepContent: true);
+
+		private Int64 EnsureLength(VirtualFileNode fileNode, Boolean keepContent)
 		{
-			return fileNode.Length ?? this.Generate(fileNode, keepContent: true).Length;
+			var length = fileNode.Length;
+			if (length.HasValue) return length.Value;
+
+			// Served as-is: the archive already knows the size (checking costs a header read, not a conversion)
+			if (fileNode.IsPassthrough)
+			{
+				fileNode.Length = fileNode.RawLength;
+				return fileNode.RawLength;
+			}
+
+			return this.Generate(fileNode, keepContent).Length;
+		}
+
+		/// <summary>
+		/// Reads file content at an offset. Unconverted files stream from the archive through the handle, so large
+		/// files are never loaded whole; converted files are generated once and served from the content cache.
+		/// </summary>
+		internal Int32 Read(VirtualFileNode fileNode, FileHandle handle, Int64 offset, Span<Byte> buffer)
+		{
+			if (offset < 0) return 0;
+
+			if (!fileNode.IsPassthrough)
+			{
+				var content = this.GetCachedContent(fileNode);
+				if (offset >= content.Length) return 0;
+
+				var count = (Int32)Math.Min(content.Length - offset, buffer.Length);
+				content.AsSpan((Int32)offset, count).CopyTo(buffer);
+				return count;
+			}
+
+			return handle.Read(offset, buffer);
 		}
 
 		internal Byte[] GetCachedContent(VirtualFileNode fileNode)
@@ -109,6 +143,7 @@ namespace unp4k.fs
 			this.ApplySizeCache();
 
 			Interlocked.Exchange(ref this._contentCache, CreateContentCache()).Dispose();
+			Interlocked.Exchange(ref this._indexFailures, 0);
 			Interlocked.Exchange(ref this._indexCursor, 0);
 		}
 
@@ -140,7 +175,8 @@ namespace unp4k.fs
 			{
 				fileNode.Length = content.Length;
 
-				if (fileNode.IsGenerated) this._sizeCache.Set(fileNode.Path, content.Length);
+				// Only converted lengths are persisted; unconverted files take their length from the archive
+				if (fileNode.IsGenerated && !fileNode.IsPassthrough) this._sizeCache.Set(fileNode.Path, content.Length);
 
 				if (keepContent)
 				{
@@ -164,7 +200,7 @@ namespace unp4k.fs
 						this._queued.TryRemove(file, out _);
 
 						// Directory prefetch: the content is likely to be read next, so keep it
-						if (!file.Length.HasValue) this.TryGenerate(file, keepContent: true);
+						if (!file.Length.HasValue) this.TryEnsureLength(file, keepContent: true);
 					}
 					else if (isIndexer && this._backgroundIndexing)
 					{
@@ -172,6 +208,7 @@ namespace unp4k.fs
 
 						if (index >= this._generatedFiles.Length)
 						{
+							if (Volatile.Read(ref this._indexFailures) == 0) this._sizeCache.Complete = true;
 							this._sizeCache.Save();
 							token.WaitHandle.WaitOne(TimeSpan.FromSeconds(1));
 							Interlocked.Exchange(ref this._indexCursor, this._generatedFiles.Length);
@@ -179,22 +216,24 @@ namespace unp4k.fs
 						}
 
 						var next = this._generatedFiles[index];
-						if (!next.Length.HasValue) this.TryGenerate(next, keepContent: false);
+						if (!next.Length.HasValue && !this.TryEnsureLength(next, keepContent: false)) Interlocked.Increment(ref this._indexFailures);
 					}
 				}
 			}
 			catch (OperationCanceledException) { }
 		}
 
-		private void TryGenerate(VirtualFileNode file, Boolean keepContent)
+		private Boolean TryEnsureLength(VirtualFileNode file, Boolean keepContent)
 		{
 			try
 			{
-				this.Generate(file, keepContent);
+				this.EnsureLength(file, keepContent);
+				return true;
 			}
 			catch (Exception ex)
 			{
 				Console.Error.WriteLine($"Unable to generate {file.Path}: {ex.Message}");
+				return false;
 			}
 		}
 
@@ -202,9 +241,20 @@ namespace unp4k.fs
 
 		private void ApplySizeCache()
 		{
+			var complete = this._sizeCache.Complete;
+
 			foreach (var file in this._generatedFiles)
 			{
-				if (this._sizeCache.TryGet(file.Path, out var length)) file.Length = length;
+				if (this._sizeCache.TryGet(file.Path, out var length))
+				{
+					file.Length = length;
+				}
+				else if (complete && file.NeedsConversion != null)
+				{
+					// A complete index only stores converted files, so this one is served as-is
+					file.MarkPassthrough();
+					file.Length = file.RawLength;
+				}
 			}
 		}
 

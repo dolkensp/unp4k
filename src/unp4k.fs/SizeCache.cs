@@ -15,7 +15,7 @@ namespace unp4k.fs
 	/// </summary>
 	internal sealed class SizeCache
 	{
-		private const Int32 FormatVersion = 1;
+		private const Int32 FormatVersion = 2;
 
 		private readonly ConcurrentDictionary<String, Int64> _sizes = new(StringComparer.OrdinalIgnoreCase);
 		private readonly String _cacheFile;
@@ -30,6 +30,21 @@ namespace unp4k.fs
 		}
 
 		public Int32 Count => this._sizes.Count;
+
+		/// <summary>
+		/// Set once every generated file has been indexed. Files missing from a complete cache are known not to be
+		/// converted, so only converted lengths need storing.
+		/// </summary>
+		public Boolean Complete
+		{
+			get => Volatile.Read(ref this._complete) != 0;
+			set
+			{
+				if (Interlocked.Exchange(ref this._complete, value ? 1 : 0) != (value ? 1 : 0)) Volatile.Write(ref this._dirty, 1);
+			}
+		}
+
+		private Int32 _complete;
 
 		public static SizeCache Open(String sourcePath)
 		{
@@ -67,6 +82,7 @@ namespace unp4k.fs
 						var snapshot = this._sizes.ToArray();
 
 						writer.Write(FormatVersion);
+						writer.Write(this.Complete);
 						writer.Write(snapshot.Length);
 
 						foreach (var (path, length) in snapshot)
@@ -112,6 +128,7 @@ namespace unp4k.fs
 
 				if (reader.ReadInt32() != FormatVersion) return;
 
+				var complete = reader.ReadBoolean();
 				var count = reader.ReadInt32();
 
 				for (var i = 0; i < count; i++)
@@ -119,6 +136,8 @@ namespace unp4k.fs
 					var path = reader.ReadString();
 					this._sizes[path] = reader.ReadInt64();
 				}
+
+				this._complete = complete ? 1 : 0;
 			}
 			catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or EndOfStreamException)
 			{

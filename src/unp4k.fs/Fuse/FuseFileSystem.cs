@@ -16,6 +16,8 @@ namespace unp4k.fs.Fuse
 		private static VirtualFileSystem _vfs;
 		private static UInt32 _uid;
 		private static UInt32 _gid;
+		private static readonly System.Collections.Concurrent.ConcurrentDictionary<UInt64, FileHandle> _handles = new();
+		private static Int64 _nextHandle;
 
 		private readonly String _mountPoint;
 		private readonly List<IntPtr> _allocations = new();
@@ -190,7 +192,14 @@ namespace unp4k.fs.Fuse
 				if ((fi->flags & FuseNative.O_ACCMODE) != 0) return -FuseNative.EROFS;
 
 				var path = GetPath(pathPtr).Trim('/');
-				if (_vfs.GetFileNode(path) != null) return 0;
+				var file = _vfs.GetFileNode(path);
+				if (file != null)
+				{
+					var id = (UInt64)Interlocked.Increment(ref _nextHandle);
+					_handles[id] = new FileHandle(file);
+					fi->fh = id;
+					return 0;
+				}
 				if (_vfs.GetDirectoryNode(path) != null) return -FuseNative.EISDIR;
 				return -FuseNative.ENOENT;
 			}
@@ -207,15 +216,19 @@ namespace unp4k.fs.Fuse
 			using var _ = FuseStats.Track(FuseStats.Op.Read);
 			try
 			{
+				var target = new Span<Byte>(buffer, (Int32)Math.Min((UInt64)size, Int32.MaxValue));
+
+				if (fi != null && _handles.TryGetValue(fi->fh, out var handle))
+				{
+					return _vfs.Read(handle.Node, handle, offset, target);
+				}
+
+				// No handle from open(): read through a temporary one
 				var file = _vfs.GetFileNode(GetPath(pathPtr).Trim('/'));
 				if (file == null) return -FuseNative.ENOENT;
 
-				var content = _vfs.GetCachedContent(file);
-				if (offset < 0 || offset >= content.Length) return 0;
-
-				var count = (Int32)Math.Min((UInt64)(content.Length - offset), (UInt64)size);
-				new ReadOnlySpan<Byte>(content, (Int32)offset, count).CopyTo(new Span<Byte>(buffer, count));
-				return count;
+				using var temporary = new FileHandle(file);
+				return _vfs.Read(file, temporary, offset, target);
 			}
 			catch (Exception ex)
 			{
@@ -225,7 +238,11 @@ namespace unp4k.fs.Fuse
 		}
 
 		[UnmanagedCallersOnly]
-		private static Int32 Release(Byte* pathPtr, FuseNative.FileInfo* fi) => 0;
+		private static Int32 Release(Byte* pathPtr, FuseNative.FileInfo* fi)
+		{
+			if (fi != null && _handles.TryRemove(fi->fh, out var handle)) handle.Dispose();
+			return 0;
+		}
 
 		[UnmanagedCallersOnly]
 		private static Int32 OpenDir(Byte* pathPtr, FuseNative.FileInfo* fi)
