@@ -191,7 +191,7 @@ namespace unp4k.fs
 			{
 				Console.WriteLine($"Loading DataForge file from {filePath}...");
 
-				var df = new DataForge(File.OpenRead(filePath));
+				var df = DataForge.Open(filePath);
 
 				Console.WriteLine("DataForge file loaded. Creating virtual filesystem...");
 
