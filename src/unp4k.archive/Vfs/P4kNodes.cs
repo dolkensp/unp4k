@@ -1,0 +1,144 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.Linq;
+using System.Threading;
+using unforge;
+
+namespace unp4k.archive.Vfs
+{
+	public sealed class P4kFolder : VfsFolder
+	{
+		private readonly String _name;
+		private IReadOnlyList<VfsFolder>? _folders;
+		private IReadOnlyList<VfsFile>? _files;
+		private Dictionary<Int32, P4kFile>? _filesByIndex;
+
+		public P4kArchive Archive { get; }
+		public P4kDirectory Directory { get; }
+
+		public override String Name => this._name;
+
+		/// <summary>
+		/// Opens a .p4k/.zip file from disk through a memory map
+		/// </summary>
+		public static P4kFolder OpenFile(String path)
+		{
+			var archive = P4kArchive.Open(path);
+			return CreateRoot(archive, Path.GetFileName(path), null, null);
+		}
+
+		internal static P4kFolder CreateRoot(P4kArchive archive, String name, VfsFolder? parent, VfsFile? mountedFrom)
+		{
+			var root = new P4kFolder(archive, archive.Root, name, parent) { MountedFrom = mountedFrom };
+			archive.Root.Tag = root;
+			return root;
+		}
+
+		private P4kFolder(P4kArchive archive, P4kDirectory directory, String name, VfsFolder? parent) : base(parent)
+		{
+			this.Archive = archive;
+			this.Directory = directory;
+			this._name = name;
+		}
+
+		/// <summary>
+		/// Whether <see cref="Files"/> has been built (lets callers avoid building it)
+		/// </summary>
+		public Boolean HasBuiltFiles => this._files != null;
+
+		public override Boolean HasFolders => this.Directory.Directories.Count > 0;
+		public override Int32 FileCount => this.Directory.FileIndexes.Length;
+
+		public override IReadOnlyList<VfsFolder> Folders => this._folders ??= this.Directory.Directories
+			.Select(d => (VfsFolder)(d.Tag as P4kFolder ?? (P4kFolder)(d.Tag = new P4kFolder(this.Archive, d, d.Name, this))))
+			.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+			.ToArray();
+
+		public override IReadOnlyList<VfsFile> Files => this._files ??= this.Directory.FileIndexes
+			.Select(i => (VfsFile)new P4kFile(this.Archive, i, this))
+			.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
+			.ToArray();
+
+		internal P4kFile GetFile(Int32 index)
+		{
+			var map = this._filesByIndex ??= this.Files.Cast<P4kFile>().ToDictionary(f => f.Index);
+			return map[index];
+		}
+
+		/// <summary>
+		/// The wrapper for a directory of this folder's archive, creating wrappers up from the root
+		/// </summary>
+		internal static P4kFolder ForDirectory(P4kDirectory directory)
+		{
+			if (directory.Tag is P4kFolder folder) return folder;
+
+			var parent = ForDirectory(directory.Parent!);
+			_ = parent.Folders;
+			return (P4kFolder)directory.Tag!;
+		}
+	}
+
+	public sealed class P4kFile : VfsFile
+	{
+		private readonly P4kEntry _entry;
+		private readonly String _name;
+
+		public P4kArchive Archive { get; }
+		public Int32 Index => this._entry.Index;
+		public P4kEntry Entry => this._entry;
+
+		internal P4kFile(P4kArchive archive, Int32 index, VfsFolder parent) : base(parent)
+		{
+			this.Archive = archive;
+			this._entry = archive.GetEntry(index);
+
+			var fullName = archive.GetName(index);
+			var separator = fullName.LastIndexOfAny(new[] { '/', '\\' });
+			this._name = separator < 0 ? fullName : fullName.Substring(separator + 1);
+		}
+
+		public override String Name => this._name;
+		public override Int64 Size => this._entry.Size;
+		public override Int64? CompressedSize => this._entry.CompressedSize;
+		public override DateTime? Modified => this._entry.Modified;
+		public override String Details => this._entry.IsEncrypted ? this._entry.MethodName + ", encrypted" : this._entry.MethodName;
+
+		public override Stream Open() => this.Archive.Open(this._entry);
+
+		public override Boolean IsContainer => ContainerKinds.Get(this.Name) != ContainerKind.None;
+
+		protected override VfsFolder Mount(CancellationToken cancellationToken)
+		{
+			var region = this.Archive.OpenRegion(this.Index, cancellationToken);
+
+			switch (ContainerKinds.Get(this.Name))
+			{
+				case ContainerKind.DataForge:
+					var dataForge = new DataForge(region.OpenStream(0, region.Length));
+					this.Archive.Own(dataForge);
+					return DataForgeFolder.CreateRoot(dataForge, this.Name, this.Parent, this);
+
+				case ContainerKind.Archive:
+					var nested = new P4kArchive(region);
+					this.Archive.Own(nested);
+					return P4kFolder.CreateRoot(nested, this.Name, this.Parent, this);
+
+				default:
+					throw new NotSupportedException();
+			}
+		}
+	}
+
+	public enum ContainerKind { None, DataForge, Archive }
+
+	public static class ContainerKinds
+	{
+		public static ContainerKind Get(String name) => Path.GetExtension(name).ToLowerInvariant() switch
+		{
+			".dcb" => ContainerKind.DataForge,
+			".p4k" or ".pak" or ".zip" or ".socpak" => ContainerKind.Archive,
+			_ => ContainerKind.None,
+		};
+	}
+}
