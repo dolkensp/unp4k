@@ -1,0 +1,43 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             x:Class="unp4k.gui.App"
+             RequestedThemeVariant="Default">
+
+  <Application.Styles>
+    <FluentTheme DensityStyle="Compact" />
+    <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+  </Application.Styles>
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://unp4k.gui/Icons.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+
+      <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Menlo, SF Mono, DejaVu Sans Mono, monospace</FontFamily>
+
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="PaneBackground" Color="#F7F7F8" />
+          <SolidColorBrush x:Key="PaneBorder" Color="#E1E1E4" />
+          <SolidColorBrush x:Key="MutedText" Color="#6B6B73" />
+          <SolidColorBrush x:Key="FolderIcon" Color="#D9A520" />
+          <SolidColorBrush x:Key="FileIcon" Color="#7A7A85" />
+          <SolidColorBrush x:Key="ContainerIcon" Color="#2F7FD8" />
+          <SolidColorBrush x:Key="CheckerA" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="CheckerB" Color="#E6E6E6" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="PaneBackground" Color="#1F1F23" />
+          <SolidColorBrush x:Key="PaneBorder" Color="#33333A" />
+          <SolidColorBrush x:Key="MutedText" Color="#9A9AA5" />
+          <SolidColorBrush x:Key="FolderIcon" Color="#E8B93A" />
+          <SolidColorBrush x:Key="FileIcon" Color="#A0A0AB" />
+          <SolidColorBrush x:Key="ContainerIcon" Color="#5AA2F0" />
+          <SolidColorBrush x:Key="CheckerA" Color="#2A2A2E" />
+          <SolidColorBrush x:Key="CheckerB" Color="#222226" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

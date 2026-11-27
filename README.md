@@ -54,6 +54,26 @@ Once mounted, CryXML files are served as standard XML and DataForge records are 
 | `2` | Max pointer depth — recursion safety limit for DataForge structures | library default | 10–1000 |
 | `3` | Max nodes — node count safety limit per DataForge record | library default | 1000–1000000 |
 
+# unp4k.gui - Explorer
+
+`unp4k.gui` is a cross-platform (Windows, macOS, Linux) file explorer for `.p4k` and `.dcb` files, built with [Avalonia](https://avaloniaui.net/). It opens Star Citizen's `Data.p4k` in a couple of seconds and lets you browse, preview, search and extract without unpacking anything first.
+
+```
+unp4k.gui [path-to-file]
+```
+
+You can also drag a file onto the window, or use **Open**.
+
+- **Browse** with the folder tree, the file list (click a column header to sort), the address bar (type a path and press Enter), and Back / Forward / Up (`Alt+Left`, `Alt+Right`, `Alt+Up` or `Backspace`).
+- **Open containers** such as `Game.dcb` or nested `.pak`/`.socpak` archives by double-clicking them. They open in place, so their contents appear in the tree and you can type paths through them (e.g. `Data/Game.dcb/libs/foundry/records/...`).
+- **Preview** the selected file: CryXML is shown as XML, DataForge records as XML, text with syntax highlighting, DDS textures as images (including Star Citizen's split `.dds.N` mip files), and anything else as hex.
+- **Search** all file names with the search box (`Ctrl+F`). It also searches containers you have opened.
+- **Extract** the selected files and folders, or the current folder, with **Extract**. CryXML is converted to readable XML.
+
+Everything is read through memory-mapped files. The index stores one 8-byte offset per entry and the folder tree is built in a single pass, so a million-entry archive takes about 70 MB of managed memory. File contents are only read when you preview or extract them. A compressed `.dcb` inside a `.p4k` is unpacked to a temporary file and memory-mapped, rather than held in RAM.
+
+The reading code lives in the `unp4k.archive` library, so it can be used without the GUI.
+
 # File Format Overview:
 
 The p4k files used by Star Citizen are Zip archives.

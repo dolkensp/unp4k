@@ -1,0 +1,343 @@
+using System.Diagnostics;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
+using Avalonia.Headless.XUnit;
+using Avalonia.Threading;
+using unp4k.archive;
+using unp4k.archive.tests;
+using unp4k.archive.Vfs;
+using unp4k.gui;
+using unp4k.gui.ViewModels;
+using unp4k.gui.Views;
+
+[assembly: AvaloniaTestApplication(typeof(unp4k.gui.tests.TestApp))]
+
+namespace unp4k.gui.tests;
+
+public static class TestApp
+{
+	/// <summary>
+	/// Real Skia rendering only when screenshots are wanted; otherwise the no-op renderer, so
+	/// timings measure the app rather than CPU rasterisation of every frame
+	/// </summary>
+	public static AppBuilder BuildAvaloniaApp()
+	{
+		var screenshots = Environment.GetEnvironmentVariable("UNP4K_SCREENSHOTS") != null;
+		var builder = AppBuilder.Configure<App>().WithInterFont();
+
+		return screenshots
+			? builder.UseSkia().UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = false })
+			: builder.UseHeadless(new AvaloniaHeadlessPlatformOptions { UseHeadlessDrawing = true });
+	}
+}
+
+public sealed class MainWindowTests : IDisposable
+{
+	private readonly String _directory = Directory.CreateTempSubdirectory("unp4k-gui-tests-").FullName;
+
+	/// <summary>
+	/// Screenshots go here when UNP4K_SCREENSHOTS is set, so the layout can be checked by eye
+	/// </summary>
+	private static readonly String? ScreenshotDirectory = Environment.GetEnvironmentVariable("UNP4K_SCREENSHOTS");
+
+	public void Dispose()
+	{
+		try { Directory.Delete(this._directory, recursive: true); } catch (IOException) { }
+	}
+
+	private String BuildArchive()
+	{
+		var (header, levels) = Fixtures.Bc1Texture(256);
+		var inner = new P4kBuilder().Add("objects/station/hangar.xml", "<Hangar size=\"large\" />", P4kArchive.MethodDeflate).ToArray();
+
+		var builder = new P4kBuilder()
+			.Add("Data/Scripts/Entities/Ships/Gladius.lua", "-- Aegis Gladius\nlocal speed = 220\nreturn { speed = speed }\n", P4kArchive.MethodZstd)
+			.Add("Data/Scripts/Entities/Ships/Hornet.lua", "-- Anvil Hornet\n", P4kArchive.MethodDeflate, encrypt: true)
+			.Add("Data/Libs/Config/ship_gladius.xml", Fixtures.CryXml(), P4kArchive.MethodZstd)
+			.Add("Data/Textures/ships/gladius_diff.dds", header.Concat(levels.Skip(2).SelectMany(l => l)).ToArray(), P4kArchive.MethodZstd)
+			.Add("Data/Textures/ships/gladius_diff.dds.1", levels[1], P4kArchive.MethodZstd)
+			.Add("Data/Textures/ships/gladius_diff.dds.2", levels[0], P4kArchive.MethodZstd)
+			.Add("Data/Objects/Ships/gladius.cgf", Enumerable.Range(0, 4000).Select(i => (Byte)(i * 7)).ToArray(), P4kArchive.MethodZstd)
+			.Add("Data/ObjectContainers/station.socpak", inner);
+
+		for (var i = 0; i < 300; i++) builder.Add($"Data/Objects/Props/prop_{i:D3}.cgf", new Byte[] { 1, 2, 3, (Byte)i });
+
+		var path = Path.Combine(this._directory, "Data.p4k");
+		builder.Write(path);
+		return path;
+	}
+
+	private static void WaitFor(Func<Boolean> condition, String what, Int32 timeoutMs = 20000)
+	{
+		var stopwatch = Stopwatch.StartNew();
+
+		while (!condition())
+		{
+			if (stopwatch.ElapsedMilliseconds > timeoutMs) throw new TimeoutException($"Timed out waiting for {what}");
+
+			Dispatcher.UIThread.RunJobs();
+			Thread.Sleep(10);
+		}
+
+		Dispatcher.UIThread.RunJobs();
+	}
+
+	private static void Screenshot(Window window, String name)
+	{
+		if (ScreenshotDirectory == null) return;
+
+		Directory.CreateDirectory(ScreenshotDirectory);
+		AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+		window.CaptureRenderedFrame()?.Save(Path.Combine(ScreenshotDirectory, name + ".png"));
+	}
+
+	private (MainWindow Window, MainWindowViewModel ViewModel) Open(String path)
+	{
+		var viewModel = new MainWindowViewModel();
+		var window = new MainWindow { DataContext = viewModel, Width = 1400, Height = 820 };
+		window.Show();
+
+		_ = viewModel.OpenAsync(path);
+		WaitFor(() => viewModel.Items.Count > 0, "the archive to open");
+
+		return (window, viewModel);
+	}
+
+	[AvaloniaFact]
+	public void ShowsStartPageBeforeAFileIsOpened()
+	{
+		var viewModel = new MainWindowViewModel();
+		var window = new MainWindow { DataContext = viewModel, Width = 1100, Height = 700 };
+		window.Show();
+		Dispatcher.UIThread.RunJobs();
+
+		Assert.False(viewModel.HasRoot);
+		Screenshot(window, "0-start");
+		window.Close();
+		viewModel.Dispose();
+	}
+
+	[AvaloniaFact]
+	public void BrowsesPreviewsAndSearches()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			// Root listing and tree
+			Assert.Equal("Data.p4k", viewModel.CurrentFolder!.Name);
+			Assert.Equal("Data", Assert.Single(viewModel.Items).Name);
+			Assert.Equal(new[] { "Data.p4k", "Data" }, viewModel.Tree.Rows.Select(r => r.Name));
+
+			// Address bar navigation, with a CryXML file selected and converted in the preview
+			viewModel.AddressText = "Data.p4k/Data/Libs/Config/ship_gladius.xml";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Text, "the XML preview");
+
+			Assert.Equal("Config", viewModel.CurrentFolder!.Name);
+			Assert.Equal("ship_gladius.xml", viewModel.SelectedItem!.Name);
+			Assert.Contains("<Root version=\"1\">", viewModel.Preview.Text);
+			Assert.True(viewModel.Preview.IsXml);
+			Assert.Equal("Config", viewModel.SelectedNode!.Name);
+			Screenshot(window, "1-xml-preview");
+
+			// Split DDS texture
+			viewModel.AddressText = "Data/Textures/ships/gladius_diff.dds";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Image, "the texture preview");
+			Assert.Equal(256, viewModel.Preview.Image!.PixelSize.Width);
+			Assert.Contains("split into 3 files", viewModel.Preview.Message);
+			Screenshot(window, "2-dds-preview");
+
+			// Binary file as hex
+			viewModel.AddressText = "Data/Objects/Ships/gladius.cgf";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Hex, "the hex preview");
+			Assert.Equal(250, viewModel.Preview.Hex!.Count);
+			Screenshot(window, "3-hex-preview");
+
+			// Back goes to the textures folder
+			viewModel.BackCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "ships" && viewModel.Items.Count == 3, "going back");
+
+			// Search across the archive
+			viewModel.SearchText = "gladius";
+			WaitFor(() => viewModel.IsSearchMode, "search results");
+			Assert.Equal(new[] { "Gladius.lua", "ship_gladius.xml", "gladius_diff.dds", "gladius_diff.dds.1", "gladius_diff.dds.2", "gladius.cgf" }.OrderBy(n => n), viewModel.Items.Select(i => i.Name).OrderBy(n => n));
+			Assert.True(window.FindControl<Button>("LocationHeader")!.IsVisible);
+			Assert.All(viewModel.Items, i => Assert.True(i.ShowLocation));
+
+			// Sorting by size puts the largest last; again reverses
+			viewModel.SortCommand.Execute("Size");
+			Assert.Equal("gladius_diff.dds.2", viewModel.Items[^1].Name);
+			viewModel.SortCommand.Execute("Size");
+			Assert.Equal("gladius_diff.dds.2", viewModel.Items[0].Name);
+			Assert.Equal("Size ▼", viewModel.Headers.Size);
+			viewModel.SortCommand.Execute("Name");
+			Screenshot(window, "4-search");
+
+			// Opening a result shows it in its folder
+			var lua = viewModel.Items.Single(i => i.Name == "Gladius.lua");
+			viewModel.OpenItemCommand.Execute(lua);
+			WaitFor(() => !viewModel.IsSearchMode && viewModel.SelectedItem?.Name == "Gladius.lua", "the search result's folder");
+			Assert.Equal("Ships", viewModel.CurrentFolder!.Name);
+			Assert.Equal(String.Empty, viewModel.SearchText);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
+	public void OpensNestedArchiveAndShowsItInTheTree()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			viewModel.AddressText = "Data/ObjectContainers";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "ObjectContainers" && viewModel.Items.Count == 1, "the folder listing");
+
+			var socpak = viewModel.Items.Single();
+			viewModel.SelectedItem = socpak;
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Info, "the container description");
+
+			viewModel.OpenItemCommand.Execute(socpak);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "station.socpak", "the container to open");
+
+			Assert.Same(socpak.Node, viewModel.CurrentFolder!.MountedFrom);
+			Assert.Equal("station.socpak", viewModel.SelectedNode!.Name);
+			Assert.Equal("ObjectContainers", viewModel.SelectedNode.Parent!.Name);
+
+			viewModel.AddressText = "Data.p4k/Data/ObjectContainers/station.socpak/objects/station/hangar.xml";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Text, "the nested file preview");
+			Assert.Equal("<Hangar size=\"large\" />", viewModel.Preview.Text);
+			Screenshot(window, "5-nested-archive");
+
+			// Up from inside the container goes back to the folder holding it, with it selected
+			viewModel.AddressText = "Data/ObjectContainers/station.socpak";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "station.socpak", "the container root");
+			viewModel.UpCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "ObjectContainers" && viewModel.SelectedItem != null, "going up");
+			Assert.Equal("station.socpak", viewModel.SelectedItem!.Name);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
+	public void ExtractsSelection()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+		var target = Path.Combine(this._directory, "out");
+
+		try
+		{
+			viewModel.AddressText = "Data/Scripts/Entities";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "Entities" && viewModel.Items.Count == 1, "the folder listing");
+
+			var task = viewModel.ExtractCommand.ExecuteAsync(new ExtractRequest(viewModel.Items, target));
+			WaitFor(() => task.IsCompleted, "extraction");
+
+			Assert.StartsWith("Extracted to", viewModel.StatusText);
+			Assert.Equal("-- Anvil Hornet\n", File.ReadAllText(Path.Combine(target, "Ships", "Hornet.lua")));
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
+	public void BrowsesAGameDatabase()
+	{
+		var dcb = FindGameDcb();
+		if (dcb == null) Assert.Skip("Game2.dcb not found");
+
+		var (window, viewModel) = this.Open(dcb);
+
+		try
+		{
+			viewModel.AddressText = "libs/foundry/records/tagdatabase/tagdatabase.tagdatabase.xml";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Text, "the record preview", 60000);
+
+			Assert.StartsWith("<Records __path=", viewModel.Preview.Text);
+			Screenshot(window, "6-dataforge");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	/// <summary>
+	/// Times the UI against a large archive given in UNP4K_LARGE_ARCHIVE (skipped otherwise)
+	/// </summary>
+	[AvaloniaFact]
+	public void LargeArchiveStaysResponsive()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a large .p4k to run");
+
+		var output = TestContext.Current.TestOutputHelper!;
+		var stopwatch = Stopwatch.StartNew();
+		var (window, viewModel) = this.Open(path);
+		output.WriteLine($"open until listed: {stopwatch.ElapsedMilliseconds} ms ({viewModel.StatusText})");
+
+		try
+		{
+			// Walk down the first folder at each level, as a user clicking through would
+			var depth = 0;
+			while (viewModel.Items.FirstOrDefault(i => i.IsFolder) is { } folder)
+			{
+				stopwatch.Restart();
+				viewModel.OpenItemCommand.Execute(folder);
+				WaitFor(() => viewModel.CurrentFolder == folder.Node && viewModel.Items.Count > 0 && viewModel.Items[0].Node.Parent == folder.Node, "a folder listing");
+				output.WriteLine($"open {folder.Name}: {stopwatch.ElapsedMilliseconds} ms, {viewModel.Items.Count} items");
+				depth++;
+			}
+
+			stopwatch.Restart();
+			viewModel.SearchText = "lod3";
+			WaitFor(() => viewModel.IsSearchMode, "search results", 60000);
+			output.WriteLine($"search incl. 250 ms debounce: {stopwatch.ElapsedMilliseconds} ms, {viewModel.StatusText}");
+
+			GC.Collect();
+			GC.WaitForPendingFinalizers();
+			using var process = Process.GetCurrentProcess();
+			output.WriteLine($"managed heap {GC.GetTotalMemory(true) / 1048576} MB, working set {process.WorkingSet64 / 1048576} MB");
+			Screenshot(window, "7-large-archive");
+
+			Assert.True(depth > 0);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	private static String? FindGameDcb()
+	{
+		for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
+		{
+			var candidate = Path.Combine(directory.FullName, "Game2.dcb");
+			if (File.Exists(candidate)) return candidate;
+		}
+
+		return null;
+	}
+}
