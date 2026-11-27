@@ -1,26 +1,12 @@
 ﻿using System;
 using System.Linq;
 using System.IO;
-using System.Text;
-using System.Xml;
 using unforge;
 
 namespace unp4k.fs
 {
 	internal class DataForgeFileSystem : VirtualDirectoryNode
 	{
-		private static readonly XmlWriterSettings _xmlSettings = new XmlWriterSettings
-		{
-			OmitXmlDeclaration = true,
-			Encoding = new UTF8Encoding(false), // UTF-8, no BOM
-			Indent = true,
-			IndentChars = "  ",
-			NewLineChars = "\r\n",
-			NewLineHandling = NewLineHandling.Replace,
-			ConformanceLevel = ConformanceLevel.Document,
-			CheckCharacters = false
-		};
-
 		public static VirtualNode BuildFileTree(DataForge dataForge)
 		{
 			var root = new DataForgeFileSystem { Path = String.Empty };
@@ -43,13 +29,9 @@ namespace unp4k.fs
 
 							GetContent = () =>
 							{
-								var node = dataForge.ReadRecordByPathAsXml(path);
-
 								using (var ms = new MemoryStream())
-								using (var writer = XmlWriter.Create(ms, _xmlSettings))
 								{
-									node.WriteTo(writer);
-									writer.Flush();
+									dataForge.WriteRecordsByPath(path, ms);
 
 									return ms.ToArray();
 								}

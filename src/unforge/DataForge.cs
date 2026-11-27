@@ -136,7 +136,7 @@ namespace unforge
 			this.TextLength = this.ReadUInt32();
 			this.BlobLength = this.IsLegacy ? 0 : this.ReadUInt32();
 
-			this.PathToRecordMap = new Dictionary<String, Int32> { };
+			this.PathToRecordMap = new Dictionary<String, List<Int32>> { };
 			this.ReferenceToRecordMap = new Dictionary<Guid, Int32> { };
 
 			// this.ReportOffsets();
@@ -147,7 +147,8 @@ namespace unforge
 				var record = DataForgeRecordDefinition.ReadFromStream(this);
 
 				var filename = record.FileName;
-				this.PathToRecordMap[filename] = recordIndex;
+				if (!this.PathToRecordMap.TryGetValue(filename, out var recordIndexes)) this.PathToRecordMap[filename] = recordIndexes = new List<Int32>(1) { };
+				recordIndexes.Add(recordIndex);
 				this.ReferenceToRecordMap[record.Hash] = recordIndex;
 			}
 
@@ -167,9 +168,9 @@ namespace unforge
 		}
 
 		/// <summary>
-		/// Converts Paths to RecordIndexes
+		/// Converts Paths to RecordIndexes. Several records can share one path; they are kept in file order.
 		/// </summary>
-		public Dictionary<String, Int32> PathToRecordMap { get; }
+		public Dictionary<String, List<Int32>> PathToRecordMap { get; }
 
 		/// <summary>
 		/// Converts References to RecordIndexes
@@ -756,14 +757,73 @@ namespace unforge
 
 		public XmlElement ReadRecordByPathAsXml(String path)
 		{
-			if (!this.PathToRecordMap.TryGetValue(path, out var recordIndex)) throw new FileNotFoundException();
+			if (!this.PathToRecordMap.TryGetValue(path, out var recordIndexes)) throw new FileNotFoundException();
 
 			var xml = new XmlDocument();
 
 			lock (this.BaseStream)
 			{
-				return this.ReadRecordAtIndexAsXml(xml, recordIndex);
+				if (recordIndexes.Count == 1) return this.ReadRecordAtIndexAsXml(xml, recordIndexes[0]);
+
+				// Several records share this path, so wrap them in one root element
+				var root = xml.CreateElement(SharedPathRootName);
+				root.SetAttribute("__path", path);
+
+				foreach (var recordIndex in recordIndexes)
+				{
+					var node = this.ReadRecordAtIndexAsXml(xml, recordIndex);
+					if (node != null) root.AppendChild(node);
+				}
+
+				return root.HasChildNodes ? root : null;
 			}
+		}
+
+		/// <summary>
+		/// Root element used when several records share one path
+		/// </summary>
+		public const String SharedPathRootName = "Records";
+
+		/// <summary>
+		/// Writes every record stored at a path as XML. A path with several records is wrapped in a
+		/// <see cref="SharedPathRootName"/> element. Records are read and written one at a time, so
+		/// memory use is bounded by the largest single record rather than the whole file.
+		/// </summary>
+		/// <returns>false if no record at the path produced any XML (nothing was written)</returns>
+		public Boolean WriteRecordsByPath(String path, Stream output)
+		{
+			if (!this.PathToRecordMap.TryGetValue(path, out var recordIndexes)) throw new FileNotFoundException();
+
+			var shared = recordIndexes.Count > 1;
+			var written = false;
+
+			using (var writer = XmlWriter.Create(output, _xmlSettings))
+			{
+				foreach (var recordIndex in recordIndexes)
+				{
+					XmlElement node;
+
+					lock (this.BaseStream)
+					{
+						node = this.ReadRecordAtIndexAsXml(new XmlDocument(), recordIndex);
+					}
+
+					if (node == null) continue;
+
+					if (shared && !written)
+					{
+						writer.WriteStartElement(SharedPathRootName);
+						writer.WriteAttributeString("__path", path);
+					}
+
+					node.WriteTo(writer);
+					written = true;
+				}
+
+				if (shared && written) writer.WriteEndElement();
+			}
+
+			return written;
 		}
 
 		public XmlElement ReadRecordByReferenceAsXml(XmlNode xmlNode, Guid reference)
@@ -849,21 +909,19 @@ namespace unforge
 		{
 			foreach (var fileReference in this.PathToRecordMap.Keys)
 			{
-				var node = this.ReadRecordByPathAsXml(fileReference);
-
-				if (node == null) continue;
-
 				var newPath = Path.Combine(Path.GetDirectoryName(filename), fileReference);
 
-				if (!Directory.Exists(Path.GetDirectoryName(newPath))) Directory.CreateDirectory(Path.GetDirectoryName(newPath));
+				Directory.CreateDirectory(Path.GetDirectoryName(newPath));
 
+				Boolean written;
 
-				using (var fileStream= File.OpenWrite(newPath))
-				using (var writer = XmlWriter.Create(fileStream, _xmlSettings))
+				// File.Create truncates; File.OpenWrite would leave the tail of a larger existing file behind
+				using (var fileStream = File.Create(newPath))
 				{
-					node.WriteTo(writer);
-					writer.Flush();
+					written = this.WriteRecordsByPath(fileReference, fileStream);
 				}
+
+				if (!written) File.Delete(newPath);
 			}
 		}
 	}
