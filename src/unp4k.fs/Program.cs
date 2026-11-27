@@ -4,8 +4,10 @@ using ICSharpCode.SharpZipLib.Zip;
 using System;
 using System.IO;
 using System.Linq;
+using System.Runtime.InteropServices;
 using System.Threading;
 using unforge;
+using unp4k.fs.Fuse;
 
 namespace unp4k.fs
 {
@@ -26,7 +28,7 @@ namespace unp4k.fs
 			{
 				Console.WriteLine($"Creating virtual filesystem from {filePath}...");
 
-				var vfs = GetFileSystem(filePath);
+				using var vfs = GetFileSystem(filePath);
 
 				if (Path.GetFullPath(workspaceDirectory) == Path.GetPathRoot(workspaceDirectory))
 				{
@@ -60,24 +62,24 @@ namespace unp4k.fs
 				Console.WriteLine($"File system created. Mounting filesystem to {workspaceDirectory}...");
 				Console.WriteLine();
 
-				using var mre = new ManualResetEvent(false);
-				using var dokanLogger = new ConsoleLogger("[Dokan] ");
-				using var dokan = new Dokan(dokanLogger);
+				using var mount = MountFileSystem(vfs, workspaceDirectory);
 
-				Console.CancelKeyPress += (object sender, ConsoleCancelEventArgs e) =>
+				vfs.Start(DataForgeFileSystem.PrefetchWorkers, backgroundIndexing: true);
+
+				// Unmount before the process dies (Ctrl-C, terminal closed, kill), otherwise the mount point is left stale.
+				// The process then terminates as it normally would for that signal.
+				void Shutdown(PosixSignalContext context)
 				{
-					e.Cancel = true;
-					mre.Set();
-				};
+					mount.Dispose();
+					vfs.Dispose();
+					if (cleanupWorkspaceDirectory) TryDeleteDirectory(workspaceDirectory);
+				}
 
-				var dokanBuilder = new DokanInstanceBuilder(dokan)
-					.ConfigureOptions(options =>
-					{
-						options.Options = DokanOptions.WriteProtection; // DokanOptions.DebugMode | DokanOptions.StderrOutput;
-						options.MountPoint = workspaceDirectory;
-					});
+				using var sigint = PosixSignalRegistration.Create(PosixSignal.SIGINT, Shutdown);
+				using var sigterm = PosixSignalRegistration.Create(PosixSignal.SIGTERM, Shutdown);
+				using var sighup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Shutdown);
+				using var sigquit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, Shutdown);
 
-				using (var dokanInstance = dokanBuilder.Build(vfs))
 				{
 					// TODO: Put a menu system here for unmounting, remounting, etc.
 
@@ -94,6 +96,9 @@ namespace unp4k.fs
 						Console.WriteLine($"1: Adjust Max Reference Depth ({DataForge.MaxReferenceDepth})");
 						Console.WriteLine($"2: Adjust Max Pointer Depth   ({DataForge.MaxPointerDepth})");
 						Console.WriteLine($"3: Adjust Max Nodes           ({DataForge.MaxNodes})");
+						Console.Write(blank);
+						var (known, total) = vfs.IndexProgress;
+						Console.WriteLine(total == 0 ? "" : $"Record sizes indexed: {known:N0} / {total:N0} (press any other key to refresh)");
 						Console.Write(blank);
 						Console.WriteLine("Q / ESC: Quit");
 						var position = Console.GetCursorPosition();
@@ -164,7 +169,62 @@ namespace unp4k.fs
 			}
 			finally
 			{
-				if (cleanupWorkspaceDirectory) Directory.Delete(workspaceDirectory);
+				if (cleanupWorkspaceDirectory) TryDeleteDirectory(workspaceDirectory);
+			}
+		}
+
+		private static void TryDeleteDirectory(String path)
+		{
+			try
+			{
+				if (Directory.Exists(path)) Directory.Delete(path);
+			}
+			catch (IOException ex)
+			{
+				Console.Error.WriteLine($"Unable to remove mount point {path}: {ex.Message}");
+			}
+		}
+
+		private static IDisposable MountFileSystem(VirtualFileSystem vfs, String mountPoint)
+		{
+			if (OperatingSystem.IsWindows()) return MountDokan(vfs, mountPoint);
+
+			if (OperatingSystem.IsMacOS())
+			{
+				if (!FuseNative.IsAvailable())
+					throw new PlatformNotSupportedException("No FUSE library found. Install FUSE-T (brew install macos-fuse-t/homebrew-cask/fuse-t) or macFUSE.");
+
+				return new FuseFileSystem(vfs, mountPoint);
+			}
+
+			throw new PlatformNotSupportedException("unp4k.fs currently supports Windows (Dokan) and macOS (FUSE-T / macFUSE)");
+		}
+
+		private static IDisposable MountDokan(VirtualFileSystem vfs, String mountPoint)
+		{
+			var dokanLogger = new ConsoleLogger("[Dokan] ");
+			var dokan = new Dokan(dokanLogger);
+
+			var dokanInstance = new DokanInstanceBuilder(dokan)
+				.ConfigureOptions(options =>
+				{
+					options.Options = DokanOptions.WriteProtection; // DokanOptions.DebugMode | DokanOptions.StderrOutput;
+					options.MountPoint = mountPoint;
+				})
+				.Build(vfs);
+
+			return new DisposableGroup(dokanInstance, dokan, dokanLogger);
+		}
+
+		private sealed class DisposableGroup(params IDisposable[] items) : IDisposable
+		{
+			private Int32 _disposed;
+
+			public void Dispose()
+			{
+				if (Interlocked.Exchange(ref this._disposed, 1) != 0) return;
+
+				foreach (var item in items) item.Dispose();
 			}
 		}
 
@@ -178,7 +238,7 @@ namespace unp4k.fs
 
 				var rootNode = CompressedFileSystem.BuildFileTree(p4k);
 
-				return new VirtualFileSystem(rootNode)
+				return new VirtualFileSystem(rootNode, filePath)
 				{
 					VolumeLabel = "Star Citizen",
 					FileSystemName = "P4K Compressed Archive",
@@ -195,9 +255,10 @@ namespace unp4k.fs
 
 				Console.WriteLine("DataForge file loaded. Creating virtual filesystem...");
 
-				var rootNode = DataForgeFileSystem.BuildFileTree(df);
+				var readers = DataForgeFileSystem.CreateReaderPool(df, df.CreateReader);
+				var rootNode = DataForgeFileSystem.BuildFileTree(df, readers);
 
-				return new VirtualFileSystem(rootNode)
+				return new VirtualFileSystem(rootNode, filePath)
 				{
 					VolumeLabel = "Star Citizen",
 					FileSystemName = $"DataForge {df.FileVersion}",

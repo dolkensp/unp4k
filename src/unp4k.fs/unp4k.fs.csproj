@@ -4,8 +4,10 @@
 		<TargetFrameworks>net6.0;net8.0;net10.0</TargetFrameworks>
 		<LangVersion>Latest</LangVersion>
 		<PlatformTarget>AnyCPU</PlatformTarget>
-		<RuntimeIdentifier>win-x64</RuntimeIdentifier>
 		<OutputType>Exe</OutputType>
+		<AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+		<!-- Record generation allocates heavily on several threads; workstation GC serialises it -->
+		<ServerGarbageCollection>true</ServerGarbageCollection>
 		<StartupObject>unp4k.fs.Program</StartupObject>
 	</PropertyGroup>
 

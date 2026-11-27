@@ -4,23 +4,20 @@ using System;
 using System.Collections.Generic;
 using System.IO;
 using System.Linq;
-using System.Runtime.Caching;
 using System.Security.AccessControl;
 using System.Security.Principal;
 
 namespace unp4k.fs
 {
-	internal class VirtualFileSystem : IDokanOperations2
+	internal partial class VirtualFileSystem : IDokanOperations2
 	{
 		public int DirectoryListingTimeoutResetIntervalMs => 30000;
 
-		private readonly VirtualNode _rootNode;
 		public DateTime Timestamp { get; set; } = DateTime.MinValue;
 		public String VolumeLabel { get; set; } = "Virtual File System";
 		public String FileSystemName { get; set; } = "Virtual File System";
 		public Int64 VolumeSize { get; set; } = 0;
 
-		public VirtualFileSystem(VirtualNode rootNode) => this._rootNode = rootNode;
 
 		public void Cleanup(ReadOnlyNativeMemory<char> fileNamePtr, ref DokanFileInfo info)
 		{
@@ -144,7 +141,7 @@ namespace unp4k.fs
 			return NtStatus.Success;
 		}
 
-		private VirtualDirectoryNode GetDirectoryNode(String path)
+		internal VirtualDirectoryNode GetDirectoryNode(String path)
 		{
 			VirtualDirectoryNode current = (VirtualDirectoryNode)this._rootNode;
 
@@ -178,7 +175,7 @@ namespace unp4k.fs
 			return current;
 		}
 
-		private VirtualFileNode GetFileNode(String path)
+		internal VirtualFileNode GetFileNode(String path)
 		{
 			VirtualDirectoryNode current = (VirtualDirectoryNode)this._rootNode;
 
@@ -333,13 +330,7 @@ namespace unp4k.fs
 				return NtStatus.ObjectNameNotFound;
 			}
 
-			if (!fileNode.Length.HasValue)
-			{
-				var content = this.GetCachedContent(fileNode);
-				fileNode.Length = content.Length;
-			}
-
-			fileInfo.Length = fileNode.Length.Value;
+			fileInfo.Length = this.GetLength(fileNode);
 			fileInfo.Attributes = FileAttributes.ReadOnly | FileAttributes.Archive;
 
 			fileInfo.CreationTime = this.Timestamp;
@@ -432,22 +423,6 @@ namespace unp4k.fs
 			return NtStatus.Success;
 		}
 
-		private Byte[] GetCachedContent(VirtualFileNode fileNode)
-		{
-			var content = MemoryCache.Default.Get(fileNode.Path) as Byte[];
-
-			if (content != null) return content;
-
-			content = fileNode.GetContent();
-
-			MemoryCache.Default.Set(fileNode.Path, content, new CacheItemPolicy
-			{
-				SlidingExpiration = TimeSpan.FromSeconds(30)
-			});
-
-			return content ?? Array.Empty<Byte>();
-		}
-
 		private void WritePayloadToBuffer(
 			Byte[] data,
 			NativeMemory<Byte> buffer,
@@ -517,6 +492,5 @@ namespace unp4k.fs
 			return NtStatus.NotImplemented;
 		}
 
-		public void ClearCache() => MemoryCache.Default.Trim(100);
 	}
 }
