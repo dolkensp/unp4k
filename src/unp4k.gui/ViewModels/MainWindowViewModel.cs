@@ -688,6 +688,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		}
 		catch (OperationCanceledException)
 		{
+			this.StatusText = $"Stopped waiting for {container.Name}: it carries on opening in the background, so opening it again is quicker";
 			return null;
 		}
 		catch (Exception ex)
