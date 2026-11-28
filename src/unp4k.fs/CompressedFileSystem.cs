@@ -1,10 +1,10 @@
-﻿using ICSharpCode.SharpZipLib.Zip;
-using System;
+﻿using System;
 using System.IO;
 using System.Linq;
 using System.Text;
 using System.Xml;
 using unforge;
+using unp4k.archive;
 
 namespace unp4k.fs
 {
@@ -23,13 +23,15 @@ namespace unp4k.fs
 		};
 
 		/// <param name="raw">Serve every entry exactly as stored: no CryXML conversion and no DataForge records</param>
-		public static VirtualNode BuildFileTree(ZipFile p4k, Boolean raw = false)
+		public static VirtualNode BuildFileTree(P4kArchive p4k, Boolean raw = false)
 		{
 			var root = new CompressedFileSystem { Path = String.Empty };
 
-			foreach (ZipEntry entry in p4k)
+			for (var index = 0; index < p4k.Count; index++)
 			{
-				var segments = entry.Name.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
+				var entry = p4k.GetEntry(index);
+				var name = p4k.GetName(index);
+				var segments = name.Split(new[] { '\\', '/' }, StringSplitOptions.RemoveEmptyEntries);
 				var currentNode = (VirtualDirectoryNode)root;
 
 				for (int i = 0; i < segments.Length; i++)
@@ -44,7 +46,7 @@ namespace unp4k.fs
 							MergeDataForge(p4k, entry, currentNode);
 						}
 
-						currentNode.Children[segment] = raw ? CreateRawFileNode(p4k, entry) : CreateFileNode(p4k, entry);
+						currentNode.Children[segment] = raw ? CreateRawFileNode(p4k, entry, name) : CreateFileNode(p4k, entry, name);
 					}
 					else
 					{
@@ -69,39 +71,39 @@ namespace unp4k.fs
 		/// Files starting with a CryXML header are served converted to text XML, everything else as-is. The header is
 		/// only read when the file's size or content is first needed; until then its length is unknown.
 		/// </summary>
-		private static VirtualFileNode CreateFileNode(ZipFile p4k, ZipEntry entry)
+		private static VirtualFileNode CreateFileNode(P4kArchive p4k, P4kEntry entry, String name)
 		{
 			return new VirtualFileNode
 			{
-				Path = entry.Name,
+				Path = name,
 				IsGenerated = true,
 				RawLength = entry.Size,
 				NeedsConversion = () => IsCryXml(p4k, entry),
-				OpenStream = () => p4k.GetInputStream(entry),
-				GetContent = () => ConvertCryXml(ReadAll(p4k, entry)),
+				OpenStream = () => p4k.Open(entry),
+				GetContent = () => ConvertCryXml(p4k.ReadAllBytes(entry)),
 			};
 		}
 
 		/// <summary>
 		/// The entry as stored in the archive (decompressed and decrypted, but not converted)
 		/// </summary>
-		private static VirtualFileNode CreateRawFileNode(ZipFile p4k, ZipEntry entry)
+		private static VirtualFileNode CreateRawFileNode(P4kArchive p4k, P4kEntry entry, String name)
 		{
 			return new VirtualFileNode
 			{
-				Path = entry.Name,
+				Path = name,
 				Length = entry.Size,
 				RawLength = entry.Size,
-				OpenStream = () => p4k.GetInputStream(entry),
-				GetContent = () => ReadAll(p4k, entry),
+				OpenStream = () => p4k.Open(entry),
+				GetContent = () => p4k.ReadAllBytes(entry),
 			};
 		}
 
-		private static Boolean IsCryXml(ZipFile p4k, ZipEntry entry)
+		private static Boolean IsCryXml(P4kArchive p4k, P4kEntry entry)
 		{
 			if (entry.Size < 7) return false;
 
-			using var stream = p4k.GetInputStream(entry);
+			using var stream = p4k.Open(entry);
 
 			Span<Byte> header = stackalloc Byte[7];
 			var read = 0;
@@ -116,16 +118,6 @@ namespace unp4k.fs
 		}
 
 		private static Boolean IsCryXmlHeader(ReadOnlySpan<Byte> header) => header.StartsWith("CryXml"u8) || header.StartsWith("CRY3SDK"u8);
-
-		private static Byte[] ReadAll(ZipFile p4k, ZipEntry entry)
-		{
-			using var stream = p4k.GetInputStream(entry);
-			using var ms = new MemoryStream(entry.Size > 0 && entry.Size < Int32.MaxValue ? (Int32)entry.Size : 0);
-
-			stream.CopyTo(ms);
-
-			return ms.ToArray();
-		}
 
 		private static Byte[] ConvertCryXml(Byte[] raw)
 		{
@@ -156,20 +148,14 @@ namespace unp4k.fs
 		/// Adds the records of an embedded DataForge file next to it. Record folders are merged into existing archive
 		/// folders (e.g. Data/Libs), whichever order the archive lists them in.
 		/// </summary>
-		private static void MergeDataForge(ZipFile p4k, ZipEntry entry, VirtualDirectoryNode target)
+		private static void MergeDataForge(P4kArchive p4k, P4kEntry entry, VirtualDirectoryNode target)
 		{
-			// The buffer must outlive this method: records are generated from it on demand
-			var bufferedStream = new MemoryStream(entry.Size > 0 && entry.Size < Int32.MaxValue ? (Int32)entry.Size : 0);
-			using (var s = p4k.GetInputStream(entry))
-			{
-				s.CopyTo(bufferedStream);
-			}
+			// A compressed .dcb is unpacked to a temporary file and memory-mapped (not held in RAM); the
+			// region lives as long as the archive, since records are generated from it on demand
+			var region = p4k.OpenRegion(entry.Index);
 
-			var buffer = bufferedStream.GetBuffer();
-			var length = (Int32)bufferedStream.Length;
-
-			var df = new DataForge(bufferedStream);
-			var readers = DataForgeFileSystem.CreateReaderPool(df, () => df.CreateReader(new MemoryStream(buffer, 0, length, writable: false)));
+			var df = new DataForge(region.OpenStream(0, region.Length));
+			var readers = DataForgeFileSystem.CreateReaderPool(df, () => df.CreateReader(region.OpenStream(0, region.Length)));
 			var dfRoot = (VirtualDirectoryNode)DataForgeFileSystem.BuildFileTree(df, readers);
 
 			Merge(dfRoot, target);

@@ -1,12 +1,12 @@
 ﻿using DokanNet;
 using DokanNet.Logging;
-using ICSharpCode.SharpZipLib.Zip;
 using System;
 using System.IO;
 using System.Linq;
 using System.Runtime.InteropServices;
 using System.Threading;
 using unforge;
+using unp4k.archive;
 using unp4k.fs.Fuse;
 
 namespace unp4k.fs
@@ -236,9 +236,8 @@ namespace unp4k.fs
 		{
 			if (Path.GetExtension(filePath).Equals(".p4k", StringComparison.OrdinalIgnoreCase))
 			{
-				var key = new Byte[] { 0x5E, 0x7A, 0x20, 0x02, 0x30, 0x2E, 0xEB, 0x1A, 0x3B, 0xB6, 0x17, 0xC3, 0x0F, 0xDE, 0x1E, 0x47 };
-
-				var p4k = new ZipFile(filePath) { Key = key };
+				// Memory-mapped; one 8-byte index entry per file (see unp4k.archive)
+				var p4k = P4kArchive.Open(filePath);
 
 				var rootNode = CompressedFileSystem.BuildFileTree(p4k, raw);
 

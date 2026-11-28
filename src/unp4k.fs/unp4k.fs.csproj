@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
 
   <PropertyGroup>
-		<TargetFrameworks>net6.0;net8.0;net10.0</TargetFrameworks>
+		<TargetFrameworks>net10.0</TargetFrameworks>
 		<LangVersion>Latest</LangVersion>
 		<PlatformTarget>AnyCPU</PlatformTarget>
 		<OutputType>Exe</OutputType>
@@ -36,7 +36,7 @@
 	</ItemGroup>
 
 	<ItemGroup>
-	  <ProjectReference Include="..\ICSharpCode.SharpZipLib\ICSharpCode.SharpZipLib.csproj" />
+	  <ProjectReference Include="..\unp4k.archive\unp4k.archive.csproj" />
 	  <ProjectReference Include="..\unforge\unforge.csproj" />
 	</ItemGroup>
 
