@@ -331,3 +331,15 @@ allowed) whose clips are known by the paths in their index. `$AnimEventDatabase`
 
 "In place" takes the clip's travel out: the hips' horizontal drift from the bind pose is subtracted
 from every bone (height and turning are kept).
+
+### Moving parts of models (`.cga`)
+
+Ships, doors, canopies and landing gear legs that are `.cga` models animate their **nodes**: a
+model's `.chrparams` sits beside the `.cga` (3,885 do) and lists its clips by action name
+(`canopy_open`, `landing_gear_extend`, `ladder_retract`…) under its `#filepath`, with
+`$TracksDatabase` for the `.dba` holding them. A track's id is the CRC-32 of the node's name, as
+for bones, so the node table works as a skeleton (`IvoSkeleton.FromNodes`: each node's local
+matrix is its bind rotation and position). Each submesh belongs to one node (`IvoSubmesh.Node`)
+and its vertices are stored already placed by that node, so a submesh moves rigidly with its node
+(`ModelLoader.NodeRig`, used for any model with moving parts). A `.dba` can hold clips for
+different models (each leg of a gear, the hull and the dashboard): each clip finds its own model.

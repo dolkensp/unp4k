@@ -1131,6 +1131,46 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	/// <summary>
+	/// A ship with its loadout plays its moving parts: the landing gear retracts on every leg
+	/// (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[AvaloniaFact]
+	public void RetractsAShipsLandingGear()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.Preview.IncludeLoadout = true;
+			viewModel.AddressText = "Data/Objects/Spaceships/Ships/AEGS/Gladius/AEGS_Gladius.cga";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.HasAnimation, "the moving parts", timeoutMs: 120000);
+
+			var preview = viewModel.Preview;
+			Assert.False(preview.IsAnimationFile);
+			var retract = preview.Clips.First(c => c.Label.StartsWith("landing gear retract"));
+			Assert.Contains("4 parts", retract.Label);
+			preview.SelectedClip = retract;
+
+			// The end of the clip: the gear is up, so the vertices differ from the model as loaded
+			var loaded = preview.Model!;
+			preview.AnimationFrame = preview.AnimationEnd;
+			WaitFor(() => !ReferenceEquals(preview.Model, loaded), "the gear to move", timeoutMs: 30000);
+			Assert.Same(loaded.Materials, preview.Model!.Materials);
+			Assert.NotEqual(loaded.Mesh.Positions, preview.Model.Mesh.Positions);
+		}
+		finally
+		{
+			viewModel.Preview.IncludeLoadout = false;
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	/// <summary>
 	/// An animation plays on a character using its skeleton (UNP4K_LARGE_ARCHIVE: a Data.p4k)
 	/// </summary>
 	[AvaloniaFact]

@@ -48,6 +48,27 @@ namespace unp4k.archive.Models
 			Parallel.ForEach(this.Parts, part => part.Apply(this.BindPositions, result, moves));
 			return result;
 		}
+
+		/// <summary>
+		/// Moves this rig's vertices where they sit inside a larger mesh: from <paramref name="offset"/>
+		/// in <paramref name="bind"/>/<paramref name="result"/>, placed there by <paramref name="world"/>
+		/// (an item fitted to a ship). Each bone's move is applied in the rig's own space.
+		/// </summary>
+		public void ApplyInto(Matrix4x4[] pose, Vector3[] bind, Vector3[] result, Int32 offset, Matrix4x4 world)
+		{
+			var bones = this.Skeleton.Bones;
+			var moves = new Matrix4x4[bones.Count];
+			var conjugate = !world.IsIdentity && Matrix4x4.Invert(world, out var toLocal);
+			Matrix4x4.Invert(world, out var inverse);
+
+			for (var j = 0; j < moves.Length; j++)
+			{
+				var move = Matrix4x4.Invert(bones[j].World, out var unbind) ? unbind * pose[j] : Matrix4x4.Identity;
+				moves[j] = conjugate ? inverse * move * world : move;
+			}
+
+			foreach (var part in this.Parts) part.Apply(bind, result, moves, offset);
+		}
 	}
 
 	/// <summary>
@@ -86,8 +107,9 @@ namespace unp4k.archive.Models
 
 		public Boolean IsSkinned => this.Skin is { SkinInfluences: > 0 } && this.BoneMap != null;
 
-		internal void Apply(Vector3[] bind, Vector3[] result, Matrix4x4[] moves)
+		internal void Apply(Vector3[] bind, Vector3[] result, Matrix4x4[] moves, Int32 offset = 0)
 		{
+			var start = this.VertexStart + offset;
 			if (this.IsSkinned)
 			{
 				var mesh = this.Skin!;
@@ -97,7 +119,7 @@ namespace unp4k.archive.Models
 
 				for (var v = 0; v < count; v++)
 				{
-					var position = bind[this.VertexStart + v];
+					var position = bind[start + v];
 					var sum = Vector3.Zero;
 					var total = 0;
 
@@ -114,13 +136,13 @@ namespace unp4k.archive.Models
 						total += weight;
 					}
 
-					if (total > 0) result[this.VertexStart + v] = sum / total;
+					if (total > 0) result[start + v] = sum / total;
 				}
 			}
 			else if (this.Bone >= 0 && this.Bone < moves.Length)
 			{
 				var move = moves[this.Bone];
-				for (var v = this.VertexStart; v < this.VertexStart + this.VertexCount; v++) result[v] = Vector3.Transform(bind[v], move);
+				for (var v = start; v < start + this.VertexCount && v < result.Length; v++) result[v] = Vector3.Transform(bind[v], move);
 			}
 		}
 	}

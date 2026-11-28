@@ -260,6 +260,36 @@ public sealed class ModelTests : IDisposable
 	}
 
 	[Fact]
+	public void AModelsNodesActAsASkeleton()
+	{
+		var nodes = IvoModel.ReadNodes(SocBuilder.NodeModel(("ship", Vector3.Zero), ("canopy", new Vector3(0, 2, 1))));
+		var skeleton = IvoSkeleton.FromNodes(nodes)!;
+
+		// Animation tracks find a node by the CRC-32 of its name, as they find a bone
+		Assert.Equal(2, skeleton.Bones.Count);
+		Assert.Equal(IvoAnimation.BoneHash("canopy"), skeleton.Bones[1].Id);
+		Assert.Equal(new Vector3(0, 2, 1), skeleton.Bones[1].World.Translation);
+	}
+
+	[Fact]
+	public void ARigMovesItsVerticesWhereTheyAreFitted()
+	{
+		// A skeleton drawn as bones, fitted 10 m along X inside a larger mesh (3 vertices before it)
+		var skeleton = IvoSkeleton.Read(IvoBuilder.SkeletonFile(("root", -1, Vector3.Zero), ("arm", 0, new Vector3(0, 5, 0)), ("hand", 1, new Vector3(1, 5, 0))))!;
+		var rig = ModelLoader.SkeletonModel(skeleton, "rig.chr").Rig!;
+		var world = Matrix4x4.CreateTranslation(10, 0, 0);
+		var bind = new Vector3[3].Concat(rig.BindPositions.Select(p => Vector3.Transform(p, world))).ToArray();
+		var result = (Vector3[])bind.Clone();
+
+		// Every bone 2 m up: the fitted vertices move 2 m up, the others stay
+		var pose = skeleton.Bones.Select(b => b.World * Matrix4x4.CreateTranslation(0, 0, 2)).ToArray();
+		rig.ApplyInto(pose, bind, result, 3, world);
+
+		Assert.Equal(bind.Take(3), result.Take(3));
+		for (var v = 3; v < bind.Length; v++) Assert.Equal(bind[v] + new Vector3(0, 0, 2), result[v], new Vector3Comparer(1e-3f));
+	}
+
+	[Fact]
 	public void ACharactersAttachmentsFollowTheirBones()
 	{
 		var path = Path.Combine(this._directory, "Rig.p4k");

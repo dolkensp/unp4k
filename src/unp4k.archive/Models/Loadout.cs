@@ -310,7 +310,35 @@ namespace unp4k.archive.Models
 			if (records.Record(entityPath) is not { } entity) return null;
 
 			var stack = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { entity.Path };
-			return new Loadout(entity.Path, entity.Geometry, Entries(records, entity, entity.Loadout, 1, maxDepth, stack, cancellationToken));
+			var entries = Entries(records, entity, entity.Loadout, 1, maxDepth, stack, cancellationToken).ToList();
+			entries.AddRange(LandingGear(records, entityPath));
+			return new Loadout(entity.Path, entity.Geometry, entries);
+		}
+
+		/// <summary>
+		/// A vehicle's landing gear: not in its loadout but in the landing system its record names
+		/// (<c>VehicleComponentParams landingSystem</c> → <c>VehicleLandingGearSystem</c>), each leg a
+		/// model hung from a node of the vehicle ("helper_landing_gear_front")
+		/// </summary>
+		public static IEnumerable<LoadoutEntry> LandingGear(EntityRecordSource records, String entityPath)
+		{
+			if (records.Read(entityPath)?.SelectSingleNode(".//VehicleComponentParams[@landingSystem]") is not System.Xml.XmlElement vehicle
+				|| !Guid.TryParse(vehicle.GetAttribute("landingSystem"), out var reference)
+				|| reference == Guid.Empty
+				|| records.PathOf(reference) is not { } systemPath
+				|| records.Read(systemPath) is not { } system)
+			{
+				yield break;
+			}
+
+			foreach (var gear in system.SelectNodes(".//VehicleLandingGear")!.OfType<System.Xml.XmlElement>())
+			{
+				var bone = gear.GetAttribute("bone");
+				var geometry = (gear.SelectSingleNode("geometry") as System.Xml.XmlElement)?.GetAttribute("path");
+				if (String.IsNullOrEmpty(bone) || String.IsNullOrEmpty(geometry)) continue;
+
+				yield return new LoadoutEntry(bone, "LandingGear", systemPath, geometry, null, null, bone, Matrix4x4.Identity, Array.Empty<LoadoutEntry>());
+			}
 		}
 
 		private static List<LoadoutEntry> Entries(EntityRecordSource records, LoadoutRecord host, IReadOnlyList<LoadoutRecord.Entry> entries, Int32 depth, Int32 maxDepth, HashSet<String> stack, CancellationToken cancellationToken)

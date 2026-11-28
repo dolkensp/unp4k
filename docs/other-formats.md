@@ -338,6 +338,20 @@ port, loadout entry, model file, parent attachment, `Local` (relative to the par
 geometry comes first). The glTF export writes each item as its own node, named after its port,
 under its parent's node, with its mesh in its own space.
 
+## Landing gear and moving parts (whole ships)
+
+A vehicle's landing gear is not in its loadout: its record's `VehicleComponentParams landingSystem`
+names a `VehicleLandingGearSystem` record whose `<gears>` give each leg's model (`geometry path`,
+a `.cdf` or `.cga`) and the node of the vehicle it hangs from (`bone`, such as
+`helper_landing_gear_front`). With Include Default Loadout these legs are fitted like items.
+
+`ModelLoader.FindShipAnimations(model, file)` gathers what moves: the vehicle's own nodes (from its
+`.chrparams`) and every fitted item with an animation list (gear legs: a character's skeleton from
+its `.cdf`; canopies and dashboards: their nodes). An action plays on every part that names it
+(`landing_gear_retract` moves three legs and the gear doors in the hull), each part's bone moves
+taken into the space it is fitted in (`CharacterRig.ApplyInto`). Clips hold their last frame, so
+"retract" leaves the gear up.
+
 ## Interiors (vehicle object containers)
 
 `ModelLoader.Load(…, includeInteriors: true)` (View ▸ Include Interiors) puts a vehicle's object

@@ -264,6 +264,8 @@ namespace unp4k.archive.Models
 					Mesh = part.Mesh, Materials = part.Materials, MaterialFile = part.MaterialFile?.FullPath, Palette = palette, Warnings = warnings,
 					VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = modelFile.FullPath, Variant = variant,
 					MaterialFiles = MaterialFilesOf(root, new[] { part }),
+					// A model with moving parts (canopies, doors, gear) moves them with its nodes
+					Rig = NodeRig(part.Mesh),
 				};
 			}
 

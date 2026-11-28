@@ -17,7 +17,14 @@ namespace unp4k.archive.Models
 	/// An animation file ready to play: its clips, the skeleton they move, and a model to show them on
 	/// (a character using the skeleton, or the skeleton drawn as bones)
 	/// </summary>
-	public sealed record LoadedAnimation(IReadOnlyList<IvoAnimation> Clips, VfsFile? SkeletonFile, LoadedModel Model, String Description, Int32 MatchedTracks);
+	public sealed record LoadedAnimation(IReadOnlyList<IvoAnimation> Clips, VfsFile? SkeletonFile, LoadedModel Model, String Description, Int32 MatchedTracks)
+	{
+		/// <summary>
+		/// The model a clip plays on (clips of one database can move different models: each leg of a
+		/// landing gear); loads it the first time. Null if its skeleton is not found.
+		/// </summary>
+		public Func<IvoAnimation, LoadedModel?>? ModelFor { get; init; }
+	}
 
 	public static partial class ModelLoader
 	{
@@ -25,7 +32,14 @@ namespace unp4k.archive.Models
 		/// Which skeleton each animation folder or database belongs to, from every .chrparams in an
 		/// archive (built once per archive)
 		/// </summary>
-		private sealed record AnimationSets(List<(String Prefix, String Skeleton)> Folders, List<(Regex Pattern, String Skeleton)> Databases, List<String> Skeletons, Dictionary<String, List<(String Cdf, Int32 Skins)>> Characters);
+		private sealed record AnimationSets(List<(String Prefix, String Skeleton)> Folders, List<(Regex Pattern, String Skeleton)> Databases, List<String> Skeletons, Dictionary<String, List<(String Cdf, Int32 Skins)>> Characters,
+			Dictionary<String, ChrParams> Params);
+
+		/// <summary>
+		/// A model's animation list (its .chrparams): the clips it plays by name ("landing_gear_extend"
+		/// → a .caf path, under Data, lower case), and its track databases
+		/// </summary>
+		public sealed record ChrParams(String Model, IReadOnlyDictionary<String, String> Named, IReadOnlyList<String> Databases);
 
 		private static readonly ConditionalWeakTable<VfsFolder, Lazy<AnimationSets>> AnimationSetsByRoot = new();
 		private static readonly ConcurrentDictionary<String, IvoSkeleton?> SkeletonCache = new(StringComparer.OrdinalIgnoreCase);
@@ -42,47 +56,81 @@ namespace unp4k.archive.Models
 			if (clips.Count == 0) throw new InvalidDataException("No animation clips in this file");
 
 			var root = TopRoot(file);
-			var skeletonFile = FindSkeleton(root, file, clips[0], progress, cancellationToken);
-			var skeleton = skeletonFile != null ? ReadSkeleton(skeletonFile) : null;
+			var shown = ModelForClip(root, file, clips[0], maxTextureSize, progress, cancellationToken)
+				?? throw new InvalidDataException("The skeleton for this animation was not found, so it cannot be shown");
+
+			// Clips of one database can move different models (each leg of a landing gear): each finds its own
+			var models = new ConcurrentDictionary<String, Lazy<(LoadedModel Model, String About, Int32 Matched)?>>(StringComparer.OrdinalIgnoreCase);
+			models[shown.Skeleton.FullPath] = new Lazy<(LoadedModel, String, Int32)?>((shown.Model, shown.About, shown.Matched));
+
+			LoadedModel? ModelFor(IvoAnimation clip)
+			{
+				var skeletonFile = FindSkeleton(root, file, clip, null, CancellationToken.None);
+				if (skeletonFile == null) return null;
+				var entry = models.GetOrAdd(skeletonFile.FullPath, _ => new Lazy<(LoadedModel, String, Int32)?>(() =>
+					ModelForClip(root, file, clip, maxTextureSize, null, CancellationToken.None) is { } found ? (found.Model, found.About, found.Matched) : null));
+				return entry.Value?.Model;
+			}
+
+			var description = $"{(clips.Count == 1 ? "1 clip" : $"{clips.Count:N0} clips")} · skeleton {shown.Skeleton.Name} ({shown.Matched} of {clips[0].Tracks.Count} tracks match its bones) · {shown.About}";
+			return new LoadedAnimation(clips, shown.Skeleton, shown.Model, description, shown.Matched) { ModelFor = ModelFor };
+		}
+
+		/// <summary>
+		/// The skeleton a clip moves, and a model to show it on: a character wearing it, a model whose
+		/// nodes it moves (a .cga), or the bones themselves
+		/// </summary>
+		private static (VfsFile Skeleton, LoadedModel Model, String About, Int32 Matched)? ModelForClip(VfsFolder root, VfsFile file, IvoAnimation clip, Int32 maxTextureSize, IProgress<String>? progress, CancellationToken cancellationToken)
+		{
+			var skeletonFile = FindSkeleton(root, file, clip, progress, cancellationToken);
+			if (skeletonFile == null || ReadSkeleton(skeletonFile) is not { } skeleton) return null;
 			cancellationToken.ThrowIfCancellationRequested();
 
-			var matched = skeleton == null ? 0 : clips[0].Tracks.Count(t => skeleton.Bones.Any(b => b.Id == t.BoneHash));
+			var matched = clip.Tracks.Count(t => skeleton.Bones.Any(b => b.Id == t.BoneHash));
 
-			// A character wearing the skeleton, if one is near it; else the bones themselves
-			LoadedModel? model = null;
-			var about = String.Empty;
-			if (skeletonFile != null && skeleton != null)
+			// A model whose own nodes move (canopy, doors, a landing gear leg as a .cga)
+			if (!skeletonFile.Name.EndsWith(".chr", StringComparison.OrdinalIgnoreCase))
 			{
-				progress?.Report("Loading a character for the skeleton…");
-				foreach (var cdf in CharactersFor(root, skeletonFile).Take(3))
-				{
-					try
-					{
-						var character = Load(cdf, maxTextureSize, cancellationToken, usePalette: false);
-						if (character.Rig is { Parts.Count: > 0 } rig && rig.Parts.Any(p => p.IsSkinned))
-						{
-							model = character;
-							about = $"shown on {cdf.Name}";
-							break;
-						}
-					}
-					catch (InvalidDataException)
-					{
-					}
-				}
+				progress?.Report($"Loading {skeletonFile.Name}…");
+				var model = Load(skeletonFile, maxTextureSize, cancellationToken);
+				if (model.Rig != null) return (skeletonFile, model, $"moving the parts of {skeletonFile.Name}", matched);
+			}
 
-				if (model == null)
+			// A character wearing the skeleton, if one uses it; else the bones themselves
+			progress?.Report("Loading a character for the skeleton…");
+			foreach (var cdf in CharactersFor(root, skeletonFile).Take(3))
+			{
+				try
 				{
-					model = SkeletonModel(skeleton, skeletonFile.FullPath);
-					about = "shown as bones (no character found for the skeleton)";
+					var character = Load(cdf, maxTextureSize, cancellationToken, usePalette: false);
+					if (character.Rig is { Parts.Count: > 0 } rig && rig.Parts.Any(p => p.IsSkinned)) return (skeletonFile, character, $"shown on {cdf.Name}", matched);
+				}
+				catch (InvalidDataException)
+				{
 				}
 			}
 
-			if (model == null) throw new InvalidDataException("The skeleton for this animation was not found, so it cannot be shown");
-
-			var description = $"{(clips.Count == 1 ? "1 clip" : $"{clips.Count:N0} clips")} · skeleton {skeletonFile!.Name} ({matched} of {clips[0].Tracks.Count} tracks match its bones) · {about}";
-			return new LoadedAnimation(clips, skeletonFile, model, description, matched);
+			return (skeletonFile, SkeletonModel(skeleton, skeletonFile.FullPath), "shown as bones (no character found for the skeleton)", matched);
 		}
+
+		/// <summary>
+		/// How a model's parts move with its nodes (a .cga: each submesh follows its node), or null for
+		/// a model with a single node
+		/// </summary>
+		internal static CharacterRig? NodeRig(IvoModel mesh)
+		{
+			if (mesh.Nodes.Count < 2 || IvoSkeleton.FromNodes(mesh.Nodes) is not { } skeleton) return null;
+
+			var parts = mesh.Submeshes
+				.Where(s => s.Node >= 0 && s.Node < mesh.Nodes.Count && s.VertexCount > 0)
+				.Select(s => (s.FirstVertex, s.VertexCount, s.Node))
+				.Distinct()
+				.Select(p => new RigPart(p.FirstVertex, p.VertexCount, null, null, p.Node))
+				.ToList();
+
+			return parts.Select(p => p.Bone).Distinct().Count() < 2 ? null : new CharacterRig(skeleton, parts, mesh.Positions);
+		}
+
 
 		/// <summary>
 		/// Character definitions whose skeleton this is: those with the most skins first (a whole body
@@ -106,7 +154,13 @@ namespace unp4k.archive.Models
 
 		private static IvoSkeleton? ReadSkeleton(VfsFile file) => SkeletonCache.GetOrAdd(file.FullPath, _ =>
 		{
-			try { return IvoSkeleton.Read(file.ReadAllBytes()); }
+			try
+			{
+				// A model's nodes stand in for a skeleton (.cga animations move nodes)
+				return file.Name.EndsWith(".chr", StringComparison.OrdinalIgnoreCase)
+					? IvoSkeleton.Read(file.ReadAllBytes())
+					: IvoSkeleton.FromNodes(IvoModel.ReadNodes(file.ReadAllBytes()));
+			}
 			catch (Exception ex) when (ex is IOException or InvalidDataException) { return null; }
 		});
 
@@ -163,13 +217,19 @@ namespace unp4k.archive.Models
 			var folders = new ConcurrentBag<(String, String)>();
 			var databases = new ConcurrentBag<(Regex, String)>();
 			var skeletons = new ConcurrentBag<String>();
+			var named = new ConcurrentDictionary<String, ChrParams>(StringComparer.OrdinalIgnoreCase);
 			var files = VfsSearch.Search(root, ".chrparams", cancellationToken).Where(f => f.Name.EndsWith(".chrparams", StringComparison.OrdinalIgnoreCase)).ToList();
 
 			Parallel.ForEach(files, new ParallelOptions { CancellationToken = cancellationToken }, file =>
 			{
-				var skeleton = Path.ChangeExtension(StripData(file.RelativePath), ".chr");
-				if (file.Parent?.FindFile(Path.GetFileName(skeleton)) == null) return;
+				// What the animations move: a skeleton (.chr), or a model's nodes (.cga/.cgf: canopies,
+				// doors, landing gear)
+				var stem = StripData(file.RelativePath);
+				var skeleton = new[] { ".chr", ".cga", ".cgf" }.Select(e => Path.ChangeExtension(stem, e)).FirstOrDefault(p => file.Parent?.FindFile(Path.GetFileName(p)) != null);
+				if (skeleton == null) return;
 				skeletons.Add(skeleton);
+				var clips = new Dictionary<String, String>(StringComparer.OrdinalIgnoreCase);
+				var tracks = new List<String>();
 
 				if (LoadXml(file)?.DocumentElement?.SelectSingleNode("AnimationList") is not XmlElement list) return;
 
@@ -187,11 +247,17 @@ namespace unp4k.archive.Models
 							break;
 
 						case "$TracksDatabase":
+							tracks.Add(value);
 							databases.Add((new Regex("^" + Regex.Escape(value).Replace("\\*", "[^/]*").Replace("\\?", ".") + "$", RegexOptions.CultureInvariant), skeleton));
 							break;
 
-						// A path below the current folder ("*/*.caf", "walk/idle.caf")
+						// A path below the current folder ("*/*.caf", "walk/idle.caf"), and a named clip
 						default:
+							if (!name.StartsWith('$') && !name.Contains('*') && value.EndsWith(".caf") && !value.Contains('*'))
+							{
+								clips[name] = folder.Length > 0 ? folder + "/" + value : value;
+							}
+
 							if (folder.Length > 0 && value.Length > 0 && !value.StartsWith('$') && value.Contains('/'))
 							{
 								var sub = value.Substring(0, value.LastIndexOf('/')).Replace("*", String.Empty).TrimEnd('/');
@@ -201,6 +267,8 @@ namespace unp4k.archive.Models
 							break;
 					}
 				}
+
+				named[skeleton] = new ChrParams(skeleton, clips, tracks);
 			});
 
 			// Which characters use each skeleton (the Model line of each .cdf), and how many skins they have
@@ -224,7 +292,8 @@ namespace unp4k.archive.Models
 			});
 
 			return new AnimationSets(folders.Distinct().ToList(), databases.ToList(), skeletons.Distinct(StringComparer.OrdinalIgnoreCase).ToList(),
-				characters.ToDictionary(c => c.Key, c => c.Value.ToList()));
+				characters.ToDictionary(c => c.Key, c => c.Value.ToList()),
+				new Dictionary<String, ChrParams>(named, StringComparer.OrdinalIgnoreCase));
 		}
 
 		[GeneratedRegex(@"<Model\s[^>]*File=""([^""]+)""", RegexOptions.IgnoreCase)]

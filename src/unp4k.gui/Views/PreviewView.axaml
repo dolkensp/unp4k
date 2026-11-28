@@ -166,8 +166,8 @@
         </Border>
         <Border Classes="overlay" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8,46,8,8" MaxWidth="320">
           <WrapPanel Orientation="Horizontal" ItemSpacing="3" LineSpacing="3" HorizontalAlignment="Right">
-            <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" IsVisible="{Binding !HasAnimation}" />
-            <ToggleButton IsChecked="{Binding IncludeInteriors}" ToolTip.Tip="Put the interior, hangars and bays in place (ships' object containers); large ships take a while" Content="Interior" IsVisible="{Binding !HasAnimation}" />
+            <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" IsVisible="{Binding !IsAnimationFile}" />
+            <ToggleButton IsChecked="{Binding IncludeInteriors}" ToolTip.Tip="Put the interior, hangars and bays in place (ships' object containers); large ships take a while" Content="Interior" IsVisible="{Binding !IsAnimationFile}" />
             <ToggleButton IsChecked="{Binding AutoOrbit, Mode=OneWay}" Command="{Binding ToggleAutoOrbitCommand}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning">
               <StackPanel Orientation="Horizontal" Spacing="4">
                 <PathIcon Data="{StaticResource Icon.Loop}" Width="10" Height="10" />
@@ -177,7 +177,7 @@
             <Button Name="ResetCameraButton" ToolTip.Tip="Reset the view (F, or double-click)" AutomationProperties.Name="Reset view">
               <PathIcon Data="{StaticResource Icon.Reset}" Width="12" Height="12" />
             </Button>
-            <Button Name="ExportModelButton" ToolTip.Tip="Export this model" Content="Export…" IsVisible="{Binding !HasAnimation}" />
+            <Button Name="ExportModelButton" ToolTip.Tip="Export this model" Content="Export…" IsVisible="{Binding !IsAnimationFile}" />
           </WrapPanel>
         </Border>
 
@@ -209,10 +209,10 @@
                   </DataTemplate>
                 </ComboBox.ItemTemplate>
               </ComboBox>
-              <ToggleButton IsChecked="{Binding LockRoot}" Content="In place" ToolTip.Tip="Keep the character in place: the clip's movement across the floor is taken out" />
+              <ToggleButton IsChecked="{Binding LockRoot}" Content="In place" IsVisible="{Binding IsCharacterClip}" ToolTip.Tip="Keep the character in place: the clip's movement across the floor is taken out" />
             </StackPanel>
             <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding AnimationTime}" FontSize="11" />
-            <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" IsVisible="{Binding HasClips}"
+            <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" IsVisible="{Binding HasClips}" PlaceholderText="Moving parts"
                       FontSize="11" MaxWidth="260" MaxDropDownHeight="420" ToolTip.Tip="The clips in this animation database" AutomationProperties.Name="Clip" />
           </Grid>
         </Border>

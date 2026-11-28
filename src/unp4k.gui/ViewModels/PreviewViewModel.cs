@@ -438,10 +438,24 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// The animation shown (its clips, skeleton and the character it plays on)
 	/// </summary>
 	[ObservableProperty]
-	[NotifyPropertyChangedFor(nameof(HasAnimation))]
+	[NotifyPropertyChangedFor(nameof(IsAnimationFile))]
 	private unp4k.archive.Models.LoadedAnimation? _animation;
 
-	public Boolean HasAnimation => this.Animation != null;
+	/// <summary>
+	/// The file shown is an animation (.caf/.dba), not a model with moving parts
+	/// </summary>
+	public Boolean IsAnimationFile => this.Animation != null;
+
+	/// <summary>
+	/// There is something to play: an animation file's clips, or a ship's moving parts
+	/// </summary>
+	public Boolean HasAnimation => this.Clips.Count > 0;
+
+	/// <summary>
+	/// A model's moving parts (gear, canopy, doors), found after it is shown
+	/// </summary>
+	private unp4k.archive.Models.ShipAnimator? _shipAnimator;
+	private CancellationTokenSource? _shipAnimationLookup;
 
 	[ObservableProperty] private IReadOnlyList<ClipChoice> _clips = Array.Empty<ClipChoice>();
 	[ObservableProperty] private ClipChoice? _selectedClip;
@@ -465,10 +479,86 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	public Boolean HasClips => this.Clips.Count > 1;
 
-	public sealed record ClipChoice(Int32 Index, unp4k.archive.Models.IvoAnimation Clip)
+	/// <summary>
+	/// Something to play: a clip of an animation file (on the model its skeleton belongs to), or a
+	/// named action of a model's moving parts. <paramref name="Pose"/> gives the vertices at a frame
+	/// (and whether to keep a character in place); <paramref name="Model"/> the model they belong to.
+	/// </summary>
+	public sealed record ClipChoice(String Label, Double Start, Double End, Int32 FramesPerSecond,
+		Func<Double, Boolean, System.Numerics.Vector3[]?> Pose, Func<unp4k.archive.Models.LoadedModel?> Model, Boolean IsCharacter)
 	{
-		public override String ToString() => $"{(this.Clip.Name is { } name ? Path.GetFileNameWithoutExtension(name) : $"Clip {this.Index + 1}")} · {this.Clip.Duration:0.0} s";
+		public override String ToString() => this.Label;
 	}
+
+	/// <summary>
+	/// The clip choices for an animation file: each plays on the model its skeleton belongs to
+	/// </summary>
+	private static IReadOnlyList<ClipChoice> FileClips(unp4k.archive.Models.LoadedAnimation animation) => animation.Clips.Select((clip, i) =>
+	{
+		unp4k.archive.Models.LoadedModel? ModelFor() => animation.ModelFor?.Invoke(clip) ?? animation.Model;
+		System.Numerics.Vector3[]? Pose(Double frame, Boolean inPlace)
+		{
+			if (ModelFor()?.Rig is not { } rig) return null;
+			var pose = clip.Pose(rig.Skeleton, (Single)frame);
+			if (inPlace) KeepInPlace(rig.Skeleton, pose);
+			return rig.Apply(pose);
+		}
+
+		var name = clip.Name is { } path ? Path.GetFileNameWithoutExtension(path) : $"Clip {i + 1}";
+		return new ClipChoice($"{name} · {clip.Duration:0.0} s", clip.StartFrame, Math.Max(clip.StartFrame + 1, clip.EndFrame), Math.Max(1, clip.FramesPerSecond), Pose, ModelFor, true);
+	}).ToList();
+
+	/// <summary>
+	/// The clip choices for a model's moving parts: each action plays on every part that has it
+	/// </summary>
+	private static IReadOnlyList<ClipChoice> ShipClips(unp4k.archive.Models.ShipAnimator animator, unp4k.archive.Models.LoadedModel model) => animator.Actions.Select(action =>
+	{
+		const Int32 Fps = 30;
+		var parts = animator.PartsIn(action);
+		var seconds = animator.Duration(action);
+		return new ClipChoice($"{action.Replace('_', ' ')} · {parts} part{(parts == 1 ? "" : "s")} · {seconds:0.0} s", 0, Math.Max(1, seconds * Fps), Fps,
+			(frame, _) => animator.Apply(action, (Single)(frame / Fps)), () => model, false);
+	}).ToList();
+
+	/// <summary>
+	/// Looks for the shown model's moving parts (its own and its fitted items'), off the UI thread
+	/// </summary>
+	private void FindShipAnimations(VfsFile file, unp4k.archive.Models.LoadedModel model)
+	{
+		this._shipAnimationLookup?.Cancel();
+		var token = (this._shipAnimationLookup = new CancellationTokenSource()).Token;
+
+		BackgroundWork.Shared.Run(() => unp4k.archive.Models.ModelLoader.FindShipAnimations(model, file, token), token).ContinueWith(task =>
+		{
+			if (!task.IsCompletedSuccessfully || token.IsCancellationRequested || this.Model != model || task.Result is not { } animator) return;
+
+			this._shipAnimator = animator;
+			this._settingClips = true;
+			this.Clips = ShipClips(animator, model);
+			this.SelectedClip = this.Clips.FirstOrDefault(c => c.Label.StartsWith("landing gear retract", StringComparison.OrdinalIgnoreCase)) ?? this.Clips.FirstOrDefault();
+			this._settingClips = false;
+			this.ResetTimeline(this.SelectedClip);
+		}, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	private Boolean _settingClips;
+
+	/// <summary>
+	/// Puts the timeline at the start of a clip without posing (a model's moving parts start as loaded)
+	/// </summary>
+	private void ResetTimeline(ClipChoice? value)
+	{
+		if (value == null) return;
+
+		this._settingFrame = true;
+		this.AnimationStart = value.Start;
+		this.AnimationEnd = value.End;
+		this.AnimationFrame = value.Start;
+		this._settingFrame = false;
+		this.UpdateAnimationTime(value.Start);
+	}
+
+	public Boolean IsCharacterClip => this.SelectedClip?.IsCharacter == true;
 
 	private Avalonia.Threading.DispatcherTimer? _animationTimer;
 	private System.Diagnostics.Stopwatch? _animationClock;
@@ -477,28 +567,29 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private Double? _pendingFrame;
 	private Boolean _settingFrame;
 
-	partial void OnClipsChanged(IReadOnlyList<ClipChoice> value) => this.OnPropertyChanged(nameof(HasClips));
+	partial void OnClipsChanged(IReadOnlyList<ClipChoice> value)
+	{
+		this.OnPropertyChanged(nameof(HasClips));
+		this.OnPropertyChanged(nameof(HasAnimation));
+	}
 
 	private void ShowAnimation(unp4k.archive.Models.LoadedAnimation animation)
 	{
 		this.Animation = animation;
-		this.Clips = animation.Clips.Select((c, i) => new ClipChoice(i, c)).ToList();
+		this.Clips = FileClips(animation);
 		this.SelectedClip = this.Clips.FirstOrDefault();
 		this.PlayAnimation();
 	}
 
 	partial void OnSelectedClipChanged(ClipChoice? value)
 	{
-		if (value == null) return;
+		this.OnPropertyChanged(nameof(IsCharacterClip));
+		if (value == null || this._settingClips) return;
 
-		this._settingFrame = true;
-		this.AnimationStart = value.Clip.StartFrame;
-		this.AnimationEnd = Math.Max(value.Clip.StartFrame + 1, value.Clip.EndFrame);
-		this.AnimationFrame = value.Clip.StartFrame;
-		this._settingFrame = false;
+		this.ResetTimeline(value);
 		this._animationClockFrom = 0;
 		this._animationClock?.Restart();
-		this.PoseAt(value.Clip.StartFrame);
+		this.PoseAt(value.Start);
 	}
 
 	partial void OnAnimationFrameChanged(Double value)
@@ -566,9 +657,18 @@ public sealed partial class PreviewViewModel : ObservableObject
 	{
 		if (this.SelectedClip is not { } choice || this._animationClock == null) return;
 
-		var clip = choice.Clip;
 		var length = Math.Max(1, this.AnimationEnd - this.AnimationStart);
-		var frames = this._animationClockFrom + this._animationClock.Elapsed.TotalSeconds * clip.FramesPerSecond * this.AnimationSpeed;
+		var frames = this._animationClockFrom + this._animationClock.Elapsed.TotalSeconds * choice.FramesPerSecond * this.AnimationSpeed;
+
+		// Characters loop; a ship's action plays once and holds (gear stays up)
+		if (!choice.IsCharacter && frames >= length)
+		{
+			this.AnimationFrameSilently(this.AnimationEnd);
+			this.PoseAt(this.AnimationEnd);
+			this.PauseAnimation();
+			return;
+		}
+
 		var frame = this.AnimationStart + frames % length;
 
 		this.AnimationFrameSilently(frame);
@@ -581,7 +681,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	private void PoseAt(Double frame)
 	{
-		if (this.Animation is not { Model.Rig: { } rig } animation || this.SelectedClip is not { } choice) return;
+		if (this.SelectedClip is not { } choice) return;
 
 		this.UpdateAnimationTime(frame);
 		if (this._posing)
@@ -594,15 +694,15 @@ public sealed partial class PreviewViewModel : ObservableObject
 		var lockRoot = this.LockRoot;
 		BackgroundWork.Shared.Run(() =>
 		{
-			var pose = choice.Clip.Pose(rig.Skeleton, (Single)frame);
-			if (lockRoot) KeepInPlace(rig.Skeleton, pose);
-			return rig.Apply(pose);
+			var model = choice.Model();
+			return (Model: model, Positions: model == null ? null : choice.Pose(frame, lockRoot));
 		}).ContinueWith(task =>
 		{
 			this._posing = false;
-			if (this.Animation != animation) return;
+			if (this.SelectedClip != choice || !this.Clips.Contains(choice)) return;
 
-			if (task.IsCompletedSuccessfully) this.Model = animation.Model.WithPositions(task.Result);
+			if (task.IsCompletedSuccessfully && task.Result is { Model: { } model, Positions: { } positions }) this.Model = model.WithPositions(positions);
+			else if (task.IsFaulted) this.Message = $"Could not play this clip: {task.Exception?.GetBaseException().Message}";
 
 			if (this._pendingFrame is { } next)
 			{
@@ -636,7 +736,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	{
 		if (this.SelectedClip is not { } choice) return;
 
-		var fps = Math.Max(1, choice.Clip.FramesPerSecond);
+		var fps = Math.Max(1, choice.FramesPerSecond);
 		this.AnimationTime = $"{(frame - this.AnimationStart) / fps:0.00} s / {(this.AnimationEnd - this.AnimationStart) / fps:0.00} s · frame {frame - this.AnimationStart:0} of {this.AnimationEnd - this.AnimationStart:0}";
 	}
 
@@ -1157,8 +1257,16 @@ public sealed partial class PreviewViewModel : ObservableObject
 			this.IsReloading = false;
 			if (task.IsCompletedSuccessfully)
 			{
+				// Moving parts belong to the model as loaded: found again for the new one
+				this.StopAnimation();
+				this._settingClips = true;
+				this.Clips = Array.Empty<ClipChoice>();
+				this.SelectedClip = null;
+				this._settingClips = false;
+
 				this.Model = task.Result;
 				this.Message = Summarise(task.Result);
+				this.FindShipAnimations(file, task.Result);
 			}
 			else
 			{
@@ -1393,7 +1501,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 				if (this._settings is { } orbit) this.AutoOrbit = orbit.AutoOrbit;
 				this.Model = result.Model;
 				this._modelFile = result.File;
-				if (result.File != null) this.FindVariants(result.File);
+				if (result.File != null)
+				{
+					this.FindVariants(result.File);
+					this.FindShipAnimations(result.File, result.Model!);
+				}
+
 				break;
 
 			case PreviewKind.Audio:
@@ -1442,8 +1555,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this._settingMedia = true;
 		this.SelectedMedia = null;
 		this._settingMedia = false;
+		this._shipAnimationLookup?.Cancel();
+		this._shipAnimator = null;
+		this._settingClips = true;
 		this.Clips = Array.Empty<ClipChoice>();
 		this.SelectedClip = null;
+		this._settingClips = false;
 		this._variantCancellation?.Cancel();
 		this._variantLookup?.Cancel();
 		this._settingVariants = true;

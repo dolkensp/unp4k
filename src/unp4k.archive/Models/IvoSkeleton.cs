@@ -29,6 +29,25 @@ namespace unp4k.archive.Models
 
 		private IvoSkeleton(IvoBone[] bones) => this.Bones = bones;
 
+		/// <summary>
+		/// A model's nodes as a skeleton (a .cga's moving parts: canopies, doors, landing gear): each
+		/// node a bone, with the id an animation track uses (CRC-32 of its name)
+		/// </summary>
+		public static IvoSkeleton? FromNodes(IReadOnlyList<IvoNode> nodes)
+		{
+			if (nodes.Count == 0) return null;
+
+			var bones = new IvoBone[nodes.Count];
+			for (var i = 0; i < nodes.Count; i++)
+			{
+				var node = nodes[i];
+				Matrix4x4.Decompose(node.Local, out _, out var rotation, out var position);
+				bones[i] = new IvoBone(node.Name, node.Parent, node.World, IvoAnimation.BoneHash(node.Name), rotation, position);
+			}
+
+			return new IvoSkeleton(bones);
+		}
+
 		public IvoBone? Find(String name)
 		{
 			foreach (var bone in this.Bones)
