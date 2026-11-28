@@ -1,8 +1,10 @@
 # Star Citizen `#ivo` model format (as read by unp4k)
 
-Reverse-engineered from a live `Data.p4k`, and checked against 3,000 random models: 99.5% parse,
-submesh counts add up exactly, and every vertex decodes inside its bounding box. Fields marked
-"unknown" are not needed for display.
+Reverse-engineered from a live `Data.p4k` and cross-checked with
+[Cryengine-Converter](https://github.com/markemp/Cryengine-Converter). Checked against 3,000 random
+models: 99.5% parse and the submesh counts add up exactly. Against 500 random models, 88% of the
+decoded vertices land within 2% of the stored bounds (34% before the clamp described below). Fields
+marked "unknown" are not needed for display.
 
 All models (`.cgf`, `.cga`, `.skin`, `.chr`, about 400,000 in Data.p4k) are `#ivo` files. Each has a
 companion file named with an extra `m` (`.cgfm`, `.cgam`, `.skinm`, `.chrm`) that holds the geometry.
@@ -30,8 +32,10 @@ NUL-terminated), `0x70697FDA` (nodes), `0x9351756F`, `0x58DE1772`, `0xBE5E493E` 
 | 8 | 4 | vertex count |
 | 12 | 4 | index count |
 | 16 | 4 | submesh count |
-| 24 | 12 | bounds min (3 × float) |
-| 36 | 12 | bounds max (3 × float) |
+| 24 | 12 | model bounds min (3 × float) |
+| 36 | 12 | model bounds max (3 × float) |
+| 48 | 12 | scaling bounds min (3 × float): what snorm16 positions are scaled into |
+| 60 | 12 | scaling bounds max (3 × float) |
 | 168 | 48 × n | submeshes |
 
 ### Submesh (48 bytes)
@@ -39,7 +43,7 @@ NUL-terminated), `0x70697FDA` (nodes), `0x9351756F`, `0x58DE1772`, `0xBE5E493E` 
 | Offset | Size | Field |
 |---|---|---|
 | 0 | 2 | material index (into the `.mtl`'s `<SubMaterials>`, by position) |
-| 2 | 2 | node index (most likely) |
+| 2 | 2 | node index: the node whose matrix places this submesh's vertices |
 | 4 | 4 | first index |
 | 8 | 4 | index count |
 | 12 | 4 | first vertex |
@@ -56,14 +60,42 @@ Index streams have one element per index; all others one per vertex.
 | Type | Size | Contents |
 |---|---|---|
 | `0xEECDC168` | 2 or 4 | indices |
-| `0xB3A70D5E` (also `0x91329AE9`) | 16 | position as 3 × snorm16 (+ 1 × padding) scaled into the bounds: `centre + snorm × halfExtent`; RGBA colour; UV as 2 × half |
+| `0xB3A70D5E` (also `0x91329AE9`) | 16 | position as 3 × snorm16 (+ 1 × padding), see below; RGBA colour; UV as 2 × half |
 | | 20 | position as 3 × float; RGBA colour; UV as 2 × half |
 | `0xEE057252` | 8 | tangent frame (4 × snorm16, likely a quaternion); unused |
 | `0x9D51C5EE` | 2 | unknown |
+
+### Position decoding
+
+snorm16 positions decode as `centre + snorm × max(halfExtent, 1)` per axis. `centre` and
+`halfExtent` come from the scaling bounds; if they are empty (min = max), use the model bounds. The
+clamp means a part smaller than 2 m on an axis is stored at its true size around the centre, not
+stretched to fill the bounds.
+
+## Nodes (`0x70697FDA`, model file)
+
+| Offset | Size | Field |
+|---|---|---|
+| 4 | 4 | node count |
+| 64 | 208 × n | nodes |
+
+Each node starts with a 3 × 4 row-major matrix (12 floats: rotation columns, then translation in
+the last column). It places the node's geometry in the model, and Cryengine-Converter calls it
+`WorldToBone`. The parent index is at +112 and a bounding box at +120..+143. The names follow the
+nodes as a NUL-separated string table. Every submesh's vertices are transformed by its node's
+matrix. Multi-part models (`.cga` ships: wings, stabilisers, gear) come out unassembled at the
+origin without it.
 
 ## Materials
 
 The `.mtl` is CryXML. Submesh material indices select `<SubMaterials>/<Material>` entries by position.
 `Shader="NoDraw"` entries are proxies and are not drawn. `TexSlot1` is the diffuse texture (`.tif` in
 the file; the archive holds the `.dds`); `TexSlot2` is the normal map. The `Diffuse` colour tints the
-texture. Layered materials may have no texture of their own and use `<MatLayers><Layer Path=...>`.
+texture. Layered materials may have no texture of their own and use `<MatLayers><Layer Path=...>`
+(its `TintColor` tints the layer's texture).
+
+Colours (`Diffuse`, `Specular`, `TintColor`) are **linear** and must be converted to sRGB for display;
+used as-is, ships come out almost black. Metals (`HardSurface`, raw metal) have a black diffuse and
+keep their colour in `Specular`. `AlphaTest` (0-1) is a cut-out threshold on the diffuse alpha;
+`%DECAL` materials are alpha-tested. `MeshDecal` entries without a diffuse map (stencils, livery
+masks) only make sense blended over the hull, so the preview skips them.

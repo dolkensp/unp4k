@@ -30,6 +30,16 @@ public sealed class ModelTests : IDisposable
 	}
 
 	[Fact]
+	public void PlacesSubmeshesWithTheirNodeMatrix()
+	{
+		var (positions, uvs, indices) = IvoBuilder.Cube(2);
+		var offset = new Vector3(10, -4, 2);
+		var model = IvoModel.Read(IvoBuilder.ModelFile("objects/test/cube", Vector3.Zero, offset), IvoBuilder.MeshFile(positions, uvs, indices, materialIndex: 0, node: 1));
+
+		for (var i = 0; i < positions.Length; i++) Assert.True(Vector3.Distance(positions[i] + offset, model.Positions[i]) < 1e-3f);
+	}
+
+	[Fact]
 	public void LoadsMaterialsAndRendersTheTexture()
 	{
 		var path = Path.Combine(this._directory, "Data.p4k");

@@ -16,7 +16,7 @@ namespace unp4k.archive.Models
 		public Single Pitch { get; set; } = 0.35f;
 
 		/// <summary>Distance from the centre: 1 fits the model's bounding sphere in view</summary>
-		public Single Distance { get; set; } = 1.05f;
+		public Single Distance { get; set; } = 0.9f;
 
 		public void Orbit(Single deltaYaw, Single deltaPitch)
 		{
@@ -43,7 +43,7 @@ namespace unp4k.archive.Models
 
 			var mesh = model.Mesh;
 			var center = (model.VisibleMin + model.VisibleMax) / 2;
-			var radius = Math.Max(1e-4f, Vector3.Distance(model.VisibleMin, model.VisibleMax) / 2);
+			var radius = Math.Max(1e-4f, model.VisibleRadius > 0 ? model.VisibleRadius : Vector3.Distance(model.VisibleMin, model.VisibleMax) / 2);
 
 			// Fit the bounding sphere to the narrower field of view
 			const Single verticalFov = MathF.PI / 4;
@@ -160,6 +160,7 @@ namespace unp4k.archive.Models
 			var uv2 = mesh.Uvs[c] * s2.W;
 			var textureWidth = material?.TextureWidth ?? 0;
 			var textureHeight = material?.TextureHeight ?? 0;
+			var cutoff = (UInt32)(material?.AlphaCutoff ?? 0);
 
 			// The material's diffuse colour tints its texture (as in CryEngine)
 			var tint = (material?.Color ?? Vector3.One) * shade * 256;
@@ -184,10 +185,10 @@ namespace unp4k.archive.Models
 					var z = w0 * s0.Z + w1 * s1.Z + w2 * s2.Z;
 					var index = row + x;
 					if (z >= depth[index]) continue;
-					depth[index] = z;
 
 					if (texture == null)
 					{
+						depth[index] = z;
 						pixels[index] = flat;
 						continue;
 					}
@@ -200,6 +201,10 @@ namespace unp4k.archive.Models
 					u -= MathF.Floor(u);
 					v -= MathF.Floor(v);
 					var texel = texture[Math.Min(textureHeight - 1, (Int32)(v * textureHeight)) * textureWidth + Math.Min(textureWidth - 1, (Int32)(u * textureWidth))];
+
+					// Alpha test: cut-out parts of decals and alpha-tested materials are not drawn
+					if ((texel >> 24) < cutoff) continue;
+					depth[index] = z;
 
 					var r = ((texel & 0xFF) * tintR) >> 8;
 					var g = (((texel >> 8) & 0xFF) * tintG) >> 8;

@@ -24,6 +24,7 @@ namespace unp4k.archive.Models
 
 		// Chunk types
 		private const UInt32 ChunkMaterialName = 0x83353333;
+		private const UInt32 ChunkNodes = 0x70697FDA;
 		private const UInt32 ChunkMesh = 0xB8757777;
 		private const UInt32 ChunkMeshLegacy = 0xB875B2D9;
 
@@ -31,6 +32,11 @@ namespace unp4k.archive.Models
 		private const UInt32 StreamIndices = 0xEECDC168;
 		private const UInt32 StreamPositionsColorsUvs = 0xB3A70D5E;
 		private const UInt32 StreamPositionsColorsUvsAlt = 0x91329AE9;
+
+		// Node chunk: 32-byte header (+ 32 bytes padding), then 208 bytes per node; the first field of a
+		// node is the 3×4 matrix that places its geometry in the model
+		private const Int32 NodeTableOffset = 64;
+		private const Int32 NodeSize = 208;
 
 		/// <summary>
 		/// Offset of the submesh table within the mesh chunk (version 0x900)
@@ -110,32 +116,67 @@ namespace unp4k.archive.Models
 		public static IvoModel Read(ReadOnlySpan<Byte> modelFile, ReadOnlySpan<Byte> meshFile)
 		{
 			String? materialPath = null;
+			Matrix4x4[]? nodes = null;
 
 			foreach (var chunk in ReadChunks(modelFile))
 			{
-				if (chunk.Type != ChunkMaterialName) continue;
-
-				var text = modelFile.Slice(chunk.Offset, chunk.Length);
-				var end = text.IndexOf((Byte)0);
-				materialPath = Encoding.UTF8.GetString(end < 0 ? text : text.Slice(0, end));
-				break;
+				if (chunk.Type == ChunkMaterialName && materialPath == null)
+				{
+					var text = modelFile.Slice(chunk.Offset, chunk.Length);
+					var end = text.IndexOf((Byte)0);
+					materialPath = Encoding.UTF8.GetString(end < 0 ? text : text.Slice(0, end));
+				}
+				else if (chunk.Type == ChunkNodes && nodes == null)
+				{
+					nodes = ReadNodes(modelFile.Slice(chunk.Offset, chunk.Length));
+				}
 			}
 
 			foreach (var chunk in ReadChunks(meshFile))
 			{
-				if (chunk.Type == ChunkMesh || chunk.Type == ChunkMeshLegacy) return ReadMesh(meshFile.Slice(chunk.Offset, chunk.Length), materialPath);
+				if (chunk.Type == ChunkMesh || chunk.Type == ChunkMeshLegacy) return ReadMesh(meshFile.Slice(chunk.Offset, chunk.Length), materialPath, nodes);
 			}
 
 			throw new InvalidDataException("No mesh in the #ivo file");
 		}
 
-		private static IvoModel ReadMesh(ReadOnlySpan<Byte> mesh, String? materialPath)
+		/// <summary>
+		/// Each node's placement: the 3×4 row-major matrix at the start of the node (rotation, then
+		/// translation in the fourth column), as a System.Numerics row-vector matrix
+		/// </summary>
+		private static Matrix4x4[]? ReadNodes(ReadOnlySpan<Byte> chunk)
+		{
+			if (chunk.Length < NodeTableOffset) return null;
+
+			var count = I(chunk, 4);
+			if (count <= 0 || NodeTableOffset + (Int64)count * NodeSize > chunk.Length) return null;
+
+			var nodes = new Matrix4x4[count];
+
+			for (var n = 0; n < count; n++)
+			{
+				var m = chunk.Slice(NodeTableOffset + n * NodeSize);
+				nodes[n] = new Matrix4x4(
+					F(m, 0), F(m, 16), F(m, 32), 0,
+					F(m, 4), F(m, 20), F(m, 36), 0,
+					F(m, 8), F(m, 24), F(m, 40), 0,
+					F(m, 12), F(m, 28), F(m, 44), 1);
+			}
+
+			return nodes;
+		}
+
+		private static IvoModel ReadMesh(ReadOnlySpan<Byte> mesh, String? materialPath, Matrix4x4[]? nodes)
 		{
 			var vertexCount = I(mesh, 8);
 			var indexCount = I(mesh, 12);
 			var submeshCount = I(mesh, 16);
+			// Model bounds, then the box positions are scaled into (in the parts' own space)
 			var min = new Vector3(F(mesh, 24), F(mesh, 28), F(mesh, 32));
 			var max = new Vector3(F(mesh, 36), F(mesh, 40), F(mesh, 44));
+			var scaleMin = new Vector3(F(mesh, 48), F(mesh, 52), F(mesh, 56));
+			var scaleMax = new Vector3(F(mesh, 60), F(mesh, 64), F(mesh, 68));
+			if (scaleMin == scaleMax) (scaleMin, scaleMax) = (min, max);
 
 			if (vertexCount < 0 || indexCount < 0 || submeshCount < 0 || submeshCount > 10_000) throw new InvalidDataException("Bad #ivo mesh counts");
 
@@ -153,8 +194,10 @@ namespace unp4k.archive.Models
 			var uvs = new Vector2[vertexCount];
 			var colors = new UInt32[vertexCount];
 			var indices = new Int32[indexCount];
-			var center = (min + max) / 2;
-			var extent = (max - min) / 2;
+			// Positions are snorm16 scaled by the half-extents, each at least 1 (as Cryengine-Converter
+			// found; on 500 random models this matches the recorded bounds for 88%, against 34% unclamped)
+			var center = (scaleMin + scaleMax) / 2;
+			var extent = Vector3.Max(Vector3.Abs(scaleMax - scaleMin) / 2, Vector3.One);
 			Boolean haveIndices = false, havePositions = false;
 
 			// Streams: [type][bytes per element][elements], each padded to 8 bytes
@@ -208,6 +251,19 @@ namespace unp4k.archive.Models
 			}
 
 			if (!haveIndices || !havePositions) throw new InvalidDataException($"#ivo mesh is missing {(haveIndices ? "positions" : "indices")}");
+
+			// Place each part: submeshes belong to nodes, whose matrix moves their vertices into the model
+			if (nodes != null)
+			{
+				foreach (var submesh in submeshes)
+				{
+					if (submesh.Node >= nodes.Length || nodes[submesh.Node].IsIdentity) continue;
+
+					var transform = nodes[submesh.Node];
+					var end = Math.Min(positions.Length, submesh.FirstVertex + submesh.VertexCount);
+					for (var v = Math.Max(0, submesh.FirstVertex); v < end; v++) positions[v] = Vector3.Transform(positions[v], transform);
+				}
+			}
 
 			return new IvoModel(positions, uvs, colors, indices, submeshes, min, max, materialPath);
 		}

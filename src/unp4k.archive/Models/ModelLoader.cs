@@ -27,6 +27,11 @@ namespace unp4k.archive.Models
 		public Boolean Hidden { get; init; }
 
 		public Vector3 Color { get; init; } = Vector3.One;
+
+		/// <summary>
+		/// Texels with alpha below this (0-255) are not drawn: alpha-tested materials and decals; 0 draws everything
+		/// </summary>
+		public Byte AlphaCutoff { get; init; }
 		public String? TexturePath { get; init; }
 
 		public UInt32[]? Texture { get; internal set; }
@@ -60,6 +65,11 @@ namespace unp4k.archive.Models
 		/// </summary>
 		public Vector3 VisibleMin { get; init; }
 		public Vector3 VisibleMax { get; init; }
+
+		/// <summary>
+		/// Radius of the drawn vertices around the centre of the visible bounds (frames tighter than the box)
+		/// </summary>
+		public Single VisibleRadius { get; init; }
 
 		public ModelMaterial? MaterialFor(in IvoSubmesh submesh) => submesh.MaterialIndex >= 0 && submesh.MaterialIndex < this.Materials.Count ? this.Materials[submesh.MaterialIndex] : null;
 	}
@@ -104,11 +114,33 @@ namespace unp4k.archive.Models
 
 			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
 
-			var (min, max) = VisibleBounds(mesh, materials);
-			return new LoadedModel { Mesh = mesh, Materials = materials, MaterialFile = materialFile, Warnings = warnings, VisibleMin = min, VisibleMax = max };
+			var (min, max, radius) = VisibleBounds(mesh, materials);
+			return new LoadedModel { Mesh = mesh, Materials = materials, MaterialFile = materialFile, Warnings = warnings, VisibleMin = min, VisibleMax = max, VisibleRadius = radius };
 		}
 
-		private static (Vector3 Min, Vector3 Max) VisibleBounds(IvoModel mesh, IReadOnlyList<ModelMaterial?> materials)
+		private static (Vector3 Min, Vector3 Max, Single Radius) VisibleBounds(IvoModel mesh, IReadOnlyList<ModelMaterial?> materials)
+		{
+			var (min, max) = VisibleBox(mesh, materials);
+			var center = (min + max) / 2;
+			var radiusSquared = 0f;
+
+			foreach (var submesh in mesh.Submeshes)
+			{
+				var material = submesh.MaterialIndex >= 0 && submesh.MaterialIndex < materials.Count ? materials[submesh.MaterialIndex] : null;
+				if (material?.Hidden == true) continue;
+
+				var end = Math.Min(mesh.Indices.Length, submesh.FirstIndex + submesh.IndexCount);
+				for (var i = submesh.FirstIndex; i < end; i++)
+				{
+					var index = mesh.Indices[i];
+					if ((UInt32)index < (UInt32)mesh.Positions.Length) radiusSquared = Math.Max(radiusSquared, Vector3.DistanceSquared(center, mesh.Positions[index]));
+				}
+			}
+
+			return (min, max, radiusSquared > 0 ? MathF.Sqrt(radiusSquared) : Vector3.Distance(min, max) / 2);
+		}
+
+		private static (Vector3 Min, Vector3 Max) VisibleBox(IvoModel mesh, IReadOnlyList<ModelMaterial?> materials)
 		{
 			var min = new Vector3(Single.MaxValue);
 			var max = new Vector3(Single.MinValue);
@@ -235,14 +267,35 @@ namespace unp4k.archive.Models
 				}
 			}
 
+			// Metals keep their colour in Specular (diffuse is black)
+			if (Math.Max(color.X, Math.Max(color.Y, color.Z)) < 0.01f && ParseColor(element.GetAttribute("Specular")) is { } specular && Math.Max(specular.X, Math.Max(specular.Y, specular.Z)) > 0.25f)
+			{
+				color = specular;
+			}
+
+			// Alpha-tested materials give their threshold; decals are cut out at half opacity
+			var alphaTest = Single.TryParse(element.GetAttribute("AlphaTest"), NumberStyles.Float, CultureInfo.InvariantCulture, out var test) ? test : 0;
+			if (alphaTest <= 0 && element.GetAttribute("StringGenMask").Contains("%DECAL", StringComparison.OrdinalIgnoreCase)) alphaTest = 0.5f;
+
 			return new ModelMaterial
 			{
 				Name = element.GetAttribute("Name"),
 				Shader = shader,
-				Hidden = shader.Equals("NoDraw", StringComparison.OrdinalIgnoreCase),
-				Color = color,
+				AlphaCutoff = (Byte)Math.Clamp(alphaTest * 255, 0, 255),
+				// Mesh decals without a diffuse map (stencils, paint masks) would draw as solid overlays
+				Hidden = shader.Equals("NoDraw", StringComparison.OrdinalIgnoreCase) || (texture == null && shader.Equals("MeshDecal", StringComparison.OrdinalIgnoreCase)),
+				Color = LinearToSrgb(color),
 				TexturePath = texture,
 			};
+		}
+
+		/// <summary>
+		/// Material colours are linear; textures and the screen are sRGB
+		/// </summary>
+		private static Vector3 LinearToSrgb(Vector3 c)
+		{
+			static Single Channel(Single v) => v <= 0.0031308f ? v * 12.92f : 1.055f * MathF.Pow(v, 1 / 2.4f) - 0.055f;
+			return new Vector3(Channel(Math.Clamp(c.X, 0, 1)), Channel(Math.Clamp(c.Y, 0, 1)), Channel(Math.Clamp(c.Z, 0, 1)));
 		}
 
 		private static String? DiffuseTexture(XmlElement material)

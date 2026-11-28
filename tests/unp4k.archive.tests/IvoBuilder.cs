@@ -41,6 +41,24 @@ public static class IvoBuilder
 
 	public static Byte[] ModelFile(String materialPath) => File(new[] { (0x83353333u, Encoding.UTF8.GetBytes(materialPath + "\0\0\0\0")) });
 
+	/// <summary>
+	/// A model file with a node chunk: each node placed by a translation (the 3×4 row-major matrix at the node's start)
+	/// </summary>
+	public static Byte[] ModelFile(String materialPath, params Vector3[] nodeTranslations)
+	{
+		var nodes = new Byte[64 + nodeTranslations.Length * 208];
+		BinaryPrimitives.WriteInt32LittleEndian(nodes.AsSpan(4), nodeTranslations.Length);
+
+		for (var n = 0; n < nodeTranslations.Length; n++)
+		{
+			var m = nodes.AsSpan(64 + n * 208);
+			Single[] row = [1, 0, 0, nodeTranslations[n].X, 0, 1, 0, nodeTranslations[n].Y, 0, 0, 1, nodeTranslations[n].Z];
+			for (var i = 0; i < row.Length; i++) BinaryPrimitives.WriteSingleLittleEndian(m.Slice(i * 4), row[i]);
+		}
+
+		return File(new[] { (0x83353333u, Encoding.UTF8.GetBytes(materialPath + "\0\0\0\0")), (0x70697FDAu, nodes) });
+	}
+
 	/// <param name="materialIndex">Low half of the submesh's first field</param>
 	/// <param name="node">High half of the submesh's first field</param>
 	public static Byte[] MeshFile(Vector3[] positions, Vector2[] uvs, UInt16[] indices, Int32 materialIndex, Int32 node = 0)
