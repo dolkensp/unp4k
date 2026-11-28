@@ -195,6 +195,47 @@ public sealed class ModelTests : IDisposable
 	}
 
 	[Fact]
+	public void ReadsAnAnimationClip()
+	{
+		var clip = IvoAnimation.ReadCaf(IvoBuilder.AnimationFile())!;
+
+		Assert.Equal(30, clip.FramesPerSecond);
+		Assert.Equal(10, clip.EndFrame);
+		Assert.Equal(10 / 30f, clip.Duration, 5);
+		Assert.Equal(2, clip.Tracks.Count);
+
+		var arm = clip.Find(IvoAnimation.BoneHash("arm"))!;
+		Assert.Equal(new Single[] { 0, 10 }, arm.RotationTimes);
+		Assert.Equal(new Single[] { 0, 10 }, arm.PositionTimes);
+		Assert.True(Quaternion.Dot(Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2), arm.RotationAt(10)!.Value) > 0.9999f);
+		Assert.True(Quaternion.Dot(Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 4), arm.RotationAt(5)!.Value) > 0.9999f);
+		Assert.Equal(5f, arm.PositionAt(0)!.Value.Y, 4);
+		Assert.Equal(6f, arm.PositionAt(5)!.Value.Y, 3);
+		Assert.Equal(7f, arm.PositionAt(99)!.Value.Y, 4);
+		Assert.Equal(0f, arm.PositionAt(5)!.Value.X);
+
+		var root = clip.Find(IvoAnimation.BoneHash("root"))!;
+		Assert.Equal(Quaternion.Identity, root.RotationAt(3));
+		Assert.Null(root.PositionAt(3));
+	}
+
+	[Fact]
+	public void PosesASkeletonWithAClip()
+	{
+		var skeleton = IvoSkeleton.Read(IvoBuilder.SkeletonFile(("root", -1, Vector3.Zero), ("arm", 0, new Vector3(0, 5, 0)), ("hand", 1, new Vector3(1, 5, 0))))!;
+		var clip = IvoAnimation.ReadCaf(IvoBuilder.AnimationFile())!;
+
+		// At frame 10 the arm is at y = 7 and turned 90° about Z, so the hand (1 m along the arm's X) is at (0, 8, 0)
+		var pose = clip.Pose(skeleton, 10);
+		Assert.True(Vector3.Distance(new Vector3(0, 7, 0), pose[1].Translation) < 1e-3f);
+		Assert.True(Vector3.Distance(new Vector3(0, 8, 0), pose[2].Translation) < 1e-3f);
+
+		// At frame 0 everything is in the bind pose
+		pose = clip.Pose(skeleton, 0);
+		Assert.True(Vector3.Distance(new Vector3(1, 5, 0), pose[2].Translation) < 1e-3f);
+	}
+
+	[Fact]
 	public void PutsACharacterTogetherFromItsDefinition()
 	{
 		var path = Path.Combine(this._directory, "Character.p4k");

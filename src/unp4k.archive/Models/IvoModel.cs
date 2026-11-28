@@ -32,6 +32,8 @@ namespace unp4k.archive.Models
 		private const UInt32 StreamIndices = 0xEECDC168;
 		private const UInt32 StreamPositionsColorsUvs = 0xB3A70D5E;
 		private const UInt32 StreamPositionsColorsUvsAlt = 0x91329AE9;
+		private const UInt32 StreamBoneWeights4 = 0x677C7B23;
+		private const UInt32 StreamBoneWeights8 = 0x6ECA3708;
 
 		// Node chunk: 32-byte header (+ 32 bytes padding), then 208 bytes per node; the first field of a
 		// node is the 3×4 matrix that places its geometry in the model
@@ -51,6 +53,16 @@ namespace unp4k.archive.Models
 		public IvoSubmesh[] Submeshes { get; }
 		public Vector3 BoundsMin { get; }
 		public Vector3 BoundsMax { get; }
+
+		/// <summary>
+		/// Skinning, for .skin meshes: <see cref="SkinInfluences"/> bone indices and weights per vertex
+		/// (weights are bytes summing to 255). Indices are into the .skin's own bone list (chunk 0xC2011111 in
+		/// the .skin, read with <see cref="IvoSkeleton"/>), which matches the .chr skeleton's bones by id.
+		/// Empty when the mesh is not skinned.
+		/// </summary>
+		public UInt16[] SkinBones { get; private init; } = [];
+		public Byte[] SkinWeights { get; private init; } = [];
+		public Int32 SkinInfluences { get; private init; }
 
 		/// <summary>
 		/// Path of the .mtl the submeshes' material indices refer to, as written in the model
@@ -211,6 +223,9 @@ namespace unp4k.archive.Models
 			var center = (scaleMin + scaleMax) / 2;
 			var extent = Vector3.Max(Vector3.Abs(scaleMax - scaleMin) / 2, Vector3.One);
 			Boolean haveIndices = false, havePositions = false;
+			UInt16[] skinBones = [];
+			Byte[] skinWeights = [];
+			var influences = 0;
 
 			// Streams: [type][bytes per element][elements], each padded to 8 bytes. Some meshes have a
 			// 4-byte value per submesh (hashes, most likely) before them, so the first stream (the
@@ -259,6 +274,22 @@ namespace unp4k.archive.Models
 						}
 						havePositions = true;
 						break;
+
+					case StreamBoneWeights4 or StreamBoneWeights8 when size is 12 or 24:
+						// 4 (or 8) UInt16 bone indices, then as many byte weights
+						influences = size / 3;
+						skinBones = new UInt16[count * influences];
+						skinWeights = new Byte[count * influences];
+						for (var i = 0; i < count; i++)
+						{
+							var v = stream.Slice(i * size);
+							for (var j = 0; j < influences; j++)
+							{
+								skinBones[i * influences + j] = BinaryPrimitives.ReadUInt16LittleEndian(v.Slice(j * 2));
+								skinWeights[i * influences + j] = v[influences * 2 + j];
+							}
+						}
+						break;
 				}
 
 				position = (data + size * count + 7) & ~7;
@@ -279,7 +310,7 @@ namespace unp4k.archive.Models
 				}
 			}
 
-			return new IvoModel(positions, uvs, colors, indices, submeshes, min, max, materialPath);
+			return new IvoModel(positions, uvs, colors, indices, submeshes, min, max, materialPath) { SkinBones = skinBones, SkinWeights = skinWeights, SkinInfluences = influences };
 		}
 
 		private static Int32 I(ReadOnlySpan<Byte> span, Int32 at) => BinaryPrimitives.ReadInt32LittleEndian(span.Slice(at));

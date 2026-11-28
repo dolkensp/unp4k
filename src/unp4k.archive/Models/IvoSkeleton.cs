@@ -7,9 +7,10 @@ using System.Text;
 namespace unp4k.archive.Models
 {
 	/// <summary>
-	/// A bone of a skeleton (.chr): where it sits in the model (its bind pose)
+	/// A bone of a skeleton (.chr): where it sits in the model (its bind pose), and relative to its parent.
+	/// <paramref name="Id"/> is the CRC-32 of the name, which animation tracks use to find the bone.
 	/// </summary>
-	public readonly record struct IvoBone(String Name, Int32 Parent, Matrix4x4 World);
+	public readonly record struct IvoBone(String Name, Int32 Parent, Matrix4x4 World, UInt32 Id = 0, Quaternion LocalRotation = default, Vector3 LocalPosition = default);
 
 	/// <summary>
 	/// The skeleton of a Star Citizen "#ivo" character (.chr). Chunk 0xC2011111: a bone count, then
@@ -78,11 +79,14 @@ namespace unp4k.archive.Models
 			{
 				var bone = chunk.Slice(4 + i * BoneSize, BoneSize);
 				var parent = BinaryPrimitives.ReadInt32LittleEndian(bone.Slice(8));
+				var id = BinaryPrimitives.ReadUInt32LittleEndian(bone);
+				var localRotation = Quaternion.Normalize(new Quaternion(F(bone, 12), F(bone, 16), F(bone, 20), F(bone, 24)));
+				var localPosition = new Vector3(F(bone, 28), F(bone, 32), F(bone, 36));
 				var rotation = new Quaternion(F(bone, 40), F(bone, 44), F(bone, 48), F(bone, 52));
 				var position = new Vector3(F(bone, 56), F(bone, 60), F(bone, 64));
 				var world = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);
 
-				bones[i] = new IvoBone(i < names.Length ? names[i] : $"bone{i}", parent, world);
+				bones[i] = new IvoBone(i < names.Length ? names[i] : $"bone{i}", parent, world, id, localRotation, localPosition);
 			}
 
 			return new IvoSkeleton(bones);

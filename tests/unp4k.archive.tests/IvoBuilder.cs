@@ -51,7 +51,8 @@ public static class IvoBuilder
 		foreach (var (name, parent, position) in bones)
 		{
 			var local = parent >= 0 ? position - bones[parent].Position : position;
-			w.Write(name.GetHashCode()); w.Write(name.GetHashCode()); w.Write(parent);
+			var id = unp4k.archive.Models.IvoAnimation.BoneHash(name);
+			w.Write(id); w.Write(id); w.Write(parent);
 			w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f); w.Write(local.X); w.Write(local.Y); w.Write(local.Z);
 			w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f); w.Write(position.X); w.Write(position.Y); w.Write(position.Z);
 		}
@@ -174,6 +175,87 @@ public static class IvoBuilder
 		Pad();
 
 		return File(new[] { (0xB8757777u, mesh.ToArray()) });
+	}
+
+	/// <summary>
+	/// An animation clip (.caf) of frames 0 to 10 at 30 fps for a skeleton with "root" and "arm": root has
+	/// two float rotation keys (byte times, both identity); arm turns from identity to 90° about Z
+	/// (48-bit rotations at frames 0 and 10, timed by a bitset) and moves along Y from 5 to 7 (packed
+	/// UInt16 positions, only Y active, UInt16 times)
+	/// </summary>
+	public static Byte[] AnimationFile()
+	{
+		using var info = new MemoryStream();
+		var i = new BinaryWriter(info);
+		i.Write(2u); i.Write((UInt16)30); i.Write((UInt16)2); i.Write(0x90000u); i.Write(0); i.Write(10);
+		i.Write(0f); i.Write(0f); i.Write(0f); i.Write(1f); i.Write(0f); i.Write(0f); i.Write(0f);
+
+		var rootHash = unp4k.archive.Models.IvoAnimation.BoneHash("root");
+		var hashes = new[] { rootHash, unp4k.archive.Models.IvoAnimation.BoneHash("arm") };
+		Array.Sort(hashes);
+
+		// Block: header (12), 2 hashes (8), 2 controllers (48), then the keys
+		const Int32 KeysStart = 12 + 8 + 48;
+		using var keys = new MemoryStream();
+		var k = new BinaryWriter(keys);
+		var at = new Dictionary<String, Int32>();
+		void Mark(String name) => at[name] = KeysStart + (Int32)keys.Position;
+
+		// root: byte times, float quaternions
+		Mark("rootTimes"); k.Write((Byte)0); k.Write((Byte)10); k.Write((UInt16)0);
+		Mark("rootRotations"); for (var n = 0; n < 2; n++) { k.Write(0f); k.Write(0f); k.Write(0f); k.Write(1f); }
+		// arm: bitset times (start 0, end 10, bits 0 and 10), 48-bit rotations
+		Mark("armTimes"); k.Write((UInt16)0); k.Write((UInt16)10); k.Write((1u << 0) | (1u << 10));
+		Mark("armRotations"); WriteQuat48(k, Quaternion.Identity); WriteQuat48(k, Quaternion.CreateFromAxisAngle(Vector3.UnitZ, MathF.PI / 2));
+		// arm: UInt16 times, packed positions with only Y active (scale, offset), then the keys
+		Mark("armPositionTimes"); k.Write((UInt16)0); k.Write((UInt16)10);
+		Mark("armPositions"); k.Write(Single.MaxValue); k.Write(2f / 65535); k.Write(Single.MaxValue); k.Write(0f); k.Write(5f); k.Write(0f);
+		k.Write((UInt16)0); k.Write((UInt16)65535);
+
+		using var block = new MemoryStream();
+		var w = new BinaryWriter(block);
+		w.Write(0x66616323u); w.Write((UInt16)2); w.Write((UInt16)0xFFFF); w.Write((UInt32)keys.Length);
+		foreach (var hash in hashes) w.Write(hash);
+		for (var c = 0; c < 2; c++)
+		{
+			var start = 12 + 8 + c * 24;
+			if (hashes[c] == rootHash)
+			{
+				w.Write((UInt16)2); w.Write((UInt16)0x8040); w.Write(at["rootTimes"] - start); w.Write(at["rootRotations"] - start);
+				w.Write((UInt16)0); w.Write((UInt16)0); w.Write(0); w.Write(0);
+			}
+			else
+			{
+				w.Write((UInt16)2); w.Write((UInt16)0x8242); w.Write(at["armTimes"] - start); w.Write(at["armRotations"] - start);
+				w.Write((UInt16)2); w.Write((UInt16)0xC241); w.Write(at["armPositionTimes"] - start); w.Write(at["armPositions"] - start);
+			}
+		}
+
+		w.Write(keys.ToArray());
+		return File(new[] { (0x4733C6EDu, info.ToArray()), (0xA9496CB5u, block.ToArray()) });
+	}
+
+	/// <summary>
+	/// A 48-bit "smallest three" quaternion: three 15-bit components, then the largest one's index at bit 46
+	/// </summary>
+	private static void WriteQuat48(BinaryWriter w, Quaternion q)
+	{
+		Span<Single> c = stackalloc Single[] { q.X, q.Y, q.Z, q.W };
+		var largest = 0;
+		for (var i = 1; i < 4; i++) if (MathF.Abs(c[i]) > MathF.Abs(c[largest])) largest = i;
+		var sign = c[largest] < 0 ? -1 : 1;
+
+		UInt64 bits = 0;
+		var shift = 0;
+		for (var i = 0; i < 4; i++)
+		{
+			if (i == largest) continue;
+			bits |= (UInt64)MathF.Floor((sign * c[i] + 0.707106781f) * 23170f + 0.5f) << shift;
+			shift += 15;
+		}
+
+		bits |= (UInt64)largest << 46;
+		w.Write((UInt16)bits); w.Write((UInt16)(bits >> 16)); w.Write((UInt16)(bits >> 32));
 	}
 
 	private static Byte[] File((UInt32 Type, Byte[] Data)[] chunks)

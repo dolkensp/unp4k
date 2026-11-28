@@ -69,7 +69,18 @@ Index streams have one element per index; all others one per vertex.
 | `0xB3A70D5E` (also `0x91329AE9`) | 16 | position as 3 × snorm16 (+ 1 × padding), see below; RGBA colour; UV as 2 × half |
 | | 20 | position as 3 × float; RGBA colour; UV as 2 × half |
 | `0xEE057252` | 8 | tangent frame (4 × snorm16, likely a quaternion); unused |
-| `0x9D51C5EE` | 2 | unknown |
+| `0x9D51C5EE` | 2 | unknown (Cryengine-Converter: one bone index per vertex for rigid parts; not checked) |
+| `0x6ECA3708` | 24 | skinning: 8 × UInt16 bone index, then 8 × byte weight (sum 255) |
+| `0x677C7B23` | 12 | skinning: 4 × UInt16 bone index, then 4 × byte weight (sum 255) |
+| `0xB95E9A1B` | 8 | unknown (tangents, by Cryengine-Converter) |
+| `0x9CF3F615` | 4 | unknown (normals, by Cryengine-Converter) |
+
+Skin bone indices count into the `.skin`'s **own** bone list (a `0xC2011111` chunk in the `.skin`,
+84 bones for `m_body.skin`), not the `.chr`'s. Match them to the skeleton by bone id (the CRC-32 of
+the name, see Animations): all 84 of `m_body.skin`'s bones are in `bhm_skeleton_v7.chr` (220 bones)
+with the same bind positions. On 400 random skins every index is within the skin's bone list and
+every vertex's weights sum to 255 (225 use 8 influences, 175 use 4). The 4-byte-per-submesh values
+before the streams are not bone ids.
 
 ### Position decoding
 
@@ -144,7 +155,7 @@ Chunk `0xC2011111` holds the bones: a count, then 68 bytes per bone, then the bo
 
 | Offset | Size | Field |
 |---|---|---|
-| 0 | 4 | id |
+| 0 | 4 | id: CRC-32 (IEEE, as in zip) of the bone name, case as written (checked on 327 bones) |
 | 4 | 4 | id (often the same) |
 | 8 | 4 | parent index (-1 for the root) |
 | 12 | 16 | rotation relative to the parent (quaternion x, y, z, w) |
@@ -178,3 +189,98 @@ cosmetic editions (store, collector) the same way. The preview finds records by 
 model's or its `.cdf`'s, then shorter) and checks their geometry. It also offers the other
 palettes in the default palette's folder.
 
+
+## Animations (`.caf`, `.dba`)
+
+Decoded by `IvoAnimation`. Checked against every `.caf` in Data.p4k (54,658 files, 7.6 million
+tracks, 490 million keys: all decode, every quaternion is unit length to 2e-7, key times increase and
+none passes the clip's end frame) and every `.dba` (546 files, 15,921 clips). Posing
+`bhm_skeleton_v7.chr` and skinning `m_body.skin` with a clip gives the expected motion (a standing
+guide's head stays at 1.71 m, hands clasped behind the back; a crouching 360° turn).
+
+A `.caf` is an `#ivo` file with two chunks (a few have unknown extras `0xC2387AD1`, `0x822D7322`):
+
+**`0x4733C6ED` (v0x901, 48 bytes): animation info.**
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | flags: bit 0 = additive (322 of 334 `_add` clips have it; 3 of 1,466 others do). Bit 1 unknown (most clips) |
+| 4 | 2 | frames per second (always 30) |
+| 6 | 2 | bone (track) count |
+| 8 | 4 | unknown (usually `0x00090000`) |
+| 12 | 4 | start frame |
+| 16 | 4 | end frame (last key's frame) |
+| 20 | 16 | rotation (x, y, z, w), usually identity: likely the clip's start location |
+| 36 | 12 | position, usually zero |
+
+**`0xA9496CB5` (v0x900): one `#caf` block.**
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | `#caf` |
+| 4 | 2 | track count *n* |
+| 6 | 2 | `0xFFFF` (`0xAA55` in `.dba` blocks) |
+| 8 | 4 | size of the key data |
+| 12 | 4 × *n* | bone ids (CRC-32 of the bone name), sorted |
+| 12 + 4*n* | 24 × *n* | controllers, one per bone id |
+
+A controller is a rotation track then a position track, each 12 bytes: key count (2), format (2),
+offset of the key times (4), offset of the key values (4). **Offsets count from the start of the
+controller itself.** Format 0 means the track is absent (the bone keeps its bind value).
+
+Format low nibble, key times (in frames):
+
+| Value | Times |
+|---|---|
+| 0 | a byte per key |
+| 1 | a UInt16 per key |
+| 2 | start frame (UInt16), end frame (UInt16), then a bitset over the frames start..end, padded to 32 bits, low bit first; set bits are the keyed frames (popcount = key count, checked on every file) |
+
+Rotation format high byte (`0x80`-`0x83`, the `0x40` bit of the low byte is usually set, meaning unknown):
+
+| Value | Bytes per key | Values |
+|---|---|---|
+| `0x80` | 16 | float x, y, z, w |
+| `0x82` | 6 | "smallest three": three 15-bit components (x, y, z, w order, the largest skipped, low bits first), value / 23170 − √½; the largest one's index at bit 46; it is rebuilt as √(1 − sum of squares) |
+| `0x83` | 8 | the same with 21, 21 and 20-bit components (scales 1482909, 1482909, 741454), index at bit 62. Rare (additive clips) |
+
+Position format high byte:
+
+| Value | Values |
+|---|---|
+| `0xC0` | 3 floats per key |
+| `0xC1` | scale (3 floats), offset (3 floats), then 3 × UInt16 per key: value × scale + offset |
+| `0xC2` | the same header; only axes whose scale is not `float.MaxValue` are stored (2 bytes each per key); the others are the offset throughout |
+
+**Values are the bone's transform relative to its parent** and replace the skeleton's bind values
+(they are not deltas), except in additive clips (flag bit 0), whose first keys are identity and which
+apply on top of another animation (the order of composition is not checked). Interpolate rotations
+with slerp and positions linearly between keys, holding the first and last. Pose = compose
+parent-relative transforms down the skeleton (bones come after their parents).
+
+Matching tracks to bones: a track's id is the CRC-32 of the bone name, which is also the bone's first
+id in the skeleton. All 144 tracks of a male body clip match `bhm_skeleton_v7.chr`; IK targets and
+helper bones (`*_IKBlend`, `*_IKTarget`) are animated too and are not drawn.
+
+### `.dba` (animation databases)
+
+A `.dba` packs many clips. Chunks: `0xF7351608` (index), `0x194FBC50` (data), sometimes
+`0x570FCCBA`, `0x322BA3C7` (unknown).
+
+- **Index** (v0x902): clip count (4), unknown (4), then 48 bytes per clip (flags (4), fps (2), track
+  count (2), 3 unknown words, a rotation (16) and position (12)), then the clips' paths,
+  NUL-separated (`animations/characters/human/male_v7/.../name.caf`). v0x900/0x901 (not seen in
+  this Data.p4k) have no second word and 44-byte entries, by Cryengine-Converter.
+- **Data**: a size (4), then one `#dba` block per clip, in index order, laid out like a `#caf` block.
+  The blocks' headers, ids and controllers come back to back; the keys of all clips follow them (the
+  controllers' offsets reach forward), so the next block starts right after a block's controllers.
+
+### How names reach files
+
+A skeleton's `.chrparams` (CryXML, next to the `.chr`) lists its animations in `<AnimationList>`:
+`#filepath` sets a folder (relative to `Data`), `name="*" path="*/*.caf"` takes every clip below it
+(the clip's name is its file name), and `$TracksDatabase` entries name `.dba` files (wildcards
+allowed) whose clips are known by the paths in their index. `$AnimEventDatabase` points at
+`.animevents`. `bhm_skeleton_v7.chrparams` uses `Animations/Characters/Human/male_v7`,
+`Animations/pu/male` and others; the Vendetta's uses `Animations/fps_weapons/weapons_v7/apar/hmg/vendetta`.
+`.bspace`, `.comb` and `.aim` (blend spaces, combinations, aim poses) are not decoded.
