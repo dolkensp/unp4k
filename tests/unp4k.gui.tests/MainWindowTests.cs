@@ -131,6 +131,108 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void SearchSyntaxFilterAndSettings()
+	{
+		var settingsPath = Path.Combine(Path.GetTempPath(), $"unp4k-settings-{Guid.NewGuid():N}.json");
+		var archive = this.BuildArchive();
+		var settings = AppSettings.Load(settingsPath);
+		var viewModel = new MainWindowViewModel();
+		viewModel.UseSettings(settings);
+		var window = new MainWindow { DataContext = viewModel, Width = 1400, Height = 820 };
+		window.Show();
+
+		try
+		{
+			_ = viewModel.OpenAsync(archive);
+			WaitFor(() => viewModel.Items.Count > 0, "the archive to open");
+
+			// Opening remembers the file
+			Assert.Equal(Path.GetFullPath(archive), viewModel.RecentFiles.Single());
+			Assert.Equal(Path.GetFullPath(archive), AppSettings.Load(settingsPath).RecentFiles.Single());
+
+			// ext: narrows by extension, words must all match
+			viewModel.SearchText = "gladius ext:dds";
+			WaitFor(() => viewModel.IsSearchMode && !viewModel.IsSearching && viewModel.Items.Count > 0, "search results");
+			Assert.Equal("gladius_diff.dds", viewModel.Items.Single(i => !i.IsNested).Name);
+
+			viewModel.SearchText = "type:model";
+			WaitFor(() => viewModel.IsSearchMode && !viewModel.IsSearching && viewModel.Items.Any(i => i.Name == "gladius.cgf"), "model results");
+			Assert.All(viewModel.Items.Where(i => !i.IsNested), i => Assert.True(MainWindowViewModel.IsModel(i.Node) || i.Name.EndsWith(".obj")));
+
+			// Nothing found says so
+			viewModel.SearchText = "no-such-file-anywhere";
+			WaitFor(() => viewModel.EmptyText != null, "the empty message");
+			Assert.Contains("No files match", viewModel.EmptyText);
+			Screenshot(window, "search-empty");
+
+			// Clearing goes back to the folder
+			viewModel.ClearSearch();
+			WaitFor(() => !viewModel.IsSearchMode && viewModel.Items.Count > 0, "the folder");
+
+			// The filter narrows this folder by name
+			var before = viewModel.Items.Count;
+			viewModel.FilterText = viewModel.Items[0].Name;
+			Assert.True(viewModel.Items.Count <= before);
+			Assert.All(viewModel.Items.Where(i => !i.IsNested), i => Assert.Contains(viewModel.FilterText, i.Name, StringComparison.OrdinalIgnoreCase));
+			viewModel.FilterText = "zzz-nothing";
+			Assert.Empty(viewModel.Items);
+			Assert.Contains("Nothing here matches", viewModel.EmptyText);
+			viewModel.ClearFilterCommand.Execute(null);
+			Assert.Equal(before, viewModel.Items.Count);
+
+			// Column widths and the sort are remembered
+			viewModel.Columns.Set("Type", 222);
+			viewModel.Columns.Save();
+			viewModel.SortCommand.Execute("Size");
+			var reloaded = AppSettings.Load(settingsPath);
+			Assert.Equal(222, reloaded.ColumnWidths["Type"]);
+			Assert.Equal("Size", reloaded.SortColumn);
+
+			// Preview choices are remembered
+			viewModel.Preview.ViewMode = unp4k.archive.Models.ModelViewMode.Wireframe;
+			viewModel.Preview.LoopAudio = true;
+			reloaded = AppSettings.Load(settingsPath);
+			Assert.Equal("Wireframe", reloaded.ViewMode);
+			Assert.True(reloaded.LoopAudio);
+
+			// A typed path that is not there stays in the box, marked
+			viewModel.AddressText = "Data/Nope";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.AddressInvalid, "the path to be marked");
+			Assert.Equal("Data/Nope", viewModel.AddressText);
+			viewModel.RevertAddress();
+			Assert.False(viewModel.AddressInvalid);
+
+			// Path completion lists what is below the typed folder
+			Assert.Contains(viewModel.CompleteAddress("Da"), p => p.EndsWith("Data/"));
+			Screenshot(window, "after-settings");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+			File.Delete(settingsPath);
+		}
+	}
+
+	[AvaloniaFact]
+	public void SearchQueryParsing()
+	{
+		var query = SearchQuery.Parse("ship  ext:dds,png gladius");
+		Assert.Equal(new[] { "ship", "gladius" }, query.Words);
+		Assert.Equal(new[] { ".dds", ".png" }, query.Extensions);
+		Assert.Equal("gladius", query.ArchiveQuery);
+
+		query = SearchQuery.Parse("*.wem");
+		Assert.Equal(new[] { ".wem" }, query.Extensions);
+		Assert.Equal(".wem", query.ArchiveQuery);
+
+		query = SearchQuery.Parse("type:audio");
+		Assert.Contains(".bnk", query.Extensions);
+		Assert.Equal(".", query.ArchiveQuery);
+	}
+
+	[AvaloniaFact]
 	public void BrowsesPreviewsAndSearches()
 	{
 		var (window, viewModel) = this.Open(this.BuildArchive());
@@ -749,7 +851,7 @@ public sealed class MainWindowTests : IDisposable
 			var task = viewModel.ExtractCommand.ExecuteAsync(new ExtractRequest(viewModel.Items, target));
 			WaitFor(() => task.IsCompleted, "extraction");
 
-			Assert.StartsWith("Extracted to", viewModel.StatusText);
+			Assert.StartsWith("Exported to", viewModel.StatusText);
 			Assert.Equal("-- Anvil Hornet\n", File.ReadAllText(Path.Combine(target, "Ships", "Hornet.lua")));
 		}
 		finally

@@ -22,10 +22,35 @@ public sealed class WaveformView : Control
 
 	private (Single Min, Single Max)[]? _peaks;
 
+	/// <summary>
+	/// Clicked (or dragged) to a point, 0 to 1
+	/// </summary>
+	public event Action<Double>? Seek;
+
+	protected override void OnPointerPressed(Avalonia.Input.PointerPressedEventArgs e)
+	{
+		base.OnPointerPressed(e);
+		if (this.Clip == null || this.Bounds.Width < 2) return;
+
+		e.Pointer.Capture(this);
+		this.Seek?.Invoke(Math.Clamp(e.GetPosition(this).X / this.Bounds.Width, 0, 1));
+		e.Handled = true;
+	}
+
+	protected override void OnPointerReleased(Avalonia.Input.PointerReleasedEventArgs e)
+	{
+		base.OnPointerReleased(e);
+		e.Pointer.Capture(null);
+	}
+
+
+
 	static WaveformView()
 	{
 		AffectsRender<WaveformView>(ClipProperty, PositionProperty);
 	}
+
+	public WaveformView() => this.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
 
 	protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
 	{
@@ -35,6 +60,9 @@ public sealed class WaveformView : Control
 
 	public override void Render(DrawingContext context)
 	{
+		// The whole area takes clicks
+		context.FillRectangle(Brushes.Transparent, new Rect(this.Bounds.Size));
+
 		var width = (Int32)this.Bounds.Width;
 		var height = this.Bounds.Height;
 		if (this.Clip is not { } clip || width < 2 || height < 2) return;
@@ -53,7 +81,7 @@ public sealed class WaveformView : Control
 		if (this.Position >= 0)
 		{
 			var at = this.Position * width;
-			context.DrawLine(new Pen(Brushes.OrangeRed, 1.5), new Point(at, 0), new Point(at, height));
+			context.DrawLine(new Pen(this.FindResource("Playhead") as IBrush ?? Brushes.OrangeRed, 1.5), new Point(at, 0), new Point(at, height));
 		}
 	}
 }

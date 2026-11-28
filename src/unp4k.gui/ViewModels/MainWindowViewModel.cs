@@ -30,6 +30,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	public FolderTreeViewModel Tree { get; } = new();
 	public PreviewViewModel Preview { get; } = new();
 	public ColumnHeaders Headers { get; } = new();
+	public ColumnWidths Columns { get; } = new();
 
 	[ObservableProperty] private VfsFolder? _root;
 	[ObservableProperty] private VfsFolder? _currentFolder;
@@ -62,7 +63,137 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	[ObservableProperty] private Boolean _decodeContents = true;
 
+	/// <summary>
+	/// Show heap and working set in the status bar (View > Show Memory Usage)
+	/// </summary>
+	[ObservableProperty] private Boolean _showMemory;
+
+	/// <summary>
+	/// What the app remembers between sessions; null (nothing remembered) in tests
+	/// </summary>
+	public AppSettings? Settings { get; private set; }
+
+	/// <summary>
+	/// Recently opened files, newest first (File > Open Recent, the start page)
+	/// </summary>
+	public ObservableCollection<String> RecentFiles { get; } = new();
+
+	/// <summary>
+	/// Star Citizen installs found on this machine (offered on the start page)
+	/// </summary>
+	[ObservableProperty] private IReadOnlyList<String> _installs = Array.Empty<String>();
+
+	/// <summary>
+	/// Why the last file could not be opened, shown on the start page
+	/// </summary>
+	[ObservableProperty] private String? _openError;
+
+	/// <summary>
+	/// The latest result worth telling about: shown in a bar until dismissed or replaced
+	/// </summary>
+	[ObservableProperty] private Notification? _notification;
+
+	/// <summary>
+	/// A search is running
+	/// </summary>
+	[ObservableProperty] private Boolean _isSearching;
+
+	/// <summary>
+	/// Shown over an empty file list: a search with no results, or an empty folder
+	/// </summary>
+	[ObservableProperty] private String? _emptyText;
+
+	/// <summary>
+	/// Shown above the list when search results were capped
+	/// </summary>
+	[ObservableProperty] private String? _searchBanner;
+
+	/// <summary>
+	/// Search the current folder only, not the whole archive
+	/// </summary>
+	[ObservableProperty] private Boolean _searchThisFolder;
+
+	/// <summary>
+	/// The address bar holds a path that was not found
+	/// </summary>
+	[ObservableProperty] private Boolean _addressInvalid;
+
+	/// <summary>
+	/// "3 selected · 12 MB" (empty with one or no selection)
+	/// </summary>
+	[ObservableProperty] private String _selectionText = String.Empty;
+
+	/// <summary>
+	/// Filters the current listing by name (not a search: only this folder, instantly)
+	/// </summary>
+	[ObservableProperty] private String _filterText = String.Empty;
+
 	public Boolean HasRoot => this.Root != null;
+	public Boolean HasRecentFiles => this.RecentFiles.Count > 0;
+	public Boolean HasInstalls => this.Installs.Count > 0;
+
+	/// <summary>
+	/// Applies remembered settings, and remembers changes from now on
+	/// </summary>
+	public void UseSettings(AppSettings settings)
+	{
+		this.Settings = settings;
+		this.Columns.Load(settings);
+		this.DecodeContents = settings.DecodeContents;
+		this.ShowMemory = settings.ShowMemory;
+		this._sortColumn = settings.SortColumn is "Name" or "Location" or "Size" or "Packed" or "Type" or "Modified" ? settings.SortColumn : "Name";
+		this._sortAscending = settings.SortAscending;
+		this.Headers.Update(this._sortColumn, this._sortAscending);
+		this.RecentFiles.Clear();
+		foreach (var file in settings.RecentFiles) this.RecentFiles.Add(file);
+		this.OnPropertyChanged(nameof(this.HasRecentFiles));
+		this.Preview.UseSettings(settings);
+
+		// Looking for installs touches the disk: off the UI thread
+		Task.Run(AppSettings.FindInstalls).ContinueWith(t =>
+		{
+			if (t.IsCompletedSuccessfully) this.Installs = t.Result.Where(p => !this.RecentFiles.Contains(p)).ToList();
+		}, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	partial void OnInstallsChanged(IReadOnlyList<String> value) => this.OnPropertyChanged(nameof(this.HasInstalls));
+
+	partial void OnShowMemoryChanged(Boolean value)
+	{
+		if (this.Settings is { } settings) { settings.ShowMemory = value; settings.Save(); }
+		this.UpdateMemory();
+	}
+
+	[RelayCommand]
+	private void ToggleShowMemory() => this.ShowMemory = !this.ShowMemory;
+
+	[RelayCommand]
+	private void DismissNotification() => this.Notification = null;
+
+	/// <summary>
+	/// Tells about a result in the notification bar (and the status bar)
+	/// </summary>
+	public void Notify(String text, Boolean isError = false, String? reveal = null, IReadOnlyList<String>? details = null)
+	{
+		this.StatusText = text;
+		this.Notification = new Notification(text, isError, reveal, details ?? Array.Empty<String>());
+	}
+
+	[RelayCommand]
+	private async Task OpenRecentAsync(String path)
+	{
+		if (!File.Exists(path))
+		{
+			this.OpenError = $"{path} is no longer there";
+			this.RecentFiles.Remove(path);
+			this.Settings?.RecentFiles.Remove(path);
+			this.Settings?.Save();
+			this.OnPropertyChanged(nameof(this.HasRecentFiles));
+			return;
+		}
+
+		await this.OpenAsync(path);
+	}
 
 	public MainWindowViewModel()
 	{
@@ -74,6 +205,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	private void UpdateMemory()
 	{
+		if (!this.ShowMemory)
+		{
+			this.MemoryText = String.Empty;
+			return;
+		}
+
 		using var process = Process.GetCurrentProcess();
 		this.MemoryText = $"Heap {ItemViewModel.FormatSize(GC.GetTotalMemory(false))} · Working set {ItemViewModel.FormatSize(process.WorkingSet64)}";
 	}
@@ -102,10 +239,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			this._rootStatus = $"{root.Name}: {count}, opened in {elapsed.TotalSeconds:0.00} s";
 
 			this.Navigate(root, record: false);
+			this.OpenError = null;
+
+			if (this.Settings is { } settings)
+			{
+				settings.AddRecent(path);
+				settings.Save();
+				this.RecentFiles.Clear();
+				foreach (var file in settings.RecentFiles) this.RecentFiles.Add(file);
+				this.OnPropertyChanged(nameof(this.HasRecentFiles));
+			}
 		}
-		catch (Exception ex)
+		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
-			this.StatusText = $"Could not open {Path.GetFileName(path)}: {ex.Message}";
+			this.OpenError = $"Could not open {Path.GetFileName(path)}: {ex.Message}";
+			this.StatusText = this.OpenError;
+		}
+		catch (OperationCanceledException)
+		{
+			this.StatusText = "Opening cancelled";
 		}
 		finally
 		{
@@ -132,6 +284,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	partial void OnDecodeContentsChanged(Boolean value)
 	{
+		if (this.Settings is { } settings) { settings.DecodeContents = value; settings.Save(); }
 		if (this.Root == null || this.CurrentFolder == null) return;
 		if (VfsOpen.GetOptions(this.Root) is { } options) options.Decode = value;
 
@@ -163,6 +316,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 		this.CurrentFolder = folder;
 		this.AddressText = folder.FullPath;
+		this.AddressInvalid = false;
+		this.FilterText = String.Empty;
 
 		this.ExitSearch();
 		this.SyncTree(folder);
@@ -377,6 +532,81 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		}
 	}
 
+	partial void OnAddressTextChanged(String value) => this.AddressInvalid = false;
+
+	/// <summary>
+	/// Puts the current folder's path back in the address bar (Esc)
+	/// </summary>
+	[RelayCommand]
+	public void RevertAddress()
+	{
+		this.AddressText = this.CurrentFolder?.FullPath ?? String.Empty;
+		this.AddressInvalid = false;
+	}
+
+	/// <summary>
+	/// Path completions for the address bar: folders and files below the typed folder whose names
+	/// start with the last typed segment
+	/// </summary>
+	public IEnumerable<String> CompleteAddress(String? text)
+	{
+		if (this.Root is not { } root || text == null) yield break;
+
+		var path = text.Replace('\\', '/');
+		if (path.StartsWith(root.Name + "/", StringComparison.OrdinalIgnoreCase)) path = path.Substring(root.Name.Length + 1);
+		var slash = path.LastIndexOf('/');
+		var folderPath = slash < 0 ? String.Empty : path.Substring(0, slash);
+		var prefix = slash < 0 ? path : path.Substring(slash + 1);
+
+		VfsFolder? folder = root;
+		foreach (var segment in folderPath.Split('/', StringSplitOptions.RemoveEmptyEntries))
+		{
+			folder = folder.FindFolder(segment);
+			if (folder == null) yield break;
+		}
+
+		var count = 0;
+		foreach (var child in folder.Folders)
+		{
+			if (!child.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+			yield return child.FullPath + "/";
+			if (++count >= 50) yield break;
+		}
+
+		// Files only once the folder is chosen (a folder can hold tens of thousands)
+		if (prefix.Length == 0 && folder.FileCount > 2000) yield break;
+		foreach (var file in folder.Files)
+		{
+			if (!file.Name.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)) continue;
+			yield return file.FullPath;
+			if (++count >= 50) yield break;
+		}
+	}
+
+	/// <summary>
+	/// The folders from the root to the current one, for the breadcrumb bar
+	/// </summary>
+	public IReadOnlyList<VfsFolder> Breadcrumbs
+	{
+		get
+		{
+			var list = new List<VfsFolder>();
+			for (var f = this.CurrentFolder; f != null; f = f.Parent) list.Insert(0, f);
+			return list;
+		}
+	}
+
+	partial void OnCurrentFolderChanged(VfsFolder? value) => this.OnPropertyChanged(nameof(this.Breadcrumbs));
+
+	[RelayCommand]
+	private void GoToFolder(VfsFolder folder) => this.Navigate(folder);
+
+	[RelayCommand(CanExecute = nameof(CanGoUp))]
+	private void GoToRoot()
+	{
+		if (this.Root != null) this.Navigate(this.Root);
+	}
+
 	/// <summary>
 	/// Goes to the path typed in the address bar
 	/// </summary>
@@ -408,7 +638,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 				case VfsFile file when file.Parent != null: this.Navigate(file.Parent, select: file); break;
 				default:
 					this.StatusText = $"Not found: {this.AddressText}";
-					this.AddressText = this.CurrentFolder?.FullPath ?? String.Empty;
+					this.AddressInvalid = true;
 					break;
 			}
 		}
@@ -435,6 +665,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this._sortAscending = column != this._sortColumn || !this._sortAscending;
 		this._sortColumn = column;
 		this.Headers.Update(column, this._sortAscending);
+		if (this.Settings is { } settings) { settings.SortColumn = column; settings.SortAscending = this._sortAscending; settings.Save(); }
 
 		var selected = this.SelectedItem;
 		this.ShowItems(this.Sorted(this._topItems.ToList()));
@@ -451,7 +682,48 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this._topItems = top;
 		foreach (var item in top) if (item.HasCompanions) item.ExpandedChanged += this.OnItemExpandedChanged;
 
-		this.Items = FileNesting.Flatten(top);
+		this.Items = FileNesting.Flatten(this.Filtered(top));
+		this.UpdateEmptyText();
+	}
+
+	private List<ItemViewModel> Filtered(List<ItemViewModel> top) => this.FilterText.Trim() is { Length: > 0 } filter
+		? top.Where(i => i.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) || (i.Companions?.Any(c => c.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)) ?? false)).ToList()
+		: top;
+
+	partial void OnFilterTextChanged(String value)
+	{
+		var selected = this.SelectedItem;
+		this.Items = FileNesting.Flatten(this.Filtered(this._topItems));
+		this.UpdateEmptyText();
+		if (selected != null && this.Items.Contains(selected)) this.SelectedItem = selected;
+	}
+
+	[RelayCommand]
+	private void ClearFilter() => this.FilterText = String.Empty;
+
+	private void UpdateEmptyText()
+	{
+		if (this.Items.Count > 0 || this.Root == null) this.EmptyText = null;
+		else if (this.IsSearchMode) this.EmptyText = $"No files match \"{this.SearchText.Trim()}\"{(this.SearchThisFolder ? " in this folder" : String.Empty)}";
+		else if (this.FilterText.Trim().Length > 0) this.EmptyText = $"Nothing here matches \"{this.FilterText.Trim()}\"";
+		else this.EmptyText = this.CurrentFolder == null ? null : "This folder is empty";
+	}
+
+	/// <summary>
+	/// Updates the selection summary ("3 selected · 12 MB")
+	/// </summary>
+	public void UpdateSelection(IReadOnlyList<ItemViewModel> items)
+	{
+		this.SelectedItems = items;
+		if (items.Count < 2)
+		{
+			this.SelectionText = String.Empty;
+			return;
+		}
+
+		var bytes = items.Sum(i => i.Node is VfsFile { Size: > 0 } f ? f.Size : 0);
+		var folders = items.Count(i => i.Node is VfsFolder);
+		this.SelectionText = $"{items.Count:N0} selected{(bytes > 0 ? $" · {ItemViewModel.FormatSize(bytes)}" : String.Empty)}{(folders > 0 ? $" (and {folders:N0} folder{(folders == 1 ? "" : "s")})" : String.Empty)}";
 	}
 
 	private void OnItemExpandedChanged(ItemViewModel item)
@@ -484,6 +756,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 		if (String.IsNullOrWhiteSpace(value))
 		{
+			this.IsSearching = false;
 			if (this.IsSearchMode && this.CurrentFolder != null) this.Navigate(this.CurrentFolder, record: false);
 			return;
 		}
@@ -492,18 +765,41 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		_ = this.SearchAsync(value, cancellation.Token);
 	}
 
-	private async Task SearchAsync(String query, CancellationToken token)
+	partial void OnSearchThisFolderChanged(Boolean value)
+	{
+		if (!String.IsNullOrWhiteSpace(this.SearchText)) this.OnSearchTextChanged(this.SearchText);
+	}
+
+	/// <summary>
+	/// Clears the search and goes back to the folder (the clear button, or Esc)
+	/// </summary>
+	[RelayCommand]
+	public void ClearSearch()
+	{
+		if (this.SearchText.Length == 0 && !this.IsSearchMode) return;
+		this.SearchText = String.Empty;
+	}
+
+	private async Task SearchAsync(String text, CancellationToken token)
 	{
 		var root = this.Root;
 		if (root == null) return;
+
+		var query = SearchQuery.Parse(text);
+		var scope = this.SearchThisFolder ? this.CurrentFolder : null;
 
 		try
 		{
 			// Wait for typing to pause
 			await Task.Delay(250, token);
+			this.IsSearching = true;
 
 			var stopwatch = Stopwatch.StartNew();
-			var results = await Task.Run(() => VfsSearch.Search(root, query, token).Take(MaxSearchResults + 1).Select(f => new ItemViewModel(f) { ShowLocation = true }).ToList(), token);
+			var results = await Task.Run(() => VfsSearch.Search(root, query.ArchiveQuery, token)
+				.Where(f => query.Matches(f) && (scope == null || IsInside(f, scope)))
+				.Take(MaxSearchResults + 1)
+				.Select(f => new ItemViewModel(f) { ShowLocation = true })
+				.ToList(), token);
 			if (token.IsCancellationRequested) return;
 
 			var more = results.Count > MaxSearchResults;
@@ -511,20 +807,33 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 			this._listing?.Cancel();
 			this.IsSearchMode = true;
+			this.SearchBanner = more ? $"Showing the first {MaxSearchResults:N0} results. Add words, ext:dds or type:model to narrow the search." : null;
 			this.ShowItems(this.Sorted(FileNesting.Nest(results)));
 			this.SelectedItem = null;
 			this.Preview.Clear();
-			this.StatusText = $"{(more ? "First " : String.Empty)}{results.Count:N0} results for \"{query}\" in {stopwatch.Elapsed.TotalMilliseconds:0} ms";
+			this.StatusText = $"{(more ? "First " : String.Empty)}{results.Count:N0} results for \"{text.Trim()}\"{(scope != null ? $" in {scope.Name}" : String.Empty)} in {stopwatch.Elapsed.TotalMilliseconds:0} ms";
 		}
 		catch (OperationCanceledException)
 		{
 		}
+		finally
+		{
+			if (!token.IsCancellationRequested) this.IsSearching = false;
+		}
+	}
+
+	private static Boolean IsInside(VfsNode node, VfsFolder folder)
+	{
+		for (var f = node.Parent; f != null; f = f.Parent) if (f == folder) return true;
+		return false;
 	}
 
 	private void ExitSearch()
 	{
 		this._search?.Cancel();
 		this.IsSearchMode = false;
+		this.IsSearching = false;
+		this.SearchBanner = null;
 
 		if (this.SearchText.Length > 0)
 		{
@@ -549,7 +858,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		var nodes = request.Items.Count > 0
 			? request.Items.SelectMany(i => i.Companions is { } companions ? companions.Prepend(i) : new[] { i }).Select(i => i.Node).Distinct().ToList()
 			: new List<VfsNode> { this.CurrentFolder! };
-		var cancellation = this.BeginBusy("Preparing…");
+		var cancellation = this.BeginBusy("Preparing to export…");
 		var stopwatch = Stopwatch.StartNew();
 		var lastReport = 0L;
 
@@ -562,7 +871,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 			this.BusyIsIndeterminate = false;
 			this.BusyProgress = p.FilesTotal == 0 ? 0 : 100.0 * p.FilesDone / p.FilesTotal;
-			this.BusyText = $"Extracting {p.FilesDone:N0} of {p.FilesTotal:N0} · {ItemViewModel.FormatSize(p.BytesWritten)}";
+			this.BusyText = $"Exporting {p.FilesDone:N0} of {p.FilesTotal:N0} · {ItemViewModel.FormatSize(p.BytesWritten)}";
 		});
 
 		try
@@ -570,17 +879,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			var options = new ExtractOptions { ConvertCryXml = this.DecodeContents };
 			var errors = await Task.Run(() => Extractor.ExtractAsync(nodes, request.TargetDirectory, options, progress, cancellation.Token));
 
-			this.StatusText = errors.Count == 0
-				? $"Extracted to {request.TargetDirectory} in {stopwatch.Elapsed.TotalSeconds:0.0} s"
-				: $"Extracted with {errors.Count:N0} errors (first: {errors[0].Path}: {errors[0].Error})";
+			if (errors.Count == 0) this.Notify($"Exported to {request.TargetDirectory} in {stopwatch.Elapsed.TotalSeconds:0.0} s", reveal: request.TargetDirectory);
+			else this.Notify($"Exported with {errors.Count:N0} error{(errors.Count == 1 ? "" : "s")} (first: {errors[0].Path}: {errors[0].Error})", isError: true, reveal: request.TargetDirectory, details: errors.Select(e => $"{e.Path}: {e.Error}").ToList());
 		}
 		catch (OperationCanceledException)
 		{
-			this.StatusText = "Extraction cancelled";
+			this.StatusText = "Export cancelled";
 		}
 		catch (Exception ex)
 		{
-			this.StatusText = $"Extraction failed: {ex.Message}";
+			this.Notify($"Export failed: {ex.Message}", isError: true);
 		}
 		finally
 		{
@@ -609,32 +917,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	{
 		var cancellation = this.BeginBusy($"Exporting {file.Name}…");
 		var stopwatch = Stopwatch.StartNew();
-		var variant = this.Preview.Model is { } shown && shown.Source == file.FullPath ? shown.Variant : null;
 
 		try
 		{
-			var summary = await Task.Run(() =>
-			{
-				switch (kind)
-				{
-					case ModelExportKind.Raw:
-						using (var source = file.Open())
-						using (var output = File.Create(target)) source.CopyTo(output);
-						return "1 file";
-
-					case ModelExportKind.Zip:
-						var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, cancellation.Token);
-						using (var output = File.Create(target)) unp4k.archive.Models.ModelExport.WriteZip(files, output, cancellation.Token);
-						return $"{files.Count:N0} files";
-
-					default:
-						var result = unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: cancellation.Token);
-						var notes = result.Warnings.Count > 0 ? $" ({result.Warnings.Count} warning(s): {result.Warnings[0]})" : String.Empty;
-						return $"{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}{notes}";
-				}
-			}, cancellation.Token);
-
-			this.StatusText = $"Exported {file.Name} to {target} · {summary} · {stopwatch.Elapsed.TotalSeconds:0.0} s";
+			var (summary, warnings) = await Task.Run(() => this.ExportOne(file, kind, target, cancellation.Token), cancellation.Token);
+			var text = $"Exported {file.Name} to {target} · {summary} · {stopwatch.Elapsed.TotalSeconds:0.0} s";
+			if (warnings.Count > 0) this.Notify($"{text} · {warnings.Count} warning{(warnings.Count == 1 ? "" : "s")}", reveal: target, details: warnings);
+			else this.Notify(text, reveal: target);
 		}
 		catch (OperationCanceledException)
 		{
@@ -642,11 +931,96 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		}
 		catch (Exception ex)
 		{
-			this.StatusText = $"Export failed: {ex.Message}";
+			this.Notify($"Export of {file.Name} failed: {ex.Message}", isError: true);
 		}
 		finally
 		{
 			this.EndBusy(cancellation);
+		}
+	}
+
+	/// <summary>
+	/// Exports several models into a folder, each named after its file
+	/// </summary>
+	public async Task ExportModelsAsync(IReadOnlyList<VfsFile> files, ModelExportKind kind, String folder)
+	{
+		var cancellation = this.BeginBusy($"Exporting {files.Count:N0} models…");
+		var stopwatch = Stopwatch.StartNew();
+		var problems = new List<String>();
+		var done = 0;
+
+		try
+		{
+			for (var i = 0; i < files.Count; i++)
+			{
+				var file = files[i];
+				this.BusyIsIndeterminate = false;
+				this.BusyProgress = 100.0 * i / files.Count;
+				this.BusyText = $"Exporting {file.Name} ({i + 1:N0} of {files.Count:N0})…";
+
+				var target = Path.Combine(folder, Path.GetFileNameWithoutExtension(file.Name) + ExportExtension(kind, file));
+
+				try
+				{
+					var (_, warnings) = await Task.Run(() => this.ExportOne(file, kind, target, cancellation.Token), cancellation.Token);
+					problems.AddRange(warnings.Select(w => $"{file.Name}: {w}"));
+					done++;
+				}
+				catch (Exception ex) when (ex is not OperationCanceledException)
+				{
+					problems.Add($"{file.Name}: failed: {ex.Message}");
+				}
+			}
+
+			var text = $"Exported {done:N0} of {files.Count:N0} models to {folder} in {stopwatch.Elapsed.TotalSeconds:0.0} s";
+			this.Notify(problems.Count == 0 ? text : $"{text} · {problems.Count} problem{(problems.Count == 1 ? "" : "s")}", isError: done < files.Count, reveal: folder, details: problems);
+		}
+		catch (OperationCanceledException)
+		{
+			this.StatusText = $"Export cancelled after {done:N0} models";
+		}
+		finally
+		{
+			this.EndBusy(cancellation);
+		}
+	}
+
+	/// <summary>
+	/// The file extension an export kind writes
+	/// </summary>
+	public static String ExportExtension(ModelExportKind kind, VfsFile file) => kind switch
+	{
+		ModelExportKind.Raw => Path.GetExtension(file.Name),
+		ModelExportKind.Zip => ".zip",
+		ModelExportKind.Unreal => ".gltf",
+		_ => ".glb",
+	};
+
+	/// <summary>
+	/// Include the default loadout (thrusters, seats, weapons…) when exporting models
+	/// </summary>
+	public Boolean IncludeLoadout => this.Preview.IncludeLoadout;
+
+	private (String Summary, IReadOnlyList<String> Warnings) ExportOne(VfsFile file, ModelExportKind kind, String target, CancellationToken token)
+	{
+		// The paint chosen in the preview, if this is the model shown there
+		var variant = this.Preview.Model is { } shown && shown.Source == file.FullPath ? shown.Variant : null;
+
+		switch (kind)
+		{
+			case ModelExportKind.Raw:
+				using (var source = file.Open())
+				using (var output = File.Create(target)) source.CopyTo(output);
+				return ("1 file", Array.Empty<String>());
+
+			case ModelExportKind.Zip:
+				var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, token);
+				using (var output = File.Create(target)) unp4k.archive.Models.ModelExport.WriteZip(files, output, token);
+				return ($"{files.Count:N0} files", Array.Empty<String>());
+
+			default:
+				var result = unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token);
+				return ($"{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}", result.Warnings);
 		}
 	}
 
@@ -691,6 +1065,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 /// How a model is exported: as stored, with what it uses (.zip), or as glTF for a 3D tool
 /// </summary>
 public enum ModelExportKind { Raw, Zip, Blender, Unreal, Unity, Godot }
+
+/// <summary>
+/// A result shown in the notification bar: what happened, a folder or file to reveal, and details
+/// (every error or warning)
+/// </summary>
+public sealed record Notification(String Text, Boolean IsError, String? Reveal, IReadOnlyList<String> Details)
+{
+	public Boolean HasReveal => this.Reveal != null;
+	public Boolean HasDetails => this.Details.Count > 0;
+}
 
 public sealed record ExtractRequest(IReadOnlyList<ItemViewModel> Items, String TargetDirectory);
 

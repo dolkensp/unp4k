@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using AvaloniaEdit.Document;
 using unp4k.gui.ViewModels;
@@ -15,17 +16,54 @@ public partial class PreviewView : UserControl
 {
 	private PreviewViewModel? _preview;
 
+	/// <summary>
+	/// The preview on screen (the window's menu resets its camera)
+	/// </summary>
+	public static PreviewView? Current { get; private set; }
+
 	public PreviewView()
 	{
 		this.InitializeComponent();
-		this.Checker.Background = this.CreateCheckerBrush();
+		Current = this;
+		this.ImageView.Checker = this.CreateCheckerBrush();
+
+		// Find (Cmd/Ctrl+F) inside the text
+		AvaloniaEdit.Search.SearchPanel.Install(this.TextPreview);
+
+		this.ZoomInButton.Click += (_, _) => this.ImageView.ZoomBy(1.25);
+		this.ZoomOutButton.Click += (_, _) => this.ImageView.ZoomBy(0.8);
+		this.FitButton.Click += (_, _) => this.ImageView.Fit();
+		this.ActualSizeButton.Click += (_, _) => this.ImageView.ActualSize();
+		this.SaveImageButton.Click += async (_, _) => await this.SaveImageAsync();
+		this.ResetCameraButton.Click += (_, _) => this.ResetCamera();
+		this.ExportModelButton.Click += (_, _) =>
+		{
+			if (MainWindow.Current is { } window && this._preview?.ModelFile is { } file) window.ModelExportMenu(new[] { file }).ShowAt(this.ExportModelButton);
+		};
+		this.Waveform.Seek += fraction => this._preview?.SeekAudio(fraction);
+		this.ExportSoundsButton.Click += async (_, _) => await this.ExportSoundsAsync();
+		this.CopyHexButton.Click += async (_, _) => await this.CopyHexAsync();
+		this.HexOffsetBox.KeyDown += (_, e) =>
+		{
+			if (e.Key != Avalonia.Input.Key.Enter) return;
+			e.Handled = true;
+			this.GoToOffset(this.HexOffsetBox.Text);
+		};
+		this.HexList.KeyDown += async (_, e) =>
+		{
+			if (e.Key == Avalonia.Input.Key.C && (e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control) || e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Meta)))
+			{
+				e.Handled = true;
+				await this.CopyHexAsync();
+			}
+		};
 		this.SaveWavButton.Click += async (_, _) => await this.SaveAudioAsync(ogg: false);
 		this.SaveOggButton.Click += async (_, _) => await this.SaveAudioAsync(ogg: true);
 		this.ExportFlashImagesButton.Click += async (_, _) => await this.ExportFlashImagesAsync();
 		this.FlashChecker.Background = this.CreateCheckerBrush();
 		this.ActualThemeVariantChanged += (_, _) =>
 		{
-			this.Checker.Background = this.CreateCheckerBrush();
+			this.ImageView.Checker = this.CreateCheckerBrush();
 			this.FlashChecker.Background = this.CreateCheckerBrush();
 			this.ApplyHighlighting();
 		};
@@ -98,6 +136,174 @@ public partial class PreviewView : UserControl
 			: null;
 
 	/// <summary>
+	/// Back to the model's starting view
+	/// </summary>
+	public void ResetCamera() => this.ModelPreview.ResetView();
+
+	/// <summary>
+	/// Keys for what is shown: Space plays or pauses a sound; 1/2/3 set the 3D view mode, F or Home
+	/// resets it, O turns auto-orbit on or off; images zoom with + and - (handled by the image)
+	/// </summary>
+	protected override void OnKeyDown(Avalonia.Input.KeyEventArgs e)
+	{
+		base.OnKeyDown(e);
+		if (e.Handled || this._preview is not { } preview || e.Source is TextBox || e.Source is AvaloniaEdit.Editing.TextArea) return;
+		if (e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control) || e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Meta)) return;
+
+		switch (preview.Kind)
+		{
+			case PreviewKind.Audio when e.Key == Avalonia.Input.Key.Space:
+				preview.PlayPause();
+				break;
+
+			case PreviewKind.Model when e.Key is Avalonia.Input.Key.D1 or Avalonia.Input.Key.NumPad1:
+				preview.ViewMode = unp4k.archive.Models.ModelViewMode.Textured;
+				break;
+
+			case PreviewKind.Model when e.Key is Avalonia.Input.Key.D2 or Avalonia.Input.Key.NumPad2:
+				preview.ViewMode = unp4k.archive.Models.ModelViewMode.Solid;
+				break;
+
+			case PreviewKind.Model when e.Key is Avalonia.Input.Key.D3 or Avalonia.Input.Key.NumPad3:
+				preview.ViewMode = unp4k.archive.Models.ModelViewMode.Wireframe;
+				break;
+
+			case PreviewKind.Model when e.Key is Avalonia.Input.Key.F or Avalonia.Input.Key.Home:
+				this.ResetCamera();
+				break;
+
+			case PreviewKind.Model when e.Key == Avalonia.Input.Key.O:
+				preview.AutoOrbit = !preview.AutoOrbit;
+				break;
+
+			default:
+				return;
+		}
+
+		e.Handled = true;
+	}
+
+	/// <summary>
+	/// Saves the image shown as PNG (decoded pixels with the channels shown, or a picture's own bytes)
+	/// </summary>
+	private async Task SaveImageAsync()
+	{
+		if (this._preview is not { } preview || TopLevel.GetTopLevel(this) is not { } top) return;
+
+		var name = Path.GetFileNameWithoutExtension(preview.Title.Replace(".dds", String.Empty, StringComparison.OrdinalIgnoreCase));
+		var pixels = preview.ImagePixels;
+		var keep = pixels == null && preview.PictureBytes != null && preview.PictureBytes.AsSpan().StartsWith(new Byte[] { 0x89, (Byte)'P', (Byte)'N', (Byte)'G' });
+		var target = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+		{
+			Title = "Save image",
+			SuggestedFileName = name + (preview.SelectedChannel is "RGBA" or "RGB" ? String.Empty : "_" + preview.SelectedChannel) + ".png",
+			DefaultExtension = "png",
+			FileTypeChoices = new[] { new FilePickerFileType("PNG image") { Patterns = new[] { "*.png" } } },
+		});
+
+		if (target?.TryGetLocalPath() is not { } path) return;
+
+		try
+		{
+			if (pixels != null)
+			{
+				var shown = preview.Image is WriteableBitmap ? pixels : pixels;
+				var rgba = preview.SelectedChannel == "RGBA" ? shown.Rgba : ChannelPixels(preview);
+				await File.WriteAllBytesAsync(path, unp4k.archive.Models.PngWriter.Encode(rgba, shown.Width, shown.Height));
+			}
+			else if (keep)
+			{
+				await File.WriteAllBytesAsync(path, preview.PictureBytes!);
+			}
+			else if (preview.Image is { } bitmap)
+			{
+				bitmap.Save(path);
+			}
+
+			MainWindow.Current?.Notify($"Saved {Path.GetFileName(path)}", path);
+		}
+		catch (IOException ex)
+		{
+			MainWindow.Current?.Notify($"Could not save the image: {ex.Message}", path, isError: true);
+		}
+	}
+
+	private static Byte[] ChannelPixels(PreviewViewModel preview)
+	{
+		// The bitmap shown has the channel applied: read it back
+		var bitmap = (WriteableBitmap)preview.Image!;
+		using var buffer = bitmap.Lock();
+		var width = bitmap.PixelSize.Width;
+		var height = bitmap.PixelSize.Height;
+		var rgba = new Byte[width * height * 4];
+		for (var y = 0; y < height; y++) System.Runtime.InteropServices.Marshal.Copy(buffer.Address + y * buffer.RowBytes, rgba, y * width * 4, width * 4);
+		return rgba;
+	}
+
+	/// <summary>
+	/// Saves every sound in the soundbank to a folder: Ogg Vorbis when it is Wwise Vorbis (not
+	/// re-encoded), WAV otherwise
+	/// </summary>
+	private async Task ExportSoundsAsync()
+	{
+		if (this._preview is not { } preview || TopLevel.GetTopLevel(this) is not { } top) return;
+
+		var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"Export the sounds of {preview.Title} to…" });
+		if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } folder) return;
+
+		var sounds = preview.BankSounds().ToList();
+		MainWindow.Current?.Notify($"Exporting {sounds.Count:N0} sounds…", null);
+
+		var (written, failed) = await Task.Run(() =>
+		{
+			var errors = new List<String>();
+			var count = 0;
+			foreach (var (id, wem) in sounds)
+			{
+				try
+				{
+					if (unp4k.archive.Audio.WwiseVorbis.IsWwiseVorbis(wem)) File.WriteAllBytes(Path.Combine(folder, $"{id}.ogg"), unp4k.archive.Audio.WwiseVorbis.ToOgg(wem));
+					else File.WriteAllBytes(Path.Combine(folder, $"{id}.wav"), unp4k.archive.Audio.WwiseAudio.Decode(wem).ToWav());
+					count++;
+				}
+				catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
+				{
+					errors.Add($"{id}: {ex.Message}");
+				}
+			}
+
+			return (count, errors);
+		});
+
+		MainWindow.Current?.Notify($"Exported {written:N0} of {sounds.Count:N0} sounds to {folder}", folder, isError: failed.Count > 0, details: failed);
+	}
+
+	private async Task CopyHexAsync()
+	{
+		if (this._preview?.Hex is not { } hex || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
+
+		var selected = this.HexList.SelectedItems?.OfType<String>().OrderBy(l => l).ToList();
+		var lines = selected is { Count: > 0 } ? selected : hex.Take(4096).ToList();
+		await Avalonia.Input.Platform.ClipboardExtensions.SetTextAsync(clipboard, String.Join("\n", lines));
+		this._preview.Message = $"Copied {lines.Count:N0} line{(lines.Count == 1 ? "" : "s")}";
+	}
+
+	private void GoToOffset(String? text)
+	{
+		if (this._preview?.Hex is not { } hex || String.IsNullOrWhiteSpace(text)) return;
+
+		text = text.Trim();
+		var parsed = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
+			? Int64.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out var value)
+			: Int64.TryParse(text, out value) || Int64.TryParse(text, System.Globalization.NumberStyles.HexNumber, null, out value);
+		if (!parsed) return;
+
+		var line = (Int32)Math.Clamp(value / HexLines.BytesPerLine, 0, Math.Max(0, hex.Count - 1));
+		this.HexList.SelectedIndex = line;
+		this.HexList.ScrollIntoView(line);
+	}
+
+	/// <summary>
 	/// Saves the sound as WAV (decoded) or Ogg Vorbis (rebuilt from the Wwise file, not re-encoded)
 	/// </summary>
 	private async Task SaveAudioAsync(Boolean ogg)
@@ -119,7 +325,7 @@ public partial class PreviewView : UserControl
 		var source = preview.AudioSource!;
 		var bytes = ogg ? (source.AsSpan().StartsWith("OggS"u8) ? source : unp4k.archive.Audio.WwiseVorbis.ToOgg(source)) : clip.ToWav();
 		await File.WriteAllBytesAsync(path, bytes);
-		preview.Message = $"Saved {Path.GetFileName(path)}";
+		MainWindow.Current?.Notify($"Saved {Path.GetFileName(path)}", path);
 	}
 
 	/// <summary>
@@ -134,7 +340,7 @@ public partial class PreviewView : UserControl
 		if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } folder) return;
 
 		var images = preview.FlashImages;
-		preview.Message = $"Exporting {images.Count} image(s)…";
+		MainWindow.Current?.Notify($"Exporting {images.Count} image(s)…", null);
 
 		var (written, missing) = await Task.Run(() =>
 		{
@@ -175,7 +381,7 @@ public partial class PreviewView : UserControl
 			return (count, notFound);
 		});
 
-		preview.Message = $"Exported {written} image(s) to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}";
+		MainWindow.Current?.Notify($"Exported {written} image(s) to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}", folder);
 	}
 
 	/// <summary>

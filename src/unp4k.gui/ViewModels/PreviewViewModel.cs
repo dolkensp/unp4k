@@ -41,8 +41,40 @@ public sealed partial class PreviewViewModel : ObservableObject
 	public const Int32 MaxHighlightedChars = 4 << 20;
 
 	private CancellationTokenSource? _cancellation;
+	private VfsNode? _node;
 
-	[ObservableProperty] private PreviewKind _kind;
+	/// <summary>
+	/// A warning shown above the preview: a file cut short, or a renderer fallback
+	/// </summary>
+	[ObservableProperty] private String? _banner;
+
+	/// <summary>
+	/// Shows the file's bytes, when its preview failed or is not what is wanted
+	/// </summary>
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ShowAsHex()
+	{
+		if (this._node is not VfsFile file) return;
+
+		try
+		{
+			var bytes = file.ReadAllBytes(MaxHexBytes);
+			this.Reset(PreviewKind.Hex, file.Size > MaxHexBytes ? $"Showing the first {ItemViewModel.FormatSize(MaxHexBytes)}" : "Raw bytes");
+			this.Hex = new HexLines(bytes);
+		}
+		catch (Exception ex) when (ex is IOException or InvalidDataException)
+		{
+			this.Message = $"Could not read the file: {ex.Message}";
+		}
+	}
+
+	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(IsModel), nameof(IsLoading), nameof(IsEmpty), nameof(IsError))]
+	private PreviewKind _kind;
+
+	public Boolean IsLoading => this.Kind == PreviewKind.Loading;
+	public Boolean IsEmpty => this.Kind == PreviewKind.None;
+	public Boolean IsError => this.Kind == PreviewKind.Error;
 	[ObservableProperty] private String _title = String.Empty;
 	[ObservableProperty] private String _subtitle = String.Empty;
 	[ObservableProperty] private String _message = String.Empty;
@@ -88,6 +120,88 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
 	private void ToggleAlwaysOnTop() => this.AlwaysOnTop = !this.AlwaysOnTop;
 
+	/// <summary>
+	/// Assemble ships and vehicles with their default loadout: thrusters, seats, weapons and the
+	/// rest fitted at their hardpoints (View > Include Default Loadout)
+	/// </summary>
+	[ObservableProperty] private Boolean _includeLoadout;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ToggleIncludeLoadout() => this.IncludeLoadout = !this.IncludeLoadout;
+
+	/// <summary>
+	/// Play a sound as soon as it is shown
+	/// </summary>
+	[ObservableProperty] private Boolean _autoPlayAudio;
+
+	/// <summary>
+	/// Start a sound again when it ends
+	/// </summary>
+	[ObservableProperty] private Boolean _loopAudio;
+
+	/// <summary>
+	/// Wrap long lines in text previews
+	/// </summary>
+	[ObservableProperty] private Boolean _wordWrap;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ToggleWordWrap() => this.WordWrap = !this.WordWrap;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ToggleAutoPlayAudio() => this.AutoPlayAudio = !this.AutoPlayAudio;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ToggleLoopAudio() => this.LoopAudio = !this.LoopAudio;
+
+	private AppSettings? _settings;
+
+	public void UseSettings(AppSettings settings)
+	{
+		this._settings = null;
+		if (Enum.TryParse<unp4k.archive.Models.ModelViewMode>(settings.ViewMode, out var mode)) this.ViewMode = mode;
+		this.UseGpu = settings.PreferGpu;
+		this.AutoOrbit = settings.AutoOrbit;
+		this.IncludeLoadout = settings.IncludeLoadout;
+		this.AutoPlayAudio = settings.AutoPlayAudio;
+		this.LoopAudio = settings.LoopAudio;
+		this.WordWrap = settings.WordWrap;
+		this._settings = settings;
+	}
+
+	private void SaveSettings()
+	{
+		if (this._settings is not { } settings) return;
+
+		settings.ViewMode = this.ViewMode.ToString();
+		settings.PreferGpu = this.UseGpu;
+		settings.AutoOrbit = this.AutoOrbit;
+		settings.IncludeLoadout = this.IncludeLoadout;
+		settings.AutoPlayAudio = this.AutoPlayAudio;
+		settings.LoopAudio = this.LoopAudio;
+		settings.WordWrap = this.WordWrap;
+		settings.Save();
+	}
+
+	partial void OnViewModeChanged(unp4k.archive.Models.ModelViewMode value) => this.SaveSettings();
+	partial void OnUseGpuChanged(Boolean value) => this.SaveSettings();
+	partial void OnAutoOrbitChanged(Boolean value) => this.SaveSettings();
+	partial void OnAutoPlayAudioChanged(Boolean value) => this.SaveSettings();
+	partial void OnLoopAudioChanged(Boolean value) => this.SaveSettings();
+	partial void OnWordWrapChanged(Boolean value) => this.SaveSettings();
+
+	partial void OnIncludeLoadoutChanged(Boolean value)
+	{
+		this.SaveSettings();
+		if (this.Kind == PreviewKind.Model) this.ReloadModel();
+	}
+
+	/// <summary>
+	/// Loads the shown model again (another paint, or with or without its loadout)
+	/// </summary>
+	private void ReloadModel() => this.OnSelectedVariantChanged(this.SelectedVariant);
+
+	public Boolean IsModel => this.Kind == PreviewKind.Model;
+
 	public Boolean IsTextured => this.ViewMode == unp4k.archive.Models.ModelViewMode.Textured;
 	public Boolean IsSolid => this.ViewMode == unp4k.archive.Models.ModelViewMode.Solid;
 	public Boolean IsWireframe => this.ViewMode == unp4k.archive.Models.ModelViewMode.Wireframe;
@@ -106,6 +220,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	public void Clear()
 	{
+		this._node = null;
 		this._cancellation?.Cancel();
 		this.Reset(PreviewKind.None);
 		this.Title = this.Subtitle = String.Empty;
@@ -123,6 +238,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 			return;
 		}
 
+		this._node = node;
 		this.Title = node.Name;
 		this.Subtitle = Describe(node);
 
@@ -166,7 +282,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	public sealed record BankMediaItem(unp4k.archive.Audio.WwiseAudio.BankMedia Media)
 	{
-		public override String ToString() => $"{this.Media.Id}.wem · {ItemViewModel.FormatSize(this.Media.Size)}";
+		public Int32 Number { get; init; }
+		public Int32 Count { get; init; }
+
+		public override String ToString() => $"{this.Number} of {this.Count}: {this.Media.Id}.wem · {ItemViewModel.FormatSize(this.Media.Size)}";
 	}
 
 	#region Flash / Scaleform
@@ -229,6 +348,138 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	#endregion
 
+	#region Images: channels, mip levels, saving
+
+	/// <summary>
+	/// Which channels an image shows: all, colour without alpha, or one channel as grey
+	/// </summary>
+	public static IReadOnlyList<String> ChannelChoices { get; } = new[] { "RGBA", "RGB", "R", "G", "B", "A" };
+
+	[ObservableProperty] private String _selectedChannel = "RGBA";
+
+	/// <summary>
+	/// A DDS texture's mip levels ("2048×2048 (mip 1)"), to look at another size
+	/// </summary>
+	[ObservableProperty] private IReadOnlyList<MipChoice> _mipChoices = Array.Empty<MipChoice>();
+	[ObservableProperty] private MipChoice? _selectedMip;
+
+	public sealed record MipChoice(Int32 Level, Int32 Width, Int32 Height)
+	{
+		public override String ToString() => $"{this.Width}×{this.Height} (mip {this.Level})";
+	}
+
+	public Boolean HasMips => this.MipChoices.Count > 1;
+
+	/// <summary>
+	/// The decoded pixels (for channels and saving as PNG); null for a picture shown as encoded
+	/// </summary>
+	public DdsImage? ImagePixels { get; private set; }
+
+	/// <summary>
+	/// A picture's own bytes (PNG, JPEG…), saved as they are
+	/// </summary>
+	public Byte[]? PictureBytes { get; private set; }
+
+	public Boolean HasChannels => this.ImagePixels != null;
+
+	private VfsFile? _imageFile;
+	private Boolean _settingMip;
+
+	partial void OnMipChoicesChanged(IReadOnlyList<MipChoice> value) => this.OnPropertyChanged(nameof(HasMips));
+
+	partial void OnSelectedChannelChanged(String value)
+	{
+		if (this.ImagePixels is { } pixels) this.SetImage(ToBitmap(Channel(pixels, value)));
+	}
+
+	partial void OnSelectedMipChanged(MipChoice? value)
+	{
+		if (this._settingMip || value == null || this._imageFile is not { } file) return;
+
+		var size = Math.Max(value.Width, value.Height);
+		Task.Run(() => DdsDecoder.Decode(file, size)).ContinueWith(task =>
+		{
+			if (this._imageFile != file) return;
+
+			if (task.IsCompletedSuccessfully)
+			{
+				this.ImagePixels = task.Result;
+				this.SetImage(ToBitmap(Channel(task.Result, this.SelectedChannel)));
+				this.Message = task.Result.Description;
+			}
+			else
+			{
+				this.Message = $"Could not decode that size: {task.Exception?.GetBaseException().Message}";
+			}
+		}, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	private void SetImage(Bitmap bitmap)
+	{
+		var old = this.Image;
+		this.Image = bitmap;
+		old?.Dispose();
+	}
+
+	/// <summary>
+	/// The image with only some channels: RGB (opaque), or one channel as grey
+	/// </summary>
+	private static DdsImage Channel(DdsImage image, String channel)
+	{
+		if (channel == "RGBA") return image;
+
+		var source = image.Rgba;
+		var rgba = new Byte[source.Length];
+		var pick = channel switch { "R" => 0, "G" => 1, "B" => 2, "A" => 3, _ => -1 };
+
+		for (var i = 0; i + 3 < source.Length; i += 4)
+		{
+			if (pick < 0)
+			{
+				rgba[i] = source[i];
+				rgba[i + 1] = source[i + 1];
+				rgba[i + 2] = source[i + 2];
+			}
+			else
+			{
+				rgba[i] = rgba[i + 1] = rgba[i + 2] = source[i + pick];
+			}
+
+			rgba[i + 3] = 255;
+		}
+
+		return image with { Rgba = rgba };
+	}
+
+	private static IReadOnlyList<MipChoice> Mips(VfsFile file, DdsImage shown, out MipChoice? current)
+	{
+		current = null;
+
+		try
+		{
+			var head = file.ReadAllBytes(256);
+			if (!head.AsSpan().StartsWith("DDS "u8)) head = "DDS "u8.ToArray().Concat(head).ToArray();
+			var header = DdsDecoder.ReadHeader(head);
+
+			var list = new List<MipChoice>();
+			for (var level = 0; level < header.MipCount; level++)
+			{
+				var (w, h) = (Math.Max(1, header.Width >> level), Math.Max(1, header.Height >> level));
+				if (Math.Max(w, h) < 16 && list.Count > 0) break;
+				list.Add(new MipChoice(level, w, h));
+			}
+
+			current = list.FirstOrDefault(m => m.Width == shown.Width && m.Height == shown.Height);
+			return list;
+		}
+		catch (Exception ex) when (ex is InvalidDataException or IOException or ArgumentException)
+		{
+			return Array.Empty<MipChoice>();
+		}
+	}
+
+	#endregion
+
 	#region Audio
 
 	[ObservableProperty] private unp4k.archive.Audio.AudioClip? _audioClip;
@@ -266,7 +517,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		if (bytes.AsSpan().StartsWith("BKHD"u8))
 		{
 			var bank = unp4k.archive.Audio.WwiseAudio.ReadBank(bytes);
-			var media = bank.Media.Select(m => new BankMediaItem(m)).ToList();
+			var media = bank.Media.Select((m, i) => new BankMediaItem(m) { Number = i + 1, Count = bank.Media.Count }).ToList();
 			var about = $"Wwise soundbank (version {bank.Version}): {bank.Media.Count} embedded sound{(bank.Media.Count == 1 ? "" : "s")}, {bank.HierarchyObjects:N0} events/objects. Sections: {String.Join(", ", bank.Sections.Select(s => $"{s.Key} {ItemViewModel.FormatSize(s.Value)}"))}";
 			if (media.Count == 0) return new LoadedAudio(null, null, about + ". The sounds it plays are separate .wem files (named by id).", bytes, media);
 
@@ -296,6 +547,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.BankMedia = audio.Media;
 		this.SelectedMedia = audio.Media.FirstOrDefault();
 		this._settingMedia = false;
+
+		if (this.AutoPlayAudio && this.AudioClip != null) Avalonia.Threading.Dispatcher.UIThread.Post(this.PlayAudio);
 	}
 
 	partial void OnSelectedMediaChanged(BankMediaItem? value)
@@ -320,16 +573,92 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 
 		this.OnPropertyChanged(nameof(CanSaveOgg));
+
+		// Stepping through a bank with autoplay on plays each sound
+		if (this.AutoPlayAudio && this.AudioClip != null) this.PlayAudio();
 	}
 
+	/// <summary>
+	/// "0:12.3 / 1:02.4": where playback is, and the sound's length
+	/// </summary>
+	[ObservableProperty] private String _audioTime = String.Empty;
+
+	/// <summary>
+	/// Seconds into the clip where the current playback started (it plays from a point)
+	/// </summary>
+	private Double _playFrom;
+
+	/// <summary>
+	/// Paused (or stopped after a seek) at this position, 0 to 1; negative when at the start
+	/// </summary>
+	private Double _pausedAt = -1;
+
+	public Boolean CanPlay => this.AudioClip != null;
+
+	partial void OnAudioClipChanged(unp4k.archive.Audio.AudioClip? value)
+	{
+		this._pausedAt = -1;
+		this.OnPropertyChanged(nameof(CanPlay));
+		this.UpdateAudioTime(0);
+	}
+
+	partial void OnIsPlayingChanged(Boolean value) => this.OnPropertyChanged(nameof(PlayPauseText));
+
+	/// <summary>
+	/// The play button's label
+	/// </summary>
+	public String PlayPauseText => this.IsPlaying ? "Pause" : this._pausedAt > 0 ? "Resume" : "Play";
+
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
-	private void PlayAudio()
+	private void PlayAudio() => this.PlayFrom(this._pausedAt > 0 && this._pausedAt < 1 ? this._pausedAt : 0);
+
+	/// <summary>
+	/// Play, or pause if playing (Space)
+	/// </summary>
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	public void PlayPause()
+	{
+		if (this.IsPlaying) this.PauseAudio();
+		else this.PlayAudio();
+	}
+
+	private void PauseAudio()
+	{
+		var at = this.PlayPosition;
+		this.StopAudio();
+		this._pausedAt = at;
+		this.PlayPosition = at;
+		this.OnPropertyChanged(nameof(PlayPauseText));
+	}
+
+	/// <summary>
+	/// Moves playback to a point, 0 to 1 (clicking the waveform)
+	/// </summary>
+	public void SeekAudio(Double fraction)
+	{
+		if (this.AudioClip == null) return;
+
+		fraction = Math.Clamp(fraction, 0, 0.999);
+		if (this.IsPlaying) this.PlayFrom(fraction);
+		else
+		{
+			this._pausedAt = fraction;
+			this.PlayPosition = fraction;
+			this.UpdateAudioTime(fraction * this.AudioClip.Duration.TotalSeconds);
+			this.OnPropertyChanged(nameof(PlayPauseText));
+		}
+	}
+
+	private void PlayFrom(Double fraction)
 	{
 		if (this.AudioClip is not { } clip) return;
 
+		var fromFrame = (Int32)(fraction * clip.Frames);
+		this._playFrom = clip.SampleRate == 0 ? 0 : fromFrame / (Double)clip.SampleRate;
+
 		try
 		{
-			unp4k.gui.Views.AudioPlayer.Play(clip.ToWav(), clip.Duration);
+			unp4k.gui.Views.AudioPlayer.Play(clip.ToWav(fromFrame), clip.Duration - TimeSpan.FromSeconds(this._playFrom));
 		}
 		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
 		{
@@ -337,6 +666,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 			return;
 		}
 
+		this._pausedAt = -1;
 		this.IsPlaying = true;
 		this._playClock = System.Diagnostics.Stopwatch.StartNew();
 		this._playTimer ??= new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(40), Avalonia.Threading.DispatcherPriority.Background, (_, _) => this.TickAudio());
@@ -346,16 +676,31 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private void TickAudio()
 	{
 		var duration = this.AudioClip?.Duration.TotalSeconds ?? 0;
-		var elapsed = this._playClock?.Elapsed.TotalSeconds ?? 0;
+		var elapsed = this._playFrom + (this._playClock?.Elapsed.TotalSeconds ?? 0);
+		var playedFor = this._playClock?.Elapsed.TotalSeconds ?? 0;
 
-		// Stop when the player ends (or the sound's length has passed)
-		if (duration <= 0 || elapsed >= duration + 0.25 || (!unp4k.gui.Views.AudioPlayer.IsPlaying && elapsed > 0.5))
+		// Stop when the player ends (or the sound's length has passed); loop if asked
+		if (duration <= 0 || elapsed >= duration + 0.25 || (!unp4k.gui.Views.AudioPlayer.IsPlaying && playedFor > 0.5))
 		{
 			this.StopAudio();
+			if (this.LoopAudio && duration > 0) this.PlayFrom(0);
 			return;
 		}
 
 		this.PlayPosition = Math.Min(1, elapsed / duration);
+		this.UpdateAudioTime(Math.Min(elapsed, duration));
+	}
+
+	private void UpdateAudioTime(Double seconds)
+	{
+		if (this.AudioClip is not { } clip)
+		{
+			this.AudioTime = String.Empty;
+			return;
+		}
+
+		static String Format(Double s) => TimeSpan.FromSeconds(s).ToString(s >= 3600 ? @"h\:mm\:ss" : @"m\:ss\.f");
+		this.AudioTime = $"{Format(seconds)} / {Format(clip.Duration.TotalSeconds)}";
 	}
 
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
@@ -365,6 +710,34 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this._playTimer?.Stop();
 		this.IsPlaying = false;
 		this.PlayPosition = -1;
+		this._pausedAt = -1;
+		this.UpdateAudioTime(0);
+	}
+
+	/// <summary>
+	/// The previous / next sound in a soundbank
+	/// </summary>
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void PreviousMedia() => this.StepMedia(-1);
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void NextMedia() => this.StepMedia(1);
+
+	private void StepMedia(Int32 step)
+	{
+		if (this.BankMedia.Count == 0) return;
+
+		var index = this.SelectedMedia is { } media ? this.BankMedia.ToList().IndexOf(media) : -1;
+		this.SelectedMedia = this.BankMedia[Math.Clamp(index + step, 0, this.BankMedia.Count - 1)];
+	}
+
+	/// <summary>
+	/// A soundbank's embedded sounds as bytes (for Export all sounds)
+	/// </summary>
+	public IEnumerable<(UInt32 Id, Byte[] Wem)> BankSounds()
+	{
+		if (this._bank is not { } bank) yield break;
+		foreach (var item in this.BankMedia) yield return (item.Media.Id, bank.AsSpan(item.Media.Offset, item.Media.Size).ToArray());
 	}
 
 	#endregion
@@ -407,6 +780,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 	public Boolean HasVariants => this.Variants.Count > 1;
 
 	private VfsFile? _modelFile;
+
+	/// <summary>
+	/// The model file shown (for exporting it from the preview)
+	/// </summary>
+	public VfsFile? ModelFile => this._modelFile;
 	private Boolean _settingVariants;
 	private CancellationTokenSource? _variantCancellation;
 
@@ -429,6 +807,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
 	}
 
+	/// <summary>
+	/// The model is being loaded again (another paint, or with its loadout)
+	/// </summary>
+	[ObservableProperty] private Boolean _isReloading;
+	[ObservableProperty] private String _reloadingText = String.Empty;
+
 	partial void OnSelectedVariantChanged(unp4k.archive.Models.ModelVariant? value)
 	{
 		if (this._settingVariants || this._modelFile is not { } file || this.Kind != PreviewKind.Model) return;
@@ -437,12 +821,14 @@ public sealed partial class PreviewViewModel : ObservableObject
 		var variant = value == this.Variants.FirstOrDefault() ? null : value;
 		this._variantCancellation?.Cancel();
 		var token = (this._variantCancellation = new CancellationTokenSource()).Token;
-		this.Message = $"Loading {value?.Name}…";
+		this.ReloadingText = this.IncludeLoadout ? $"Loading {(value != null ? value.Name + " with" : "the")} loadout…" : $"Loading {value?.Name ?? file.Name}…";
+		this.IsReloading = true;
 
 		Task.Run(() => unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token, variant: variant), token).ContinueWith(task =>
 		{
 			if (token.IsCancellationRequested || this._modelFile != file) return;
 
+			this.IsReloading = false;
 			if (task.IsCompletedSuccessfully)
 			{
 				this.Model = task.Result;
@@ -482,7 +868,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 				switch (content)
 				{
 					case ContentKind.Dds:
-						return new Result(PreviewKind.Image, Image: DdsDecoder.Decode(file));
+						return new Result(PreviewKind.Image, Image: DdsDecoder.Decode(file), File: file);
 
 					case ContentKind.Audio:
 						return new Result(PreviewKind.Audio, Audio: LoadAudio(file, token));
@@ -629,6 +1015,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private void Apply(Result result)
 	{
 		this.Reset(result.Kind, result.Message);
+		this.Banner = result.Message.Contains("Showing the first") || result.Message.Contains("shows the first") ? result.Message : null;
 
 		switch (result.Kind)
 		{
@@ -639,13 +1026,26 @@ public sealed partial class PreviewViewModel : ObservableObject
 				break;
 
 			case PreviewKind.Image when result.Picture != null:
+				this.PictureBytes = result.Picture;
 				this.Image = new Bitmap(new MemoryStream(result.Picture));
 				this.Message = $"{result.Message} · {this.Image.PixelSize.Width}×{this.Image.PixelSize.Height}".TrimStart(' ', '·');
 				break;
 
 			case PreviewKind.Image:
-				this.Image = ToBitmap(result.Image!);
+				this.ImagePixels = result.Image;
+				this.OnPropertyChanged(nameof(HasChannels));
+				this.Image = ToBitmap(Channel(result.Image!, this.SelectedChannel));
 				this.Message = result.Image!.Description;
+
+				if (result.File != null)
+				{
+					this._imageFile = result.File;
+					this._settingMip = true;
+					this.MipChoices = Mips(result.File, result.Image, out var current);
+					this.SelectedMip = current;
+					this._settingMip = false;
+				}
+
 				break;
 
 			case PreviewKind.Hex:
@@ -682,6 +1082,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	private void Reset(PreviewKind kind, String message = "")
 	{
+		this.Banner = null;
+		this.IsReloading = false;
 		this.Kind = kind;
 		this.Message = message;
 		this.Text = null;
@@ -711,6 +1113,15 @@ public sealed partial class PreviewViewModel : ObservableObject
 		var image = this.Image;
 		this.Image = null;
 		image?.Dispose();
+
+		this.ImagePixels = null;
+		this.PictureBytes = null;
+		this._imageFile = null;
+		this._settingMip = true;
+		this.MipChoices = Array.Empty<MipChoice>();
+		this.SelectedMip = null;
+		this._settingMip = false;
+		this.OnPropertyChanged(nameof(HasChannels));
 	}
 
 	private static Bitmap ToBitmap(UInt32[] pixels, Int32 size)

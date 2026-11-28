@@ -1,7 +1,10 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
+using Avalonia.Interactivity;
+using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using unp4k.gui.ViewModels;
@@ -14,10 +17,17 @@ namespace unp4k.gui.Views;
 public partial class FilesView : UserControl
 {
 	private MainWindowViewModel? _viewModel;
+	private ScrollViewer? _listScroll;
+
+	/// <summary>
+	/// The file list on screen (the window's menu focuses its filter)
+	/// </summary>
+	public static FilesView? Current { get; private set; }
 
 	public FilesView()
 	{
 		this.InitializeComponent();
+		Current = this;
 
 		this.FileList.DoubleTapped += async (_, e) =>
 		{
@@ -54,14 +64,135 @@ public partial class FilesView : UserControl
 					e.Handled = true;
 					if (this._viewModel.UpCommand.CanExecute(null)) this._viewModel.UpCommand.Execute(null);
 					break;
+
+				case Key.Escape when this._viewModel.IsSearchMode:
+					e.Handled = true;
+					this._viewModel.ClearSearch();
+					break;
+
+				case Key.Escape when this._viewModel.FilterText.Length > 0:
+					e.Handled = true;
+					this._viewModel.FilterText = String.Empty;
+					break;
 			}
 		};
 
-		// The window extracts what is selected here
+		this.FilterBox.AddHandler(KeyDownEvent, (_, e) =>
+		{
+			if (this._viewModel == null) return;
+
+			if (e.Key == Key.Escape)
+			{
+				e.Handled = true;
+				this._viewModel.FilterText = String.Empty;
+				this.FocusList();
+			}
+			else if (e.Key is Key.Down or Key.Enter)
+			{
+				e.Handled = true;
+				if (this._viewModel.SelectedItem == null && this._viewModel.Items.Count > 0) this._viewModel.SelectedItem = this._viewModel.Items[0];
+				this.FocusList();
+			}
+		}, RoutingStrategies.Tunnel);
+
+		// The window exports what is selected here
 		this.FileList.SelectionChanged += (_, _) =>
 		{
-			if (this._viewModel != null) this._viewModel.SelectedItems = this.FileList.SelectedItems?.OfType<ItemViewModel>().ToList() ?? new List<ItemViewModel>();
+			this._viewModel?.UpdateSelection(this.FileList.SelectedItems?.OfType<ItemViewModel>().ToList() ?? new List<ItemViewModel>());
 		};
+
+		// Right-click: the menu for the row (and the rest of the selection if it is part of it)
+		this.FileList.ContextRequested += (_, e) =>
+		{
+			if (this._viewModel == null || MainWindow.Current is not { } window) return;
+
+			var row = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as ItemViewModel;
+			if (row == null) return;
+
+			var selected = this.FileList.SelectedItems?.OfType<ItemViewModel>().ToList() ?? new List<ItemViewModel>();
+			if (!selected.Contains(row))
+			{
+				this._viewModel.SelectedItem = row;
+				selected = new List<ItemViewModel> { row };
+			}
+
+			window.ContextMenuFor(selected, this.FileList).Open(this.FileList);
+			e.Handled = true;
+		};
+
+		// Column grips: drag to resize
+		foreach (var grip in this.GetLogicalDescendants().OfType<Thumb>())
+		{
+			grip.DragDelta += (_, e) =>
+			{
+				if (this._viewModel == null || grip.Tag is not String column) return;
+				this._viewModel.Columns.Resize(column, this._viewModel.Columns.Get(column) + e.Vector.X);
+			};
+			grip.DragCompleted += (_, _) => this._viewModel?.Columns.Save();
+			grip.DoubleTapped += (_, _) => this.FitColumn(grip.Tag as String);
+		}
+
+		// The name column takes the room the others leave
+		this.FileList.PropertyChanged += (_, e) =>
+		{
+			if (e.Property == BoundsProperty) this.FitNameColumn();
+		};
+
+		// The header scrolls sideways with the list
+		this.FileList.TemplateApplied += (_, _) => this.HookScroll();
+		this.AttachedToVisualTree += (_, _) => this.HookScroll();
+	}
+
+	private void HookScroll()
+	{
+		var scroll = this.FileList.FindDescendantOfType<ScrollViewer>();
+		if (scroll == null || scroll == this._listScroll) return;
+
+		this._listScroll = scroll;
+		scroll.ScrollChanged += (_, _) => this.HeaderScroll.Offset = new Vector(scroll.Offset.X, 0);
+	}
+
+	/// <summary>
+	/// Double-clicking a grip fits the column to its longest text (of the rows listed)
+	/// </summary>
+	private void FitColumn(String? column)
+	{
+		if (this._viewModel == null || column == null) return;
+
+		var texts = this._viewModel.Items.Take(5000).Select(i => column switch
+		{
+			"Name" => i.Name,
+			"Location" => i.Location,
+			"Size" => i.SizeText,
+			"Packed" => i.PackedText,
+			"Type" => i.TypeText,
+			"Modified" => i.ModifiedText,
+			_ => null,
+		}).Where(t => t != null).ToList();
+		if (texts.Count == 0) return;
+
+		var longest = texts.Max(t => t!.Length);
+		var extra = column == "Name" ? 80 : 20;
+		this._viewModel.Columns.Resize(column, longest * 7.4 + extra);
+		this._viewModel.Columns.Save();
+	}
+
+	private void FitNameColumn()
+	{
+		if (this._viewModel != null) this._viewModel.Columns.FitName(this.FileList.Bounds.Width - 8, this._viewModel.IsSearchMode);
+	}
+
+	public void FocusFilter()
+	{
+		if (this._viewModel is { IsSearchMode: true }) this._viewModel.ClearSearch();
+		this.FilterBox.Focus();
+		this.FilterBox.SelectAll();
+	}
+
+	public void FocusList()
+	{
+		if (this.FileList.ContainerFromItem(this.FileList.SelectedItem ?? new Object()) is Control row) row.Focus();
+		else this.FileList.Focus();
 	}
 
 	protected override void OnDataContextChanged(EventArgs e)
@@ -75,6 +206,8 @@ public partial class FilesView : UserControl
 
 	private void OnViewModelChanged(Object? sender, PropertyChangedEventArgs e)
 	{
+		if (e.PropertyName == nameof(MainWindowViewModel.IsSearchMode)) this.FitNameColumn();
+
 		if (e.PropertyName == nameof(MainWindowViewModel.SelectedItem) && this._viewModel!.SelectedItem is { } item)
 		{
 			Dispatcher.UIThread.Post(() => this.FileList.ScrollIntoView(item), DispatcherPriority.Background);

@@ -40,6 +40,20 @@ public sealed class ModelPreview : Border
 	public static readonly DirectProperty<ModelPreview, String> RendererProperty =
 		AvaloniaProperty.RegisterDirect<ModelPreview, String>(nameof(Renderer), p => p.Renderer);
 
+	public static readonly DirectProperty<ModelPreview, Boolean> IsFallbackProperty =
+		AvaloniaProperty.RegisterDirect<ModelPreview, Boolean>(nameof(IsFallback), p => p.IsFallback);
+
+	private Boolean _isFallback;
+
+	/// <summary>
+	/// The GPU was wanted but could not be used: the CPU view is drawing instead
+	/// </summary>
+	public Boolean IsFallback
+	{
+		get => this._isFallback;
+		private set => this.SetAndRaise(IsFallbackProperty, ref this._isFallback, value);
+	}
+
 	/// <summary>
 	/// Why the GPU view could not be used, once it has failed (for the rest of the session)
 	/// </summary>
@@ -149,6 +163,7 @@ public sealed class ModelPreview : Border
 			_ when this.PreferGpu && GpuFailure != null => $"CPU (GPU unavailable: {GpuFailure})",
 			_ => "CPU",
 		};
+		this.IsFallback = this.Child is ModelView && this.PreferGpu && GpuFailure != null;
 	}
 
 	private void Refresh()
@@ -202,6 +217,16 @@ public sealed class ModelPreview : Border
 			this.ChooseRenderer();
 			this.Refresh();
 		}
+	}
+
+	/// <summary>
+	/// Back to the starting view (double-click, F or Home, View > Reset Camera)
+	/// </summary>
+	public void ResetView()
+	{
+		this.StopOrbit();
+		this.ResetCamera();
+		this.Refresh();
 	}
 
 	private void ResetCamera()
@@ -277,8 +302,7 @@ public sealed class ModelPreview : Border
 
 		if (e.ClickCount == 2)
 		{
-			this.ResetCamera();
-			this.Refresh();
+			this.ResetView();
 			return;
 		}
 
@@ -313,6 +337,37 @@ public sealed class ModelPreview : Border
 
 		// The CPU view drew at half resolution while dragging
 		this.Refresh();
+	}
+
+	/// <summary>
+	/// Arrows orbit (Shift+arrows pan), + and - zoom: the view can be handled from the keyboard
+	/// </summary>
+	protected override void OnKeyDown(KeyEventArgs e)
+	{
+		base.OnKeyDown(e);
+		if (e.Handled || e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta)) return;
+
+		var pan = e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+		var step = (Single)Math.Max(20, this.Bounds.Height / 20);
+
+		switch (e.Key)
+		{
+			case Key.Left when pan: this._camera.Pan(step, 0, (Single)this.Bounds.Height); break;
+			case Key.Right when pan: this._camera.Pan(-step, 0, (Single)this.Bounds.Height); break;
+			case Key.Up when pan: this._camera.Pan(0, step, (Single)this.Bounds.Height); break;
+			case Key.Down when pan: this._camera.Pan(0, -step, (Single)this.Bounds.Height); break;
+			case Key.Left: this._camera.Orbit(0.12f, 0); break;
+			case Key.Right: this._camera.Orbit(-0.12f, 0); break;
+			case Key.Up: this._camera.Orbit(0, -0.12f); break;
+			case Key.Down: this._camera.Orbit(0, 0.12f); break;
+			case Key.OemPlus or Key.Add: this._camera.Zoom(0.85f); break;
+			case Key.OemMinus or Key.Subtract: this._camera.Zoom(1.15f); break;
+			default: return;
+		}
+
+		if (e.Key is Key.Left or Key.Right or Key.Up or Key.Down) this.StopOrbit();
+		this.Refresh();
+		e.Handled = true;
 	}
 
 	protected override void OnPointerWheelChanged(PointerWheelEventArgs e)

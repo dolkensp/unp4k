@@ -15,4 +15,18 @@
   <StreamGeometry x:Key="Icon.Open">M20 6h-8l-2-2H4c-1.1 0-1.99.9-1.99 2L2 18c0 1.1.9 2 2 2h16c1.1 0 2-.9 2-2V8c0-1.1-.9-2-2-2zm0 12H4V8h16v10z</StreamGeometry>
   <StreamGeometry x:Key="Icon.Extract">M19 9h-4V3H9v6H5l7 7 7-7zM5 18v2h14v-2H5z</StreamGeometry>
   <StreamGeometry x:Key="Icon.Search">M15.5 14h-.79l-.28-.27C15.41 12.59 16 11.11 16 9.5 16 5.91 13.09 3 9.5 3S3 5.91 3 9.5 5.91 16 9.5 16c1.61 0 3.09-.59 4.23-1.57l.27.28v.79l5 4.99L20.49 19l-4.99-5zm-6 0C7.01 14 5 11.99 5 9.5S7.01 5 9.5 5 14 7.01 14 9.5 11.99 14 9.5 14z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Close">M3.5 2.1 8 6.6 12.5 2.1 13.9 3.5 9.4 8 13.9 12.5 12.5 13.9 8 9.4 3.5 13.9 2.1 12.5 6.6 8 2.1 3.5Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Warning">M8 1 15.5 14.5H.5ZM7.2 6V10H8.8V6ZM7.2 11.2V12.8H8.8V11.2Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Info">M8 1A7 7 0 1 1 8 15 7 7 0 0 1 8 1ZM7.2 7V12H8.8V7ZM7.2 4V5.6H8.8V4Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Reset">M8 2A6 6 0 1 1 2.3 10H4A4.4 4.4 0 1 0 8 3.6V6L4.5 2.8 8 0Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Play">M4 2 13 8 4 14Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Pause">M3.5 2H6.5V14H3.5ZM9.5 2H12.5V14H9.5Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Stop">M3 3H13V13H3Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Previous">M2.5 2H4.5V14H2.5ZM13.5 2V14L5 8Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Next">M11.5 2H13.5V14H11.5ZM2.5 2 11 8 2.5 14Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Loop">M3 6A3 3 0 0 1 6 3H11V1L14 4 11 7V5H6A1 1 0 0 0 5 6V8H3ZM13 10A3 3 0 0 1 10 13H5V15L2 12 5 9V11H10A1 1 0 0 0 11 10V8H13Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.ZoomIn">M6.5 1A5.5 5.5 0 0 1 11 9.6L15 13.6 13.6 15 9.6 11A5.5 5.5 0 1 1 6.5 1ZM6.5 2.8A3.7 3.7 0 1 0 6.5 10.2 3.7 3.7 0 0 0 6.5 2.8ZM5.8 4H7.2V5.8H9V7.2H7.2V9H5.8V7.2H4V5.8H5.8Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.ZoomOut">M6.5 1A5.5 5.5 0 0 1 11 9.6L15 13.6 13.6 15 9.6 11A5.5 5.5 0 1 1 6.5 1ZM6.5 2.8A3.7 3.7 0 1 0 6.5 10.2 3.7 3.7 0 0 0 6.5 2.8ZM4 5.8H9V7.2H4Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Fit">M1 1H6V3H3V6H1ZM10 1H15V6H13V3H10ZM1 10H3V13H6V15H1ZM13 10H15V15H10V13H13Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Save">M2 1H12L15 4V15H1V1ZM4 2.5V6H11V2.5ZM4 9V13.5H12V9Z</StreamGeometry>
 </ResourceDictionary>

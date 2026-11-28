@@ -16,7 +16,7 @@ public sealed class ExplorerTool : Tool
 		this.Main = main;
 		this.Id = "Explorer";
 		this.Title = "P4K Explorer";
-		this.CanClose = false;
+		this.CanClose = true;
 	}
 
 	public MainWindowViewModel Main { get; }
@@ -50,7 +50,7 @@ public sealed class PreviewTool : Tool
 		this.Main = main;
 		this.Id = "Preview";
 		this.Title = "Preview";
-		this.CanClose = false;
+		this.CanClose = true;
 	}
 
 	public MainWindowViewModel Main { get; }
@@ -64,21 +64,42 @@ public sealed class DockFactory : Factory
 {
 	private readonly MainWindowViewModel _main;
 
-	public DockFactory(MainWindowViewModel main) => this._main = main;
+	public DockFactory(MainWindowViewModel main)
+	{
+		this._main = main;
+		this.ShowExplorer = main.Settings?.ShowExplorer ?? true;
+		this.ShowPreview = main.Settings?.ShowPreview ?? true;
+	}
 
 	public ExplorerTool? Explorer { get; private set; }
 	public PreviewTool? Preview { get; private set; }
 
+	/// <summary>
+	/// Whether the explorer / preview are in the layout (View > Show Explorer / Show Preview, or
+	/// closing their tab)
+	/// </summary>
+	public Boolean ShowExplorer { get; set; }
+	public Boolean ShowPreview { get; set; }
+
+	/// <summary>
+	/// A pane was closed (the View menu's ticks follow)
+	/// </summary>
+	public event Action? PanesChanged;
+
+	private ToolDock? _left;
+	private ToolDock? _right;
+
 	public override IRootDock CreateLayout()
 	{
+		var settings = this._main.Settings;
 		var explorer = this.Explorer = new ExplorerTool(this._main);
 		var files = new FilesDocument(this._main);
 		var preview = this.Preview = new PreviewTool(this._main);
 
-		var left = new ToolDock
+		var left = this._left = new ToolDock
 		{
 			Id = "Left",
-			Proportion = 0.2,
+			Proportion = settings?.ExplorerProportion is > 0.05 and < 0.8 ? settings.ExplorerProportion.Value : 0.2,
 			Alignment = Alignment.Left,
 			ActiveDockable = explorer,
 			VisibleDockables = this.CreateList<IDockable>(explorer),
@@ -93,10 +114,10 @@ public sealed class DockFactory : Factory
 			VisibleDockables = this.CreateList<IDockable>(files),
 		};
 
-		var right = new ToolDock
+		var right = this._right = new ToolDock
 		{
 			Id = "Right",
-			Proportion = 0.33,
+			Proportion = settings?.PreviewProportion is > 0.05 and < 0.8 ? settings.PreviewProportion.Value : 0.33,
 			Alignment = Alignment.Right,
 			ActiveDockable = preview,
 			VisibleDockables = this.CreateList<IDockable>(preview),
@@ -106,8 +127,12 @@ public sealed class DockFactory : Factory
 		{
 			Id = "Main",
 			Orientation = Orientation.Horizontal,
-			VisibleDockables = this.CreateList<IDockable>(left, new ProportionalDockSplitter(), middle, new ProportionalDockSplitter(), right),
+			VisibleDockables = this.CreateList<IDockable>(),
 		};
+
+		if (this.ShowExplorer) { main.VisibleDockables.Add(left); main.VisibleDockables.Add(new ProportionalDockSplitter()); }
+		main.VisibleDockables.Add(middle);
+		if (this.ShowPreview) { main.VisibleDockables.Add(new ProportionalDockSplitter()); main.VisibleDockables.Add(right); }
 
 		var root = this.CreateRootDock();
 		root.Id = "Root";
@@ -156,19 +181,71 @@ public sealed class DockFactory : Factory
 	public override void OnWindowOpened(IDockWindow? window)
 	{
 		base.OnWindowOpened(window);
-		Avalonia.Threading.Dispatcher.UIThread.Post(this.ApplyAlwaysOnTop);
+		Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove);
 	}
 
 	public override void OnDockableMoved(IDockable? dockable)
 	{
 		base.OnDockableMoved(dockable);
-		Avalonia.Threading.Dispatcher.UIThread.Post(this.ApplyAlwaysOnTop);
+		Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove);
 	}
 
 	public override void OnDockableDocked(IDockable? dockable, DockOperation operation)
 	{
 		base.OnDockableDocked(dockable, operation);
-		Avalonia.Threading.Dispatcher.UIThread.Post(this.ApplyAlwaysOnTop);
+		Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove);
+	}
+
+	private void AfterMove()
+	{
+		this.ApplyAlwaysOnTop();
+		this.UpdateWindowTitles();
+	}
+
+	/// <summary>
+	/// Remembers the explorer and preview widths
+	/// </summary>
+	public void SaveProportions()
+	{
+		if (this._main.Settings is not { } settings) return;
+
+		if (this.ShowExplorer && this._left is { Proportion: > 0 and < 1 } left) settings.ExplorerProportion = left.Proportion;
+		if (this.ShowPreview && this._right is { Proportion: > 0 and < 1 } right) settings.PreviewProportion = right.Proportion;
+		settings.ShowExplorer = this.ShowExplorer;
+		settings.ShowPreview = this.ShowPreview;
+		settings.Save();
+	}
+
+	// Closing a pane's tab hides it until View > Show … or Reset Layout
+	public override void OnDockableClosed(IDockable? dockable)
+	{
+		base.OnDockableClosed(dockable);
+		if (dockable == this.Explorer) this.ShowExplorer = false;
+		else if (dockable == this.Preview) { this.ShowPreview = false; this._main.Preview.AlwaysOnTop = false; }
+		else return;
+
+		this.SaveProportions();
+		this.PanesChanged?.Invoke();
+	}
+
+	/// <summary>
+	/// Names floating windows after what they hold ("Preview: ship.cga", "P4K Explorer")
+	/// </summary>
+	public void UpdateWindowTitles()
+	{
+		foreach (var host in this.HostWindows)
+		{
+			if (host is not Avalonia.Controls.Window window || host.Window?.Layout is not IDock root) continue;
+
+			var titles = new List<String>();
+			if (this.Preview != null && this.FindDockable(root, d => d == this.Preview) != null)
+			{
+				titles.Add(String.IsNullOrEmpty(this._main.Preview.Title) ? "Preview" : $"Preview: {this._main.Preview.Title}");
+			}
+
+			if (this.Explorer != null && this.FindDockable(root, d => d == this.Explorer) != null) titles.Add("P4K Explorer");
+			window.Title = titles.Count > 0 ? String.Join(" · ", titles) + " — unp4k" : "unp4k";
+		}
 	}
 
 	public override void InitLayout(IDockable layout)

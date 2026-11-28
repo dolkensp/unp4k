@@ -1,7 +1,7 @@
 <Window xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:vm="using:unp4k.gui.ViewModels"
-        xmlns:ae="using:AvaloniaEdit"
+        xmlns:vfs="using:unp4k.archive.Vfs"
         xmlns:views="using:unp4k.gui.Views"
         x:Class="unp4k.gui.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
@@ -10,21 +10,35 @@
         Width="1400" Height="860" MinWidth="760" MinHeight="420"
         DragDrop.AllowDrop="True">
 
-
+  <!-- Menu: gestures are set in code (Cmd on macOS, Ctrl elsewhere); Open Recent is filled in code -->
   <NativeMenu.Menu>
     <NativeMenu>
       <NativeMenuItem Header="File">
         <NativeMenu>
           <NativeMenuItem Header="Open…" Click="OnOpenMenu" />
-          <NativeMenuItem Header="Export…" IsEnabled="{Binding HasRoot}" Click="OnExtractMenu" />
+          <NativeMenuItem Header="Open Recent">
+            <NativeMenu />
+          </NativeMenuItem>
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Export…" IsEnabled="{Binding HasRoot}" Click="OnExportMenu" />
           <NativeMenuItemSeparator />
           <NativeMenuItem Header="Quit" Click="OnQuitMenu" />
+        </NativeMenu>
+      </NativeMenuItem>
+      <NativeMenuItem Header="Edit">
+        <NativeMenu>
+          <NativeMenuItem Header="Copy Path" IsEnabled="{Binding HasRoot}" Click="OnCopyPathMenu" />
+          <NativeMenuItem Header="Copy Name" IsEnabled="{Binding HasRoot}" Click="OnCopyNameMenu" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Find…" IsEnabled="{Binding HasRoot}" Click="OnFindMenu" />
+          <NativeMenuItem Header="Find in This Folder…" IsEnabled="{Binding HasRoot}" Click="OnFindInFolderMenu" />
+          <NativeMenuItem Header="Filter This Folder…" IsEnabled="{Binding HasRoot}" Click="OnFilterMenu" />
         </NativeMenu>
       </NativeMenuItem>
       <NativeMenuItem Header="View">
         <NativeMenu>
           <NativeMenuItem Header="Decode Contents" ToggleType="CheckBox" IsChecked="{Binding DecodeContents}"
-                          ToolTip="Convert CryXML to XML and open .dcb/.socpak/.pak files as folders. Off shows and extracts files exactly as stored." />
+                          ToolTip="Convert CryXML to XML and open .dcb/.socpak/.pak files as folders. Off shows and exports files exactly as stored." />
           <NativeMenuItemSeparator />
           <NativeMenuItem Header="View Mode">
             <NativeMenu>
@@ -34,93 +48,206 @@
             </NativeMenu>
           </NativeMenuItem>
           <NativeMenuItem Header="Auto-Orbit" ToggleType="CheckBox" IsChecked="{Binding Preview.AutoOrbit}" Command="{Binding Preview.ToggleAutoOrbitCommand}" />
-          <NativeMenuItemSeparator />
-          <NativeMenuItem Header="Preview Always on Top" ToggleType="CheckBox" IsChecked="{Binding Preview.AlwaysOnTop}" Command="{Binding Preview.ToggleAlwaysOnTopCommand}" />
-          <NativeMenuItem Header="Reset Layout" Click="OnResetLayoutMenu" />
-          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Reset Camera" IsEnabled="{Binding Preview.IsModel}" Click="OnResetCameraMenu" />
+          <NativeMenuItem Header="Include Default Loadout" ToggleType="CheckBox" IsChecked="{Binding Preview.IncludeLoadout}" Command="{Binding Preview.ToggleIncludeLoadoutCommand}"
+                          ToolTip="Fit ships and vehicles with their default thrusters, seats, weapons and other parts, in the preview and in exports" />
           <NativeMenuItem Header="Renderer">
             <NativeMenu>
               <NativeMenuItem Header="GPU (OpenGL)" ToggleType="Radio" IsChecked="{Binding Preview.UseGpu}" Command="{Binding Preview.SetRendererCommand}" CommandParameter="GPU" />
               <NativeMenuItem Header="CPU" ToggleType="Radio" IsChecked="{Binding Preview.UseCpu}" Command="{Binding Preview.SetRendererCommand}" CommandParameter="CPU" />
             </NativeMenu>
           </NativeMenuItem>
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Word Wrap" ToggleType="CheckBox" IsChecked="{Binding Preview.WordWrap}" Command="{Binding Preview.ToggleWordWrapCommand}" />
+          <NativeMenuItem Header="Play Sounds Automatically" ToggleType="CheckBox" IsChecked="{Binding Preview.AutoPlayAudio}" Command="{Binding Preview.ToggleAutoPlayAudioCommand}" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Show Explorer" ToggleType="CheckBox" Click="OnShowExplorerMenu" />
+          <NativeMenuItem Header="Show Preview" ToggleType="CheckBox" Click="OnShowPreviewMenu" />
+          <NativeMenuItem Header="Float Preview on Top" ToggleType="CheckBox" IsChecked="{Binding Preview.AlwaysOnTop}" Command="{Binding Preview.ToggleAlwaysOnTopCommand}"
+                          ToolTip="Moves the preview into its own window that stays above other windows" />
+          <NativeMenuItem Header="Reset Layout" Click="OnResetLayoutMenu" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Show Memory Usage" ToggleType="CheckBox" IsChecked="{Binding ShowMemory}" Command="{Binding ToggleShowMemoryCommand}" />
+        </NativeMenu>
+      </NativeMenuItem>
+      <NativeMenuItem Header="Go">
+        <NativeMenu>
+          <NativeMenuItem Header="Back" Command="{Binding BackCommand}" />
+          <NativeMenuItem Header="Forward" Command="{Binding ForwardCommand}" />
+          <NativeMenuItem Header="Enclosing Folder" Command="{Binding UpCommand}" />
+          <NativeMenuItem Header="Archive Root" Command="{Binding GoToRootCommand}" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Go to Path…" IsEnabled="{Binding HasRoot}" Click="OnGoToPathMenu" />
+          <NativeMenuItem Header="Show in Folder" IsEnabled="{Binding IsSearchMode}" Click="OnShowInFolderMenu" />
+        </NativeMenu>
+      </NativeMenuItem>
+      <NativeMenuItem Header="Help">
+        <NativeMenu>
+          <NativeMenuItem Header="Keyboard Shortcuts" Click="OnShortcutsMenu" />
+          <NativeMenuItem Header="Search Syntax" Click="OnSearchHelpMenu" />
         </NativeMenu>
       </NativeMenuItem>
     </NativeMenu>
   </NativeMenu.Menu>
 
-  <Window.KeyBindings>
-    <KeyBinding Gesture="Alt+Left" Command="{Binding BackCommand}" />
-    <KeyBinding Gesture="Alt+Right" Command="{Binding ForwardCommand}" />
-    <KeyBinding Gesture="Alt+Up" Command="{Binding UpCommand}" />
-  </Window.KeyBindings>
+  <Panel>
+    <DockPanel>
 
-  <DockPanel>
+      <!-- Menu: in the system menu bar on macOS, in the window elsewhere -->
+      <NativeMenuBar DockPanel.Dock="Top" />
 
-    <!-- Menu: in the system menu bar on macOS, in the window elsewhere -->
-    <NativeMenuBar DockPanel.Dock="Top" />
+      <!-- Toolbar: navigation, address, export, search -->
+      <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}">
+        <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="4">
+          <Button Grid.Column="0" Classes="tool" Command="{Binding BackCommand}" Name="BackButton" AutomationProperties.Name="Back">
+            <PathIcon Data="{StaticResource Icon.Back}" />
+          </Button>
+          <Button Grid.Column="1" Classes="tool" Command="{Binding ForwardCommand}" Name="ForwardButton" AutomationProperties.Name="Forward">
+            <PathIcon Data="{StaticResource Icon.Forward}" />
+          </Button>
+          <Button Grid.Column="2" Classes="tool" Command="{Binding UpCommand}" Name="UpButton" AutomationProperties.Name="Enclosing folder">
+            <PathIcon Data="{StaticResource Icon.Up}" />
+          </Button>
 
-    <!-- Toolbar: navigation, address, extract, search -->
-    <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,280" ColumnSpacing="4">
-        <Button Grid.Column="0" Classes="tool" Command="{Binding BackCommand}" ToolTip.Tip="Back (Alt+Left)">
-          <PathIcon Data="{StaticResource Icon.Back}" />
-        </Button>
-        <Button Grid.Column="1" Classes="tool" Command="{Binding ForwardCommand}" ToolTip.Tip="Forward (Alt+Right)">
-          <PathIcon Data="{StaticResource Icon.Forward}" />
-        </Button>
-        <Button Grid.Column="2" Classes="tool" Command="{Binding UpCommand}" ToolTip.Tip="Up (Alt+Up / Backspace)">
-          <PathIcon Data="{StaticResource Icon.Up}" />
-        </Button>
-        <TextBox Grid.Column="3" Name="AddressBox" Text="{Binding AddressText}" IsEnabled="{Binding HasRoot}"
-                 VerticalContentAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="12"
-                 PlaceholderText="Path (Ctrl+L)">
-          <TextBox.KeyBindings>
-            <KeyBinding Gesture="Enter" Command="{Binding GoToAddressCommand}" />
-          </TextBox.KeyBindings>
-        </TextBox>
-        <Button Grid.Column="4" Classes="tool" Name="ExtractButton" IsEnabled="{Binding HasRoot}"
-                ToolTip.Tip="Export the selected items, or this folder, to disk. A model offers its related files and formats for Blender, Unreal, Unity and Godot.">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <PathIcon Data="{StaticResource Icon.Extract}" />
-            <TextBlock Text="Export" VerticalAlignment="Center" />
+          <!-- Address: breadcrumbs until clicked, then a path box with completion -->
+          <Panel Grid.Column="3" IsEnabled="{Binding HasRoot}">
+            <AutoCompleteBox Name="AddressBox" Text="{Binding AddressText}" Classes.invalid="{Binding AddressInvalid}"
+                             VerticalAlignment="Stretch" FontFamily="{StaticResource MonoFont}" FontSize="12"
+                             FilterMode="None" MinimumPrefixLength="0" MinimumPopulateDelay="0:0:0.15" MaxDropDownHeight="360"
+                             AutomationProperties.Name="Path" />
+            <Border Name="Breadcrumbs" Background="{DynamicResource TextControlBackground}" BorderBrush="{DynamicResource TextControlBorderBrush}"
+                    BorderThickness="1" CornerRadius="{DynamicResource ControlCornerRadius}" Cursor="IBeam" ClipToBounds="True"
+                    ToolTip.Tip="Click to type a path">
+              <ScrollViewer HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled" Name="BreadcrumbScroll">
+                <ItemsControl ItemsSource="{Binding Breadcrumbs}" Margin="4,0" VerticalAlignment="Center">
+                  <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                      <StackPanel Orientation="Horizontal" />
+                    </ItemsPanelTemplate>
+                  </ItemsControl.ItemsPanel>
+                  <ItemsControl.ItemTemplate>
+                    <DataTemplate DataType="vfs:VfsFolder">
+                      <StackPanel Orientation="Horizontal">
+                        <Button Classes="crumb" Content="{Binding Name}" Cursor="Hand"
+                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).GoToFolderCommand}" CommandParameter="{Binding}" />
+                        <TextBlock Text="›" Classes="muted" VerticalAlignment="Center" Margin="1,0" />
+                      </StackPanel>
+                    </DataTemplate>
+                  </ItemsControl.ItemTemplate>
+                </ItemsControl>
+              </ScrollViewer>
+            </Border>
+          </Panel>
+
+          <Button Grid.Column="4" Classes="tool" Name="ExportButton" IsEnabled="{Binding HasRoot}" AutomationProperties.Name="Export">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <PathIcon Data="{StaticResource Icon.Extract}" />
+              <TextBlock Text="Export" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+
+          <!-- Search: the whole archive, or this folder -->
+          <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="4">
+            <TextBox Name="SearchBox" Text="{Binding SearchText}" IsEnabled="{Binding HasRoot}" Width="300"
+                     VerticalContentAlignment="Center" AutomationProperties.Name="Search">
+              <TextBox.InnerLeftContent>
+                <Panel Width="26">
+                  <PathIcon Data="{StaticResource Icon.Search}" Margin="8,0,0,0" Opacity="0.6" IsVisible="{Binding !IsSearching}" />
+                  <ProgressBar IsIndeterminate="True" Classes="spinner" Margin="8,0,0,0" IsVisible="{Binding IsSearching}" />
+                </Panel>
+              </TextBox.InnerLeftContent>
+              <TextBox.InnerRightContent>
+                <Button Classes="tool small" Command="{Binding ClearSearchCommand}" AutomationProperties.Name="Clear search"
+                        IsVisible="{Binding SearchText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" ToolTip.Tip="Clear (Esc)">
+                  <PathIcon Data="{StaticResource Icon.Close}" Width="10" Height="10" />
+                </Button>
+              </TextBox.InnerRightContent>
+            </TextBox>
+            <ToggleButton Classes="scope" IsChecked="{Binding SearchThisFolder}" IsEnabled="{Binding HasRoot}" Content="This folder"
+                          ToolTip.Tip="Search only the current folder and below it" AutomationProperties.Name="Search this folder only" />
           </StackPanel>
-        </Button>
-        <TextBox Grid.Column="5" Name="SearchBox" Text="{Binding SearchText}" IsEnabled="{Binding HasRoot}"
-                 PlaceholderText="Search all files (Ctrl+F)" VerticalContentAlignment="Center">
-          <TextBox.InnerLeftContent>
-            <PathIcon Data="{StaticResource Icon.Search}" Margin="8,0,0,0" Opacity="0.6" />
-          </TextBox.InnerLeftContent>
-        </TextBox>
+        </Grid>
+      </Border>
+
+      <!-- Status bar -->
+      <Border DockPanel.Dock="Bottom" Padding="10,4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource PaneBorder}"
+              Background="{DynamicResource PaneBackground}">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12">
+          <TextBlock Grid.Column="0" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12"
+                     ToolTip.Tip="{Binding StatusText}" />
+          <TextBlock Grid.Column="1" Text="{Binding SelectionText}" VerticalAlignment="Center" FontSize="12" />
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsBusy}">
+            <TextBlock Text="{Binding BusyText}" VerticalAlignment="Center" FontSize="12" MaxWidth="420" TextTrimming="CharacterEllipsis" />
+            <ProgressBar Width="160" MinWidth="160" IsIndeterminate="{Binding BusyIsIndeterminate}" Value="{Binding BusyProgress}" VerticalAlignment="Center" />
+            <Button Content="Cancel" Command="{Binding CancelBusyCommand}" Padding="8,1" FontSize="12" />
+          </StackPanel>
+          <TextBlock Grid.Column="3" Text="{Binding MemoryText}" Classes="muted" VerticalAlignment="Center" FontSize="12" IsVisible="{Binding ShowMemory}" />
+        </Grid>
+      </Border>
+
+      <!-- Notification: the result of an export, with its folder and details -->
+      <Border DockPanel.Dock="Bottom" Name="NotificationBar" IsVisible="{Binding Notification, Converter={x:Static ObjectConverters.IsNotNull}}"
+              Classes.error="{Binding Notification.IsError, FallbackValue=False}" Classes="notification" Padding="10,6">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="10">
+          <PathIcon Data="{StaticResource Icon.Info}" Classes="notification" />
+          <SelectableTextBlock Grid.Column="1" Text="{Binding Notification.Text, FallbackValue=''}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" MaxHeight="54" />
+          <Button Grid.Column="2" Content="Show details" Name="NotificationDetails" IsVisible="{Binding Notification.HasDetails, FallbackValue=False}" Padding="10,2" FontSize="12" />
+          <Button Grid.Column="3" Name="NotificationReveal" IsVisible="{Binding Notification.HasReveal, FallbackValue=False}" Padding="10,2" FontSize="12" />
+          <Button Grid.Column="4" Classes="tool small" Command="{Binding DismissNotificationCommand}" ToolTip.Tip="Dismiss" AutomationProperties.Name="Dismiss">
+            <PathIcon Data="{StaticResource Icon.Close}" Width="10" Height="10" />
+          </Button>
+        </Grid>
+      </Border>
+
+      <Grid>
+        <!-- Explorer, files and preview: Explorer and Preview dock to any side, tab together, or float in their own windows -->
+        <DockControl Name="Dock" IsVisible="{Binding HasRoot}" InitializeFactory="False" InitializeLayout="False" />
+
+        <!-- Start page -->
+        <ScrollViewer IsVisible="{Binding !HasRoot}">
+          <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" Margin="24" MaxWidth="640">
+            <PathIcon Data="{StaticResource Icon.Archive}" Width="56" Height="56" Foreground="{DynamicResource ContainerIcon}" />
+            <TextBlock Text="Open a Star Citizen .p4k or .dcb file" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
+            <TextBlock Text="Drop a file here, or choose one. Nothing is exported until you ask." Classes="muted" HorizontalAlignment="Center" />
+            <Button Name="StartOpenButton" Content="Open file…" HorizontalAlignment="Center" Padding="18,8" Classes="accent" />
+            <Border Classes="error" Padding="10,6" CornerRadius="4" IsVisible="{Binding OpenError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+              <SelectableTextBlock Text="{Binding OpenError}" TextWrapping="Wrap" Foreground="{DynamicResource ErrorText}" />
+            </Border>
+
+            <StackPanel Spacing="4" IsVisible="{Binding HasRecentFiles}" Margin="0,10,0,0">
+              <TextBlock Text="Recent" FontWeight="SemiBold" />
+              <ItemsControl ItemsSource="{Binding RecentFiles}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="x:String">
+                    <Button Classes="link" Content="{Binding}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentCommand}" CommandParameter="{Binding}"
+                            ToolTip.Tip="{Binding}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <StackPanel Spacing="4" IsVisible="{Binding HasInstalls}" Margin="0,6,0,0">
+              <TextBlock Text="Found on this computer" FontWeight="SemiBold" />
+              <ItemsControl ItemsSource="{Binding Installs}">
+                <ItemsControl.ItemTemplate>
+                  <DataTemplate DataType="x:String">
+                    <Button Classes="link" Content="{Binding}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentCommand}" CommandParameter="{Binding}" />
+                  </DataTemplate>
+                </ItemsControl.ItemTemplate>
+              </ItemsControl>
+            </StackPanel>
+
+            <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" Margin="0,10,0,0"
+                       Text="Previews: models (with paints and their materials), textures, XML and CryXML, the game database, audio (Wwise), Scaleform/Flash, star maps, planet terrain, fonts, SVG and JSON. Export as files, a zip with everything a model uses, or glTF for Blender, Unreal, Unity and Godot." />
+          </StackPanel>
+        </ScrollViewer>
       </Grid>
+    </DockPanel>
+
+    <!-- Shown while a file is dragged over the window -->
+    <Border Name="DropOverlay" IsVisible="False" IsHitTestVisible="False" Background="{DynamicResource DropHighlight}"
+            BorderBrush="{DynamicResource ContainerIcon}" BorderThickness="3" Margin="6" CornerRadius="8">
+      <TextBlock Text="Drop to open" FontSize="22" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center" />
     </Border>
-
-    <!-- Status bar -->
-    <Border DockPanel.Dock="Bottom" Padding="10,4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource PaneBorder}"
-            Background="{DynamicResource PaneBackground}">
-      <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="12">
-        <TextBlock Grid.Column="0" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12" />
-        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsBusy}">
-          <TextBlock Text="{Binding BusyText}" VerticalAlignment="Center" FontSize="12" />
-          <ProgressBar Width="160" MinWidth="160" IsIndeterminate="{Binding BusyIsIndeterminate}" Value="{Binding BusyProgress}" VerticalAlignment="Center" />
-          <Button Content="Cancel" Command="{Binding CancelBusyCommand}" Padding="8,1" FontSize="12" />
-        </StackPanel>
-        <TextBlock Grid.Column="2" Text="{Binding MemoryText}" Classes="muted" VerticalAlignment="Center" FontSize="12" />
-      </Grid>
-    </Border>
-
-    <Grid>
-      <!-- Explorer: tree | list | preview -->
-      <!-- Explorer, files and preview: Explorer and Preview dock to any side, tab together, or float in their own windows -->
-      <DockControl Name="Dock" IsVisible="{Binding HasRoot}" InitializeFactory="False" InitializeLayout="False" />
-
-      <!-- Start page -->
-      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="14" IsVisible="{Binding !HasRoot}">
-        <PathIcon Data="{StaticResource Icon.Archive}" Width="56" Height="56" Foreground="{DynamicResource ContainerIcon}" />
-        <TextBlock Text="Open a Star Citizen .p4k or .dcb file" FontSize="20" FontWeight="SemiBold" HorizontalAlignment="Center" />
-        <TextBlock Text="Drop a file here, or choose one. Nothing is extracted until you ask." Classes="muted" HorizontalAlignment="Center" />
-        <Button Name="StartOpenButton" Content="Open file…" HorizontalAlignment="Center" Padding="18,8" Classes="accent" />
-      </StackPanel>
-    </Grid>
-  </DockPanel>
+  </Panel>
 </Window>

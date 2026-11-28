@@ -41,8 +41,8 @@
   </Style>
   <!-- Expand/collapse chevrons (folder tree, nested files) -->
   <Style Selector="ToggleButton.expander">
-    <Setter Property="Width" Value="18" />
-    <Setter Property="Height" Value="18" />
+    <Setter Property="Width" Value="20" />
+    <Setter Property="Height" Value="22" />
     <Setter Property="Padding" Value="0" />
     <Setter Property="Background" Value="Transparent" />
     <Setter Property="BorderThickness" Value="0" />
@@ -63,11 +63,130 @@
     <Setter Property="Background" Value="Transparent" />
   </Style>
   <Style Selector="ToggleButton.expander PathIcon">
-    <Setter Property="Width" Value="9" />
-    <Setter Property="Height" Value="9" />
+    <Setter Property="Width" Value="10" />
+    <Setter Property="Height" Value="10" />
     <Setter Property="RenderTransform" Value="rotate(0deg)" />
   </Style>
   <Style Selector="ToggleButton.expander:checked PathIcon">
     <Setter Property="RenderTransform" Value="rotate(90deg)" />
+  </Style>
+  <!-- Small icon buttons (clear, dismiss) -->
+  <Style Selector="Button.tool.small">
+    <Setter Property="Padding" Value="6" />
+    <Setter Property="Margin" Value="0,0,2,0" />
+    <Setter Property="MinWidth" Value="24" />
+    <Setter Property="MinHeight" Value="24" />
+  </Style>
+  <!-- Breadcrumb segments -->
+  <Style Selector="Button.crumb">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="5,2" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <!-- Links on the start page -->
+  <Style Selector="Button.link">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="0,2" />
+    <Setter Property="Foreground" Value="{DynamicResource ContainerIcon}" />
+    <Setter Property="Cursor" Value="Hand" />
+    <Setter Property="FontFamily" Value="{DynamicResource MonoFont}" />
+    <Setter Property="FontSize" Value="12" />
+  </Style>
+  <Style Selector="Button.link:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource ContainerIcon}" />
+    <Setter Property="TextBlock.TextDecorations" Value="Underline" />
+  </Style>
+  <Style Selector="ToggleButton.scope">
+    <Setter Property="Padding" Value="8,4" />
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+  </Style>
+  <!-- A small indeterminate ring-like bar used as a busy indicator inside boxes -->
+  <Style Selector="ProgressBar.spinner">
+    <Setter Property="MinWidth" Value="14" />
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="4" />
+    <Setter Property="VerticalAlignment" Value="Center" />
+  </Style>
+  <Style Selector="AutoCompleteBox.invalid TextBox">
+    <Setter Property="BorderBrush" Value="{DynamicResource ErrorText}" />
+    <Setter Property="Foreground" Value="{DynamicResource ErrorText}" />
+  </Style>
+  <Style Selector="Border.notification">
+    <Setter Property="Background" Value="{DynamicResource InfoBackground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PaneBorder}" />
+    <Setter Property="BorderThickness" Value="0,1,0,0" />
+  </Style>
+  <Style Selector="Border.notification.error, Border.error">
+    <Setter Property="Background" Value="{DynamicResource ErrorBackground}" />
+  </Style>
+  <Style Selector="Border.notification.error PathIcon.notification">
+    <Setter Property="Foreground" Value="{DynamicResource ErrorText}" />
+  </Style>
+  <!-- A banner above a list or text (capped results, truncated files) -->
+  <Style Selector="Border.banner">
+    <Setter Property="Background" Value="{DynamicResource WarningBackground}" />
+    <Setter Property="Padding" Value="10,5" />
+  </Style>
+  <Style Selector="Border.banner TextBlock">
+    <Setter Property="FontSize" Value="12" />
+    <Setter Property="TextWrapping" Value="Wrap" />
+  </Style>
+  <!-- Overlays on the 3D view and images -->
+  <Style Selector="Border.overlay">
+    <Setter Property="Background" Value="{DynamicResource OverlayBackground}" />
+    <Setter Property="CornerRadius" Value="6" />
+    <Setter Property="Padding" Value="3" />
+  </Style>
+  <Style Selector="Border.overlay TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource OverlayText}" />
+  </Style>
+  <Style Selector="Border.overlay Button, Border.overlay ToggleButton, Border.overlay RadioButton">
+    <Setter Property="Padding" Value="8,3" />
+    <Setter Property="FontSize" Value="11" />
+    <Setter Property="MinHeight" Value="0" />
+  </Style>
+  <!-- Column resize grips in the file list header -->
+  <Style Selector="Thumb.grip">
+    <Setter Property="Width" Value="7" />
+    <Setter Property="Cursor" Value="SizeWestEast" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Background="{TemplateBinding Background}">
+          <Rectangle Width="1" Fill="{DynamicResource PaneBorder}" HorizontalAlignment="Center" Margin="0,5" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="Border.overlay.warning">
+    <Setter Property="Background" Value="{DynamicResource WarningBackground}" />
+  </Style>
+  <Style Selector="Border.overlay.warning TextBlock">
+    <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
+  </Style>
+  <!-- Segmented buttons (view mode on the 3D view) -->
+  <Style Selector="RadioButton.segment">
+    <Setter Property="Template">
+      <ControlTemplate>
+        <Border Name="Back" Background="Transparent" CornerRadius="4" Padding="8,3">
+          <ContentPresenter Content="{TemplateBinding Content}" FontSize="11" Foreground="{DynamicResource OverlayText}" />
+        </Border>
+      </ControlTemplate>
+    </Setter>
+  </Style>
+  <Style Selector="RadioButton.segment:checked /template/ Border#Back">
+    <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
+  </Style>
+  <Style Selector="RadioButton.segment:checked /template/ ContentPresenter">
+    <Setter Property="Foreground" Value="{DynamicResource AccentButtonForeground}" />
+  </Style>
+  <Style Selector="RadioButton.segment:pointerover /template/ Border#Back">
+    <Setter Property="Opacity" Value="0.85" />
   </Style>
 </Styles>

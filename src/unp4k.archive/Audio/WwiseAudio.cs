@@ -17,9 +17,16 @@ namespace unp4k.archive.Audio
 		/// <summary>
 		/// 16-bit PCM WAV
 		/// </summary>
-		public Byte[] ToWav()
+		public Byte[] ToWav() => this.ToWav(0);
+
+		/// <summary>
+		/// 16-bit PCM WAV of the clip from <paramref name="fromFrame"/> to the end (to play from a point)
+		/// </summary>
+		public Byte[] ToWav(Int32 fromFrame)
 		{
-			var dataBytes = this.Samples.Length * 2;
+			var skip = Math.Clamp(fromFrame, 0, this.Frames) * this.Channels;
+			var samples = this.Samples.AsSpan(skip);
+			var dataBytes = samples.Length * 2;
 			var wav = new Byte[44 + dataBytes];
 			var w = wav.AsSpan();
 
@@ -36,9 +43,9 @@ namespace unp4k.archive.Audio
 			"data"u8.CopyTo(w.Slice(36));
 			BinaryPrimitives.WriteInt32LittleEndian(w.Slice(40), dataBytes);
 
-			for (var i = 0; i < this.Samples.Length; i++)
+			for (var i = 0; i < samples.Length; i++)
 			{
-				BinaryPrimitives.WriteInt16LittleEndian(w.Slice(44 + i * 2), (Int16)Math.Clamp(MathF.Round(this.Samples[i] * 32767), -32768, 32767));
+				BinaryPrimitives.WriteInt16LittleEndian(w.Slice(44 + i * 2), (Int16)Math.Clamp(MathF.Round(samples[i] * 32767), -32768, 32767));
 			}
 
 			return wav;

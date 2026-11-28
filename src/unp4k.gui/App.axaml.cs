@@ -15,6 +15,7 @@ public partial class App : Application
 		if (this.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
 		{
 			var viewModel = new MainWindowViewModel();
+			viewModel.UseSettings(AppSettings.Load());
 			desktop.MainWindow = new MainWindow { DataContext = viewModel };
 			desktop.Exit += (_, _) =>
 			{

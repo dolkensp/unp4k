@@ -1,6 +1,8 @@
 using System.ComponentModel;
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Input;
+using Avalonia.VisualTree;
 using Avalonia.Threading;
 using unp4k.gui.ViewModels;
 
@@ -16,6 +18,7 @@ public partial class ExplorerView : UserControl
 	public ExplorerView()
 	{
 		this.InitializeComponent();
+		this.FolderTree.ContextRequested += this.OnContextRequested;
 
 		// Left/Right collapse and expand the selected folder, as in a tree view
 		this.FolderTree.KeyDown += (_, e) =>
@@ -40,6 +43,15 @@ public partial class ExplorerView : UserControl
 					break;
 			}
 		};
+	}
+
+	private void OnContextRequested(Object? sender, ContextRequestedEventArgs e)
+	{
+		if (MainWindow.Current is not { } window) return;
+		if ((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext is not FolderNodeViewModel node) return;
+
+		window.ContextMenuForNode(node).Open(this.FolderTree);
+		e.Handled = true;
 	}
 
 	protected override void OnDataContextChanged(EventArgs e)
