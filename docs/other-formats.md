@@ -87,12 +87,93 @@ table entry is 16 bytes:
 | `0x0002` | header (4 bytes) |
 | `0x0004` | the container's entities, CryXML: names, classes, positions, rotations, components, tags |
 | `0x000E` | visibility areas and portals (`visarea002`, `portal002`) |
-| `0x0010` | geometry placed in the container: model paths (`objects/buildingsets/…/counter_office_1_a.cgf`) and binary placements (unknown) |
+| `0x0010` | static geometry ("brushes"): model, material and palette names, then placements (below) |
 | `0x0008`, `0x0009` | binary records keyed by GUID (unknown) |
 
 The preview shows a chunk file as XML: each chunk with what it holds, the CryXML converted, and
 the names in binary chunks listed. Some `.cgf` models inside containers use this older format
 rather than `#ivo`; the 3D preview does not read them yet.
+
+#### Static geometry (chunk `0x0010`)
+
+Read by `SocGeometry.Read`; `ObjectContainer.Read` places everything (below). Little-endian
+throughout; names are fixed 256-byte, NUL-padded fields.
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | 0 |
+| 4 | 4 | model count *g* |
+| 8 | 256 × *g* | model paths, relative to Data (some start `data/`) |
+| | 2 | material count *m* |
+| | 2 | tint palette count *t* |
+| | 256 × *m* | material paths (`.mtl` without the extension) |
+| | 256 × *t* | tint palettes, `Libs/Foundry/Records/TintPalettes/…` plus an optional `\|entry` |
+| | 4 | version (8, 9, 10, 12, 13, 14, 15; 15 in 87% of files) |
+| | 24 | bounding box, 6 floats: −FLT_MAX ×3, +FLT_MAX ×3 in every file |
+| | 4 | size in bytes of the records that follow (they run to the chunk's end) |
+| | | records, each starting with its type (u32) |
+
+Brush record (type 1), 176 bytes up to version 10 and 8 more per version from 12 (184, 192, 200,
+208 for 12–15):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | type (1) |
+| 4 | 48 | bounding box in container space, 6 doubles (min x y z, max x y z) |
+| 52 | 4 | 0 |
+| 56 | 4 | render flags (e.g. `0x20B83008`; not decoded) |
+| 60 | 2 | model index; `0xFFFF` = none (74 of 1.2 million) |
+| 62 | 2 | view distance and LOD ratios, a byte each (usually 100, 100) |
+| 64 | 96 | 3 × 4 row-major matrix of **doubles**: rotation (× scale) in the first three columns, translation in the fourth. It places the model in the container. |
+| 160 | | version ≤ 10: u16 (0), u16 flags (8 or 0xA), **u16 material index**, **u16 palette index**, 8 bytes |
+| 160 | | version ≥ 12: 8 bytes (0), u16 flags (8, 0xC, 0x28), **u16 material index**, **u16 palette index**, a byte (0–15, unknown), a byte (0xFF in 99.9%), then zeros and rare values |
+
+Material and palette indices are `0xFFFF` for none. A material replaces the model's own `.mtl`.
+An out-of-range palette index (only seen as 0 when the list is empty) means none.
+
+Decal records (type 16) are 136 bytes in every version (not decoded: they appear to hold a
+bounding box, a quaternion as doubles, a position and a size; the decal's projection). Type 9 (360 bytes in version 13) occurs in 10
+`.soc` files only; reading stops at an unknown type.
+
+Checked on all 10,631 `.socpak` files in `Data.p4k` (3.39 million brushes, 41,600 entities with
+geometry): no errors, and every record walk ends exactly at the chunk's end except those 10. In a
+sample of 2,285 chunks (1.21 million brushes) every matrix is orthogonal with a positive
+determinant (no mirroring): 69% unit scale, 31% uniform scale, none non-uniform. 99.6% of the
+model paths in ship containers resolve to a file (the rest are missing from the archive).
+
+#### Entities with geometry (chunk `0x0004`)
+
+Entities carry their own placement: `Pos` (x,y,z), `Rotate` (quaternion **w,x,y,z**, identity
+when absent) and `Scale` (one value or x,y,z). Positions are in the container's space even for
+entities attached to another one (`ParentEntityCryGUID`, `AttachmentTarget`,
+`ParentOffsetPos/Rot`): the attachment is already applied. An entity names its geometry with
+`PropertiesDataCore/EntityGeometryResource/…/Geometry[@__type='GlobalResourceGeometry']/@path`
+(a `GlobalResourceMaterial` sibling may override the material) and its tint with
+`RenderProxy/@Palette`. Most entity classes (doors, panels, lights) get their geometry from their
+class instead: `EntityClassGUID` is the DataForge record whose `SGeometryResourceParams` holds
+it. `ObjectContainerOptions.EntityGeometry` lets the caller look those up.
+
+#### Placing containers
+
+- **The `.socpak`'s scene** is `name.soc`; everything in it is in the container's space.
+- **Child containers** are listed in the manifest (`name.xml`): `<ChildObjectContainers><Child
+  external="1" name="Data/objectcontainers/…/x.socpak" pos="x,y,z" rot="w,x,y,z" />`. The child
+  is placed at that transform in the parent's space (and so on, recursively). `external="0"`
+  children, and the `<StreamingOCs>` below the main `.soc`, are further `.soc` layers in the same
+  `.socpak` and space (lighting, effects, audio, emergency states); they hold almost no geometry
+  and are left out by default (`ObjectContainerOptions.IncludeLayers`).
+- **Vehicles** list their containers in the entity record: `<SVehicleObjectContainerParams
+  fileName="ObjectContainers/Ships/DRAK/ironclad/hold.socpak" boneName="drak_ironclad">` with
+  `<Offset><Rotation x y z /><Position x y z /></Offset>` (Euler degrees). The container hangs
+  from the node `boneName` of the vehicle's model (the node's matrix in the #ivo node chunk is
+  already in model space). The offset is a copy of that node's placement, not added to it: over
+  4,639 containers of 1,103 vehicle records, the offset equals the node's translation in 87% and
+  its rotation in 99%; most of the rest are centimetres off, and 224 are metres off (Valkyrie
+  wing-light containers have a 0.25 m offset on a node 11 m out, which looks bone-relative).
+  `ObjectContainer.ReadVehicle` uses the node, and the offset only when the model has no such
+  node (56 containers, 7 of them with a non-zero offset). Socpaks spawned at run time (a
+  `TransitManager`'s `carriageInterior` lift car) are not placed.
+- Transforms compose child-first: `brush × child × parent × vehicle node` (row vectors).
 
 ## "BB" save slots (`.chf`, `.dm`)
 

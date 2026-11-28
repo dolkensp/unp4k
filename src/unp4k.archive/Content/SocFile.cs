@@ -50,7 +50,7 @@ namespace unp4k.archive.Content
 			0x0008 => "binary records keyed by GUID (not decoded)",
 			0x0009 => "binary records keyed by GUID (not decoded)",
 			0x000E => "visibility areas",
-			0x0010 => "geometry placed in the container (file names; layout not decoded)",
+			0x0010 => "static geometry: models placed in the container (see ObjectContainer)",
 			_ => "unknown",
 		};
 
