@@ -45,7 +45,13 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 	public String? BadgeTip => this.IsDatabase ? "From the game database (Game2.dcb)" : this.HasDatabase ? "Has records from the game database (Game2.dcb) as well as archive files" : null;
 
 	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(AccessibleName))]
 	private Boolean _isExpanded;
+
+	/// <summary>
+	/// What a screen reader says for the row: its name, level, and whether it is expanded
+	/// </summary>
+	public String AccessibleName => $"{this.Name}, level {this.Depth + 1}{(this.HasChildren ? this.IsExpanded ? ", expanded" : ", collapsed" : String.Empty)}{(this.IsDatabase ? ", from the game database" : String.Empty)}";
 
 	[ObservableProperty]
 	private Boolean _hasChildren;

@@ -8,7 +8,8 @@
   <ListBox Name="FolderTree" ItemsSource="{Binding Tree.Rows}" SelectedItem="{Binding SelectedNode}"
            Background="{DynamicResource PaneBackground}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
     <ListBox.Styles>
-      <Style Selector="ListBoxItem">
+      <Style Selector="ListBoxItem" x:DataType="vm:FolderNodeViewModel">
+        <Setter Property="AutomationProperties.Name" Value="{Binding AccessibleName}" />
         <Setter Property="Padding" Value="4,0" />
         <Setter Property="MinHeight" Value="24" />
       </Style>

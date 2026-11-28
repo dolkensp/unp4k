@@ -69,7 +69,8 @@
       <ListBox Name="FileList" ItemsSource="{Binding Items}" SelectedItem="{Binding SelectedItem}" SelectionMode="Multiple"
                Background="Transparent" Padding="4,0" ScrollViewer.HorizontalScrollBarVisibility="Auto">
         <ListBox.Styles>
-          <Style Selector="ListBoxItem">
+          <Style Selector="ListBoxItem" x:DataType="vm:ItemViewModel">
+            <Setter Property="AutomationProperties.Name" Value="{Binding Name}" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="MinHeight" Value="26" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />

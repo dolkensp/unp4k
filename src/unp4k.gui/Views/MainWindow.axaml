@@ -193,7 +193,7 @@
       </Border>
 
       <!-- Notification: the result of an export, with its folder and details -->
-      <Border DockPanel.Dock="Bottom" Name="NotificationBar" IsVisible="{Binding Notification, Converter={x:Static ObjectConverters.IsNotNull}}"
+      <Border DockPanel.Dock="Bottom" Name="NotificationBar" AutomationProperties.LiveSetting="Polite" AutomationProperties.Name="{Binding Notification.Text, FallbackValue=''}" IsVisible="{Binding Notification, Converter={x:Static ObjectConverters.IsNotNull}}"
               Classes.error="{Binding Notification.IsError, FallbackValue=False}" Classes="notification" Padding="10,6">
         <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="10">
           <Panel>
