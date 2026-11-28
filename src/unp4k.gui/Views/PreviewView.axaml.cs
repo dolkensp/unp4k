@@ -21,9 +21,12 @@ public partial class PreviewView : UserControl
 		this.Checker.Background = this.CreateCheckerBrush();
 		this.SaveWavButton.Click += async (_, _) => await this.SaveAudioAsync(ogg: false);
 		this.SaveOggButton.Click += async (_, _) => await this.SaveAudioAsync(ogg: true);
+		this.ExportFlashImagesButton.Click += async (_, _) => await this.ExportFlashImagesAsync();
+		this.FlashChecker.Background = this.CreateCheckerBrush();
 		this.ActualThemeVariantChanged += (_, _) =>
 		{
 			this.Checker.Background = this.CreateCheckerBrush();
+			this.FlashChecker.Background = this.CreateCheckerBrush();
 			this.ApplyHighlighting();
 		};
 	}
@@ -78,7 +81,7 @@ public partial class PreviewView : UserControl
 	/// </summary>
 	private void LayOutText()
 	{
-		var material = this._preview?.Kind == PreviewKind.Material;
+		var material = this._preview?.Kind is PreviewKind.Material or PreviewKind.Flash;
 		var rows = this.TextSplit.RowDefinitions;
 		rows[0].Height = material ? new GridLength(3, GridUnitType.Star) : new GridLength(0);
 		rows[1].Height = new GridLength(material ? 5 : 0);
@@ -113,6 +116,62 @@ public partial class PreviewView : UserControl
 		var bytes = ogg ? unp4k.archive.Audio.WwiseVorbis.ToOgg(preview.AudioSource!) : clip.ToWav();
 		await File.WriteAllBytesAsync(path, bytes);
 		preview.Message = $"Saved {Path.GetFileName(path)}";
+	}
+
+	/// <summary>
+	/// Saves every image of the Flash file to a folder: embedded bitmaps as PNG, embedded JPEG/PNG/GIF
+	/// as they are, the external textures it uses decoded to PNG
+	/// </summary>
+	private async Task ExportFlashImagesAsync()
+	{
+		if (this._preview is not { FlashSource: { } source } preview || TopLevel.GetTopLevel(this) is not { } top) return;
+
+		var folders = await top.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"Export the images of {source.Name} to…" });
+		if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } folder) return;
+
+		var images = preview.FlashImages;
+		preview.Message = $"Exporting {images.Count} image(s)…";
+
+		var (written, missing) = await Task.Run(() =>
+		{
+			Int32 count = 0, notFound = 0;
+			foreach (var image in images)
+			{
+				try
+				{
+					var name = $"{Path.GetFileNameWithoutExtension(source.Name)}_{image.CharacterId}";
+					if (image.Rgba != null)
+					{
+						File.WriteAllBytes(Path.Combine(folder, name + ".png"), unp4k.archive.Models.PngWriter.Encode(image.Rgba, image.Width, image.Height));
+					}
+					else if (image.Encoded != null)
+					{
+						var extension = image.Kind.StartsWith("PNG") ? ".png" : image.Kind.StartsWith("GIF") ? ".gif" : ".jpg";
+						File.WriteAllBytes(Path.Combine(folder, name + extension), image.Encoded);
+					}
+					else if (image.ExternalFile != null && unp4k.archive.Content.FlashFile.ResolveExternal(source, image.ExternalFile) is { } texture)
+					{
+						var dds = unp4k.archive.Content.DdsDecoder.Decode(texture, 8192);
+						File.WriteAllBytes(Path.Combine(folder, Path.GetFileNameWithoutExtension(texture.Name) + ".png"), unp4k.archive.Models.PngWriter.Encode(dds.Rgba, dds.Width, dds.Height));
+					}
+					else
+					{
+						notFound++;
+						continue;
+					}
+
+					count++;
+				}
+				catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
+				{
+					notFound++;
+				}
+			}
+
+			return (count, notFound);
+		});
+
+		preview.Message = $"Exported {written} image(s) to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}";
 	}
 
 	/// <summary>

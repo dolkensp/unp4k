@@ -15,11 +15,12 @@ public sealed class PreviewKindIs : IValueConverter
 	public static readonly PreviewKindIs Error = new(PreviewKind.Error);
 	public static readonly PreviewKindIs Material = new(PreviewKind.Material);
 	public static readonly PreviewKindIs Audio = new(PreviewKind.Audio);
+	public static readonly PreviewKindIs Flash = new(PreviewKind.Flash);
 
 	/// <summary>
 	/// The text editor shows text, and a material file's XML under its materials
 	/// </summary>
-	public static readonly PreviewKindIs TextOrMaterial = new(PreviewKind.Text, PreviewKind.Material);
+	public static readonly PreviewKindIs TextOrMaterial = new(PreviewKind.Text, PreviewKind.Material, PreviewKind.Flash);
 
 	private readonly PreviewKind[] _kinds;
 

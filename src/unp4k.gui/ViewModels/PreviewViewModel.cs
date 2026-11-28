@@ -18,6 +18,7 @@ public enum PreviewKind
 	Model,
 	Material,
 	Audio,
+	Flash,
 	Hex,
 	Error,
 }
@@ -150,7 +151,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
-	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null, LoadedAudio? Audio = null);
+	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null, LoadedAudio? Audio = null, FlashFile? Flash = null);
 
 	/// <summary>
 	/// A sound ready to play: the decoded clip, the .wem it came from (for saving as Ogg), and for a
@@ -162,6 +163,66 @@ public sealed partial class PreviewViewModel : ObservableObject
 	{
 		public override String ToString() => $"{this.Media.Id}.wem · {ItemViewModel.FormatSize(this.Media.Size)}";
 	}
+
+	#region Flash / Scaleform
+
+	[ObservableProperty] private IReadOnlyList<FlashImage> _flashImages = Array.Empty<FlashImage>();
+	[ObservableProperty] private FlashImage? _selectedFlashImage;
+	[ObservableProperty] private Avalonia.Media.Imaging.Bitmap? _flashBitmap;
+	[ObservableProperty] private String _flashImageNote = String.Empty;
+
+	public Boolean HasFlashImages => this.FlashImages.Count > 0;
+
+	/// <summary>
+	/// The .gfx/.swf being shown (its external textures resolve beside it)
+	/// </summary>
+	public VfsFile? FlashSource { get; private set; }
+
+	partial void OnFlashImagesChanged(IReadOnlyList<FlashImage> value) => this.OnPropertyChanged(nameof(HasFlashImages));
+
+	partial void OnSelectedFlashImageChanged(FlashImage? value)
+	{
+		var previous = this.FlashBitmap;
+		this.FlashBitmap = null;
+		previous?.Dispose();
+		this.FlashImageNote = String.Empty;
+		if (value == null || this.FlashSource is not { } source) return;
+
+		// Decode off the UI thread: external textures are DDS files
+		Task.Run(() => DecodeFlashImage(source, value)).ContinueWith(task =>
+		{
+			if (this.SelectedFlashImage != value) { (task.Result.Image as IDisposable)?.Dispose(); return; }
+			this.FlashBitmap = task.Result.Image;
+			this.FlashImageNote = task.Result.Note;
+		}, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	/// <summary>
+	/// The picture for an image in a Flash file, and a line about it
+	/// </summary>
+	public static (Avalonia.Media.Imaging.Bitmap? Image, String Note) DecodeFlashImage(VfsFile source, FlashImage image)
+	{
+		try
+		{
+			if (image.Rgba != null) return (ToBitmap(new DdsImage(image.Width, image.Height, image.Rgba, String.Empty)), $"{image.Width}×{image.Height}, {image.Kind}");
+			if (image.Encoded != null) return (new Avalonia.Media.Imaging.Bitmap(new MemoryStream(image.Encoded)), $"{image.Kind}, {ItemViewModel.FormatSize(image.Encoded.Length)}");
+
+			if (image.ExternalFile != null)
+			{
+				if (FlashFile.ResolveExternal(source, image.ExternalFile) is not { } file) return (null, $"Not in the archive: {image.ExternalFile}");
+				var dds = DdsDecoder.Decode(file);
+				return (ToBitmap(dds), $"{file.RelativePath} · {dds.Description}");
+			}
+		}
+		catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or ArgumentException or IOException)
+		{
+			return (null, $"Could not decode: {ex.Message}");
+		}
+
+		return (null, image.Kind);
+	}
+
+	#endregion
 
 	#region Audio
 
@@ -399,6 +460,14 @@ public sealed partial class PreviewViewModel : ObservableObject
 					case ContentKind.Audio:
 						return new Result(PreviewKind.Audio, Audio: LoadAudio(file, token));
 
+					case ContentKind.Flash:
+					{
+						var flash = FlashFile.Read(file.ReadAllBytes());
+						var report = flash.Describe(name => FlashFile.ResolveExternal(file, name)?.RelativePath);
+						var images = flash.Images.Count == 0 ? String.Empty : $" · {flash.Images.Count} image(s)";
+						return new Result(PreviewKind.Flash, $"{(flash.Signature is "GFX" or "CFX" ? "Scaleform" : "Flash")} user interface{images}. Shapes and ActionScript are listed, not drawn.", report, File: file, Flash: flash);
+					}
+
 					case ContentKind.Model:
 					case ContentKind.Xml or ContentKind.CryXml when file.Extension.Equals(".cdf", StringComparison.OrdinalIgnoreCase):
 						var model = unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token);
@@ -527,6 +596,14 @@ public sealed partial class PreviewViewModel : ObservableObject
 				this.ShowAudio(result.Audio!);
 				break;
 
+			case PreviewKind.Flash:
+				this.FlashSource = result.File;
+				this.FlashImages = result.Flash!.Images;
+				this.SelectedFlashImage = result.Flash.Images.FirstOrDefault(i => i.Rgba != null || i.Encoded != null || i.ExternalFile != null);
+				this.IsXml = false;
+				this.Text = result.Text;
+				break;
+
 			case PreviewKind.Material:
 				this.Materials = result.Materials!.Select(m => new MaterialCardViewModel(m.Material, ToBitmap(m.Ball, MaterialBallSize * 2))).ToList();
 				this.IsXml = result.Text!.Length <= MaxHighlightedChars;
@@ -544,6 +621,9 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.Model = null;
 		this._modelFile = null;
 		this.StopAudio();
+		this.FlashSource = null;
+		this.FlashImages = Array.Empty<FlashImage>();
+		this.SelectedFlashImage = null;
 		this.AudioClip = null;
 		this.AudioSource = null;
 		this._bank = null;
@@ -580,7 +660,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		return bitmap;
 	}
 
-	private static Bitmap ToBitmap(DdsImage image)
+	public static Bitmap ToBitmap(DdsImage image)
 	{
 		var bitmap = new WriteableBitmap(new PixelSize(image.Width, image.Height), new Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Unpremul);
 

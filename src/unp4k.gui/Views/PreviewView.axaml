@@ -74,7 +74,21 @@
             </DataTemplate>
           </ListBox.ItemTemplate>
         </ListBox>
-        <GridSplitter Grid.Row="1" ResizeDirection="Rows" Background="{DynamicResource PaneBorder}"
+        <!-- Flash / Scaleform: its images (embedded, or the textures it uses) above the structure report -->
+      <DockPanel Grid.Row="0" Margin="12,4,12,8" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Flash}}">
+        <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,0,0,6">
+          <ComboBox ItemsSource="{Binding FlashImages}" SelectedItem="{Binding SelectedFlashImage}" IsVisible="{Binding HasFlashImages}"
+                    HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" Name="FlashImagePicker" />
+          <Button Grid.Column="1" Content="Export images…" Name="ExportFlashImagesButton" IsVisible="{Binding HasFlashImages}"
+                  ToolTip.Tip="Saves every image to a folder: embedded ones as PNG/JPEG, the textures it uses as PNG" />
+        </Grid>
+        <TextBlock DockPanel.Dock="Bottom" Text="{Binding FlashImageNote}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+        <Border Name="FlashChecker" CornerRadius="3" ClipToBounds="True">
+          <Image Source="{Binding FlashBitmap}" Stretch="Uniform" StretchDirection="DownOnly" RenderOptions.BitmapInterpolationMode="HighQuality" />
+        </Border>
+      </DockPanel>
+
+      <GridSplitter Grid.Row="1" ResizeDirection="Rows" Background="{DynamicResource PaneBorder}"
                       IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Material}}" />
         <ae:TextEditor Grid.Row="2" Name="TextPreview" IsReadOnly="True" ShowLineNumbers="True" WordWrap="False"
                        FontFamily="{StaticResource MonoFont}" FontSize="12"

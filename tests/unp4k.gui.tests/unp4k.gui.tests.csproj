@@ -25,6 +25,7 @@
     <Compile Include="..\unp4k.archive.tests\Fixtures.cs" Link="Shared\Fixtures.cs" />
     <Compile Include="..\unp4k.archive.tests\IvoBuilder.cs" Link="Shared\IvoBuilder.cs" />
     <Compile Include="..\unp4k.archive.tests\AudioBuilder.cs" Link="Shared\AudioBuilder.cs" />
+    <Compile Include="..\unp4k.archive.tests\FlashBuilder.cs" Link="Shared\FlashBuilder.cs" />
   </ItemGroup>
 
 </Project>

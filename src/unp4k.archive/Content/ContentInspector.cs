@@ -21,6 +21,9 @@ namespace unp4k.archive.Content
 
 		/// <summary>Wwise audio: .wem media and .bnk soundbanks</summary>
 		Audio,
+
+		/// <summary>Flash (.swf) and Scaleform (.gfx) user interfaces</summary>
+		Flash,
 	}
 
 	public static class ContentInspector
@@ -93,6 +96,7 @@ namespace unp4k.archive.Content
 			// Wwise media (RIFF/RIFX WAVE) and soundbanks (BKHD first)
 			if ((head.StartsWith("RIFF"u8) || head.StartsWith("RIFX"u8)) && head.Length >= 12 && head.Slice(8).StartsWith("WAVE"u8)) return ContentKind.Audio;
 			if (head.StartsWith("BKHD"u8)) return ContentKind.Audio;
+			if (FlashFile.IsFlash(head) && (name.EndsWith(".gfx", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".swf", StringComparison.OrdinalIgnoreCase))) return ContentKind.Flash;
 			if (head.StartsWith("#ivo"u8) && Models.IvoModel.IsModelFile(name)) return ContentKind.Model;
 			if (IsSplitDdsPart(name)) return ContentKind.Binary;
 

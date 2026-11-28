@@ -145,3 +145,24 @@ The preview shows the format, channels, rate and length, the waveform, and plays
 the system's player (afplay, PlaySound, paplay/aplay). It saves WAV (decoded) or Ogg (rebuilt,
 not re-encoded). A soundbank's embedded sounds can be picked one by one.
 
+## User interfaces (`.gfx`, `.swf`)
+
+276 Scaleform `.gfx` files (in-world screens and displays under `UI/EnvironmentalScreens`,
+kiosks, and font packs under `Localization`) and 331 Flash `.swf` files. Scaleform is Flash with
+its own signatures: `GFX` (uncompressed) or `CFX` (zlib from byte 8), next to Flash's `FWS`/`CWS`.
+After the header (frame rectangle in twips, frame rate as 8.8, frame count) come tags: a 16-bit
+`[code:10][length:6]` header, with a 32-bit length after it when the 6 bits are all set.
+
+Scaleform adds tags from 1000: `ExporterInfo` (1000), `DefineExternalImage` (1001; 16-bit id),
+`DefineExternalImage2` (1009; 32-bit id), `FontTextureInfo`, `DefineCompactedFont`,
+`DefineSubImage` and others. An external image is: id, bitmap format (16), target width and height
+(16 each), then two length-prefixed strings, the export name and the file name: a path relative
+to the `.gfx` without an extension, e.g. `../../../Textures/Themes/Comms/Theme_Comms`. The
+texture is the `.dds` at that path. Most screens draw their artwork from such textures; of 747
+external images in the game files, 654 are in `Data.p4k`.
+
+All 607 files read. The preview lists the tags, exported symbols, ActionScript classes, imports,
+frame labels, fonts (e.g. Noto Sans SC with 13,918 glyphs) and text fields, and shows each image:
+embedded bitmaps (lossless decoded, JPEG/PNG/GIF as stored; 745 in all) and the textures used.
+Export images saves them to a folder. Shapes and ActionScript are listed, not drawn or run.
+

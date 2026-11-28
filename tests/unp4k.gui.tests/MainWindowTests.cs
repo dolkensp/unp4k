@@ -524,6 +524,38 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void PreviewsScaleformWithItsImages()
+	{
+		var path = Path.Combine(this._directory, "Ui.p4k");
+		IvoBuilder.CubeArchive().Add("Data/Objects/test/screens/menu.gfx", FlashBuilder.Gfx("../textures/red_diff")).Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.AddressText = "Data/Objects/test/screens/menu.gfx";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Flash, "the Flash preview");
+
+			// The report, and both images: the embedded one first, then the external texture
+			Assert.Contains("Scaleform file (GFX, version 10)", viewModel.Preview.Text);
+			Assert.Contains("→ Data/Objects/test/textures/red_diff.dds", viewModel.Preview.Text);
+			Assert.Equal(2, viewModel.Preview.FlashImages.Count);
+			WaitFor(() => viewModel.Preview.FlashBitmap != null, "the embedded image");
+			Assert.Equal(2, viewModel.Preview.FlashBitmap!.PixelSize.Width);
+
+			viewModel.Preview.SelectedFlashImage = viewModel.Preview.FlashImages[1];
+			WaitFor(() => viewModel.Preview.FlashBitmap?.PixelSize.Width == 64, "the external texture");
+			Assert.Contains("red_diff.dds", viewModel.Preview.FlashImageNote);
+			Screenshot(window, "15-scaleform");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void PreviewsSoundsAndSoundbanks()
 	{
 		var path = Path.Combine(this._directory, "Sounds.p4k");
