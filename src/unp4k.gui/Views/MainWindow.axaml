@@ -8,7 +8,8 @@
         Title="{Binding Title}"
         Icon="/Assets/Icons/unp4k.ico"
         Width="1400" Height="860" MinWidth="760" MinHeight="420"
-        DragDrop.AllowDrop="True">
+        DragDrop.AllowDrop="True"
+        Background="{DynamicResource ContentBackground}">
 
   <!-- Menu: gestures are set in code (Cmd on macOS, Ctrl elsewhere); Open Recent is filled in code -->
   <NativeMenu.Menu>
@@ -49,7 +50,7 @@
               <NativeMenuItem Header="Wireframe" ToggleType="Radio" IsChecked="{Binding Preview.IsWireframe}" Command="{Binding Preview.SetViewModeCommand}" CommandParameter="Wireframe" />
             </NativeMenu>
           </NativeMenuItem>
-          <NativeMenuItem Header="Auto-Orbit" ToggleType="CheckBox" IsChecked="{Binding Preview.AutoOrbit}" Command="{Binding Preview.ToggleAutoOrbitCommand}" />
+          <NativeMenuItem Header="Auto-Orbit" ToggleType="CheckBox" IsChecked="{Binding Preview.PrefersAutoOrbit}" Command="{Binding Preview.TogglePrefersAutoOrbitCommand}" />
           <NativeMenuItem Header="Reset Camera" IsEnabled="{Binding Preview.IsModel}" Click="OnResetCameraMenu" />
           <NativeMenuItem Header="Include Default Loadout" ToggleType="CheckBox" IsChecked="{Binding Preview.IncludeLoadout}" Command="{Binding Preview.ToggleIncludeLoadoutCommand}"
                           ToolTip="Fit ships and vehicles with their default thrusters, seats, weapons and other parts, in the preview and in exports" />
@@ -179,16 +180,20 @@
       <!-- Status bar -->
       <Border DockPanel.Dock="Bottom" Padding="10,4" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource PaneBorder}"
               Background="{DynamicResource PaneBackground}">
-        <Grid ColumnDefinitions="*,Auto,Auto,Auto" ColumnSpacing="12">
+        <Grid ColumnDefinitions="*,Auto,Auto,Auto,Auto" ColumnSpacing="12">
           <TextBlock Grid.Column="0" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" FontSize="12"
                      ToolTip.Tip="{Binding StatusText}" />
           <TextBlock Grid.Column="1" Text="{Binding SelectionText}" VerticalAlignment="Center" FontSize="12" />
-          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsBusy}">
+          <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="8" IsVisible="{Binding BlendingText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+            <TextBlock Text="{Binding BlendingText}" VerticalAlignment="Center" FontSize="12" />
+            <ProgressBar Width="100" MinWidth="100" IsIndeterminate="True" VerticalAlignment="Center" />
+          </StackPanel>
+          <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="8" IsVisible="{Binding IsBusy}">
             <TextBlock Text="{Binding BusyText}" VerticalAlignment="Center" FontSize="12" MaxWidth="420" TextTrimming="CharacterEllipsis" />
             <ProgressBar Width="160" MinWidth="160" IsIndeterminate="{Binding BusyIsIndeterminate}" Value="{Binding BusyProgress}" VerticalAlignment="Center" />
             <Button Content="Cancel" Command="{Binding CancelBusyCommand}" Padding="8,1" FontSize="12" />
           </StackPanel>
-          <TextBlock Grid.Column="3" Text="{Binding MemoryText}" Classes="muted" VerticalAlignment="Center" FontSize="12" IsVisible="{Binding ShowMemory}" />
+          <TextBlock Grid.Column="4" Text="{Binding MemoryText}" Classes="muted" VerticalAlignment="Center" FontSize="12" IsVisible="{Binding ShowMemory}" />
         </Grid>
       </Border>
 

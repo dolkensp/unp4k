@@ -38,6 +38,7 @@
       <ResourceDictionary.ThemeDictionaries>
         <ResourceDictionary x:Key="Light">
           <SolidColorBrush x:Key="PaneBackground" Color="#F7F7F8" />
+          <SolidColorBrush x:Key="ContentBackground" Color="#FFFFFF" />
           <SolidColorBrush x:Key="PaneBorder" Color="#E1E1E4" />
           <SolidColorBrush x:Key="MutedText" Color="#6B6B73" />
           <SolidColorBrush x:Key="FolderIcon" Color="#D9A520" />
@@ -57,6 +58,7 @@
         </ResourceDictionary>
         <ResourceDictionary x:Key="Dark">
           <SolidColorBrush x:Key="PaneBackground" Color="#1F1F23" />
+          <SolidColorBrush x:Key="ContentBackground" Color="#17171A" />
           <SolidColorBrush x:Key="PaneBorder" Color="#33333A" />
           <SolidColorBrush x:Key="MutedText" Color="#9A9AA5" />
           <SolidColorBrush x:Key="FolderIcon" Color="#E8B93A" />

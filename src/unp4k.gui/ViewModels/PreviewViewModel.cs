@@ -144,7 +144,24 @@ public sealed partial class PreviewViewModel : ObservableObject
 	public void ToggleAutoOrbit()
 	{
 		this.AutoOrbit = !this.AutoOrbit;
+		this.PrefersAutoOrbit = this.AutoOrbit;
 		if (this._settings is { } settings) { settings.AutoOrbit = this.AutoOrbit; settings.Save(); }
+	}
+
+	/// <summary>
+	/// The Auto-Orbit preference (View menu), apart from whether the model shown is turning now
+	/// </summary>
+	[ObservableProperty] private Boolean _prefersAutoOrbit;
+
+	/// <summary>
+	/// The View menu's Auto-Orbit: the preference, applied to the model shown
+	/// </summary>
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void TogglePrefersAutoOrbit()
+	{
+		this.PrefersAutoOrbit = !this.PrefersAutoOrbit;
+		this.AutoOrbit = this.PrefersAutoOrbit;
+		if (this._settings is { } settings) { settings.AutoOrbit = this.PrefersAutoOrbit; settings.Save(); }
 	}
 
 	/// <summary>
@@ -211,6 +228,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		if (Enum.TryParse<unp4k.archive.Models.ModelViewMode>(settings.ViewMode, out var mode)) this.ViewMode = mode;
 		this.UseGpu = settings.PreferGpu;
 		this.AutoOrbit = settings.AutoOrbit;
+		this.PrefersAutoOrbit = settings.AutoOrbit;
 		this.IncludeLoadout = settings.IncludeLoadout;
 		this.IncludeInteriors = settings.IncludeInteriors;
 		this.AutoPlayAudio = settings.AutoPlayAudio;
@@ -924,6 +942,9 @@ public sealed partial class PreviewViewModel : ObservableObject
 		if (this.IsPlaying) this.PlayFrom(fraction);
 		else
 		{
+			// A play still being prepared starts from here instead (it is dropped; Play picks up the point)
+			this._playRequest++;
+			unp4k.gui.Views.AudioPlayer.Stop();
 			this._pausedAt = fraction;
 			this.PlayPosition = fraction;
 			this.UpdateAudioTime(fraction * this.AudioClip.Duration.TotalSeconds);

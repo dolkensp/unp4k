@@ -84,9 +84,21 @@ public sealed partial class ColumnWidths : ObservableObject
 	{
 		if (!this.NameIsAuto || listWidth <= 0) return;
 
-		var others = (this.ShowSize ? this.Size : 0) + (this.ShowType ? this.Type : 0)
-			+ (searchMode ? this.Location : (this.ShowPacked ? this.Packed : 0) + (this.ShowModified ? this.Modified : 0)) + 5 * 7 + 84;
-		this.Name = Math.Max(160, listWidth - others);
+		// Each column is its width plus a 7 px grip; then the list's padding and a vertical scrollbar
+		const Double Grip = 7;
+		var others = Grip
+			+ (this.ShowSize ? this.Size + Grip : 0) + (this.ShowType ? this.Type + Grip : 0)
+			+ (searchMode ? this.Location + Grip : (this.ShowPacked ? this.Packed + Grip : 0) + (this.ShowModified ? this.Modified + Grip : 0))
+			+ 8 + 18;
+		// Search results: the location gives way before the list has to scroll sideways
+		var room = listWidth - others;
+		if (searchMode && room < 200)
+		{
+			var give = Math.Min(this.Location - 120, 200 - room);
+			if (give > 0) { this.Location -= give; room += give; }
+		}
+
+		this.Name = Math.Max(160, room);
 	}
 
 	public void Load(AppSettings settings)

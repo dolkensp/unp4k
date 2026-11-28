@@ -158,6 +158,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	public VfsFolder? ViewRoot => (VfsFolder?)this.Overlay ?? this.Root;
 
+	/// <summary>
+	/// Shown in the status bar with a busy indicator while the database opens for blending
+	/// </summary>
+	[ObservableProperty] private String? _blendingText;
+
 	[RelayCommand]
 	private void ToggleBlendDatabase() => this.BlendDatabase = !this.BlendDatabase;
 
@@ -180,7 +185,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		if (this.BlendDatabase && this.DecodeContents && root is P4kFolder && root.FindFolder("Data") is { } data && data.FindFile("Game2.dcb") is { IsContainer: true } dcb)
 		{
 			// Its own wait: other busy tasks (opening a container, a path) must not cancel the blend
-			this.StatusText = "Opening the game database to blend it into Data…";
+			this.BlendingText = "Opening the game database to blend it into Data…";
 			try
 			{
 				var mount = dcb.MountAsync();
@@ -189,11 +194,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			}
 			catch (Exception ex) when (ex is not OperationCanceledException)
 			{
+				this.BlendingText = null;
 				this.Notify($"Could not open the game database to blend it in: {ex.Message}", isError: true);
+				this._blendDatabase = false;
+				this.OnPropertyChanged(nameof(this.BlendDatabase));
 				return;
 			}
 
-			if (this.Root != root) return;
+			this.BlendingText = null;
+
+			// Turned off (or another file opened) while the database opened
+			if (this.Root != root || !this.BlendDatabase || !this.DecodeContents) return;
 		}
 
 		var current = this.CurrentFolder;
@@ -278,7 +289,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		if (!File.Exists(path))
 		{
 			this.OpenError = $"{path} is no longer there";
-			this.Notify(this.OpenError, isError: true);
+			if (this.Root != null) this.Notify(this.OpenError, isError: true);
 			this.RecentFiles.Remove(path);
 			this.Settings?.RecentFiles.Remove(path);
 			this.Settings?.Save();
@@ -355,7 +366,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
 			this.OpenError = $"Could not open {Path.GetFileName(path)}: {ex.Message}";
-			this.Notify(this.OpenError, isError: true);
+
+			// The start page shows it; with an archive open, the notification bar does
+			if (this.Root != null) this.Notify(this.OpenError, isError: true);
+			else this.StatusText = this.OpenError;
 		}
 		catch (OperationCanceledException)
 		{
@@ -582,9 +596,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		if (place.Search != null)
 		{
 			// Straight back to the results, with the result that was selected
-			this._pendingSelection = place.Selected;
 			this.CurrentFolder = place.Folder;
+			this.AddressText = place.Folder.FullPath;
+			this.SyncTree(place.Folder);
 			this.SearchText = place.Search;
+			this._pendingSelection = place.Selected;
 		}
 		else
 		{
@@ -888,7 +904,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this.UpdateEmptyText();
 	}
 
-	private List<ItemViewModel> Filtered(List<ItemViewModel> top) => this.FilterText.Trim() is { Length: > 0 } filter
+	private List<ItemViewModel> Filtered(List<ItemViewModel> top) => !this.IsSearchMode && this.FilterText.Trim() is { Length: > 0 } filter
 		? top.Where(i => i.Name.Contains(filter, StringComparison.OrdinalIgnoreCase) || (i.Companions?.Any(c => c.Name.Contains(filter, StringComparison.OrdinalIgnoreCase)) ?? false)).ToList()
 		: top;
 
@@ -1055,6 +1071,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	private void ExitSearch()
 	{
 		this._search?.Cancel();
+		this._pendingSelection = null;
 		this.IsSearchMode = false;
 		this.IsSearching = false;
 		this.SearchBanner = null;

@@ -80,7 +80,7 @@
           <DataTemplate DataType="vm:ItemViewModel">
             <StackPanel Orientation="Horizontal" Height="26" Background="Transparent" ToolTip.Tip="{Binding Node.FullPath}" ToolTip.ShowDelay="700">
               <!-- Name: indented when nested under another file -->
-              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4" VerticalAlignment="Center"
+              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4" VerticalAlignment="Center" Margin="0,0,7,0"
                     Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Name}">
                 <!-- Expander for nested companion files (.cgfm, .dds.N, ...) -->
                 <Panel Width="20" Margin="{Binding NameIndent}">
@@ -97,10 +97,10 @@
                 <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
               </Grid>
               <TextBlock Text="{Binding Location}" IsVisible="{Binding ShowLocation}" Classes="muted cell" TextTrimming="LeadingCharacterEllipsis"
-                         Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Location}" Padding="0,0,7,0" />
+                         Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Location}" />
               <TextBlock Text="{Binding SizeText}" Classes="cell" TextAlignment="Right" IsVisible="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.ShowSize}"
-                         Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Size}" Padding="0,0,7,0" />
-              <TextBlock Text="{Binding PackedText}" Classes="muted cell" TextAlignment="Right" Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Packed}" Padding="0,0,7,0">
+                         Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Size}" />
+              <TextBlock Text="{Binding PackedText}" Classes="muted cell" TextAlignment="Right" Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Packed}">
                 <TextBlock.IsVisible>
                   <MultiBinding Converter="{x:Static BoolConverters.And}">
                     <Binding Path="!ShowLocation" />
@@ -109,8 +109,8 @@
                 </TextBlock.IsVisible>
               </TextBlock>
               <TextBlock Text="{Binding TypeText}" Classes="cell" TextTrimming="CharacterEllipsis" IsVisible="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.ShowType}"
-                         Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Type}" Padding="0,0,7,0" />
-              <TextBlock Text="{Binding ModifiedText}" Classes="cell" TextTrimming="CharacterEllipsis" Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Modified}" Padding="0,0,7,0">
+                         Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Type}" />
+              <TextBlock Text="{Binding ModifiedText}" Classes="cell" TextTrimming="CharacterEllipsis" Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Modified}">
                 <TextBlock.IsVisible>
                   <MultiBinding Converter="{x:Static BoolConverters.And}">
                     <Binding Path="!ShowLocation" />

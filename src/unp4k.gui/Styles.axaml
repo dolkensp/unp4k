@@ -19,9 +19,11 @@
   <Style Selector="TextBlock.muted">
     <Setter Property="Foreground" Value="{DynamicResource MutedText}" />
   </Style>
+  <!-- A file list cell: its column's width (padded like the header), then the width of a column grip -->
   <Style Selector="TextBlock.cell">
     <Setter Property="VerticalAlignment" Value="Center" />
-    <Setter Property="Margin" Value="8,0" />
+    <Setter Property="Margin" Value="0,0,7,0" />
+    <Setter Property="Padding" Value="8,0" />
     <Setter Property="FontSize" Value="13" />
   </Style>
   <Style Selector="Button.header">
@@ -191,5 +193,19 @@
   </Style>
   <Style Selector="TextBox.invalid">
     <Setter Property="BorderBrush" Value="{DynamicResource ErrorText}" />
+  </Style>
+  <!-- The file list is the only document: no tab strip above it -->
+  <Style Selector="DocumentControl /template/ DocumentTabStrip">
+    <Setter Property="IsVisible" Value="False" />
+  </Style>
+  <!-- "This folder": outlined when off (a grey fill read as disabled) -->
+  <Style Selector="ToggleButton.scope">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PaneBorder}" />
+    <Setter Property="BorderThickness" Value="1" />
+  </Style>
+  <Style Selector="ToggleButton.scope:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentButtonForeground}" />
   </Style>
 </Styles>
