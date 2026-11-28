@@ -131,7 +131,7 @@ public sealed class P4kArchiveTests : IDisposable
 	[Fact]
 	public void WorksWithoutZip64()
 	{
-		var path = this.Write(new P4kBuilder { Zip64 = false }.Add("a/b.txt", "hello").Add("c.txt", "world", P4kArchive.MethodDeflate));
+		var path = this.Write(new P4kBuilder { Cig = false, Zip64 = false }.Add("a/b.txt", "hello").Add("c.txt", "world", P4kArchive.MethodDeflate));
 
 		using var archive = P4kArchive.Open(path);
 		Assert.Equal(2, archive.Count);
@@ -153,14 +153,14 @@ public sealed class P4kArchiveTests : IDisposable
 		using var archive = P4kArchive.Open(path);
 		var root = archive.Root;
 
-		Assert.Equal(new[] { 0 }, root.FileIndexes);
+		Assert.Equal(new[] { 0 }, root.FileIndexes.ToArray());
 		var data = Assert.Single(root.Directories);
 		Assert.Equal("Data", data.Name);
 		Assert.Equal(new[] { "Empty", "Scripts", "Win", "Ünïcødé" }, data.Directories.Select(d => d.Name).OrderBy(n => n, StringComparer.Ordinal));
 
 		// Folders differing only by case are merged, like a Windows file system
 		var scripts = data.Directories.Single(d => d.Name == "Scripts");
-		Assert.Equal(3, scripts.FileIndexes.Length);
+		Assert.Equal(3, scripts.FileIndexes.Count);
 		Assert.Empty(data.Directories.Single(d => d.Name == "Empty").FileIndexes);
 		Assert.Single(data.Directories.Single(d => d.Name == "Win").FileIndexes);
 	}
@@ -337,6 +337,103 @@ public sealed class P4kArchiveTests : IDisposable
 		finally
 		{
 			VfsOpen.Close(root);
+		}
+	}
+
+	[Fact]
+	public void Crc32CMatchesTheStandardCheckValue()
+	{
+		// The CRC-32C check value for "123456789"
+		Assert.Equal(0xE3069283u, Crc32C.Compute("123456789"u8));
+		Assert.Equal(0u, Crc32C.Compute(ReadOnlySpan<Byte>.Empty));
+
+		// Incremental use gives the same result
+		var data = Sample(100_003, 11);
+		var running = Crc32C.Append(~0u, data.AsSpan(0, 50_001));
+		Assert.Equal(Crc32C.Compute(data), ~Crc32C.Append(running, data.AsSpan(50_001)));
+	}
+
+	[Fact]
+	public void ReadsCigLayoutAndSpanDecodes()
+	{
+		var data = Sample(70_000, 12);
+		var path = this.Write(new P4kBuilder()
+			.Add("Data/a.bin", data, P4kArchive.MethodZstd)
+			.Add("Data/b.bin", data, P4kArchive.MethodZstd, encrypt: true)
+			.Add("Data/c.bin", data));
+
+		using var archive = P4kArchive.Open(path);
+
+		for (var i = 0; i < archive.Count; i++)
+		{
+			var entry = archive.GetEntry(i);
+			Assert.True(entry.IsCigLayout);
+
+			// Data is 4096-aligned, right after the local header's page
+			Assert.Equal(0, archive.GetDataOffset(entry) % 4096);
+			Assert.Equal(entry.LocalHeaderOffset + 4096, archive.GetDataOffset(entry));
+
+			Assert.Equal(data, archive.ReadAllBytes(entry));
+			Assert.Equal(32, archive.GetStoredSha256(i).Length);
+			Assert.Equal(128, archive.GetSignature(i).Length);
+		}
+
+		Assert.True(archive.GetEntry(1).IsEncrypted);
+		Assert.False(archive.GetEntry(0).IsEncrypted);
+	}
+
+	[Fact]
+	public void VerifiesEntriesAndFindsDamage()
+	{
+		var data = Sample(50_000, 13);
+		var bytes = new P4kBuilder()
+			.Add("Data/zstd.bin", data, P4kArchive.MethodZstd)
+			.Add("Data/encrypted.bin", data, P4kArchive.MethodZstd, encrypt: true)
+			.Add("Data/stored.bin", data)
+			.Add("Data/other.bin", Sample(9_000, 14), P4kArchive.MethodZstd)
+			.ToArray();
+
+		var clean = Path.Combine(this._directory, "clean.p4k");
+		File.WriteAllBytes(clean, bytes);
+
+		using (var archive = P4kArchive.Open(clean))
+		{
+			var summary = archive.VerifyAll();
+			Assert.Equal(4, summary.Checked);
+			Assert.Empty(summary.Failures);
+		}
+
+		// Flip one byte of the stored data of entry 0: the stored hash catches it without decoding
+		Int64 dataOffset;
+		using (var archive = P4kArchive.Open(clean)) dataOffset = archive.GetDataOffset(archive.GetEntry(0));
+
+		var damaged = (Byte[])bytes.Clone();
+		damaged[dataOffset + 100] ^= 0xFF;
+		var damagedPath = Path.Combine(this._directory, "damaged.p4k");
+		File.WriteAllBytes(damagedPath, damaged);
+
+		using (var archive = P4kArchive.Open(damagedPath))
+		{
+			Assert.Equal(P4kVerifyStatus.StoredHashMismatch, archive.Verify(0).Status);
+			// Decoding fails or gives the wrong CRC when only content is checked
+			Assert.NotEqual(P4kVerifyStatus.Ok, archive.Verify(0, P4kVerifyChecks.Content).Status);
+			Assert.True(archive.Verify(1).IsOk);
+		}
+
+		// Break the local header's copy of the name of entry 2
+		Int64 localOffset;
+		using (var archive = P4kArchive.Open(clean)) localOffset = archive.GetEntry(2).LocalHeaderOffset;
+
+		var badHeader = (Byte[])bytes.Clone();
+		badHeader[localOffset + 30] ^= 0x20;
+		var badHeaderPath = Path.Combine(this._directory, "badheader.p4k");
+		File.WriteAllBytes(badHeaderPath, badHeader);
+
+		using (var archive = P4kArchive.Open(badHeaderPath))
+		{
+			var result = archive.Verify(2);
+			Assert.Equal(P4kVerifyStatus.BadLocalHeader, result.Status);
+			Assert.Equal(new[] { 2 }, archive.VerifyAll().Failures.Select(f => f.Index));
 		}
 	}
 

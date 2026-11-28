@@ -1,12 +1,10 @@
 using System;
-using System.Buffers;
+using System.Collections.Concurrent;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
-using System.IO.Compression;
-using System.Security.Cryptography;
+using System.Runtime.InteropServices;
 using System.Text;
-using System.Threading;
 
 namespace unp4k.archive
 {
@@ -23,11 +21,12 @@ namespace unp4k.archive
 	}
 
 	/// <summary>
-	/// Reads a Star Citizen .p4k (a zip64 archive with CryEngine AES encryption and zstd) straight
-	/// from a memory map. The index holds one central directory offset per entry (8 bytes); names,
-	/// sizes and flags are read from the mapped central directory when asked for.
+	/// Reads a Star Citizen .p4k (zip64 with Cloud Imperium extensions; see docs/p4k-format.md), or
+	/// any ordinary zip, straight from a memory map. The index keeps one 8-byte central directory
+	/// offset per entry; everything else is read from the mapped pages when asked for, and the
+	/// folder tree is built without allocating per entry.
 	/// </summary>
-	public sealed class P4kArchive : IDisposable
+	public sealed partial class P4kArchive : IDisposable
 	{
 		/// <summary>
 		/// Public CryEngine key used for p4k entry encryption
@@ -38,12 +37,9 @@ namespace unp4k.archive
 		public const UInt16 MethodDeflate = 8;
 		public const UInt16 MethodZstd = 100;
 
-		private const UInt32 LocalHeaderSignature = 0x04034B50;
-		private const UInt32 EncryptedLocalHeaderSignature = 0x14034B50;
-		private const UInt32 CentralHeaderSignature = 0x02014B50;
-		private const UInt32 EndOfCentralDirectorySignature = 0x06054B50;
-		private const UInt32 Zip64LocatorSignature = 0x07064B50;
-		private const UInt32 Zip64EndOfCentralDirectorySignature = 0x06064B50;
+		// Where the hash and signature sit within the Cloud Imperium central extra (from its layout)
+		private static readonly Int32 CigSignatureOffset = (Int32)Marshal.OffsetOf<CigCentralExtra>(nameof(CigCentralExtra.Signature));
+		private static readonly Int32 CigSha256Offset = (Int32)Marshal.OffsetOf<CigCentralExtra>(nameof(CigCentralExtra.Sha256));
 
 		private readonly Int64[] _centralOffsets;
 		private readonly Byte[] _key;
@@ -53,7 +49,7 @@ namespace unp4k.archive
 		/// File wrappers created so far, so each entry has one wrapper wherever it is reached from
 		/// (a folder listing or a search result) without building whole folders
 		/// </summary>
-		internal readonly System.Collections.Concurrent.ConcurrentDictionary<Int32, Vfs.P4kFile> Files = new();
+		internal readonly ConcurrentDictionary<Int32, Vfs.P4kFile> Files = new();
 
 		public MemoryRegion Region { get; }
 
@@ -61,8 +57,13 @@ namespace unp4k.archive
 		/// How contents are presented; shared with archives nested inside this one
 		/// </summary>
 		public VfsOptions Options { get; internal set; } = new();
+
 		public Int32 Count => this._centralOffsets.Length;
-		public P4kDirectory Root { get; }
+
+		/// <summary>
+		/// Start of the central directory; entry data must end before it
+		/// </summary>
+		public Int64 CentralDirectoryOffset { get; }
 
 		/// <summary>
 		/// Time taken to read the index and build the folder tree
@@ -73,8 +74,6 @@ namespace unp4k.archive
 		/// Of <see cref="LoadTime"/>, the time spent reading the central directory
 		/// </summary>
 		public TimeSpan IndexTime { get; }
-
-		private Dictionary<String, P4kDirectory> _directories = null!;
 
 		public static P4kArchive Open(String path, Byte[]? key = null)
 		{
@@ -107,22 +106,31 @@ namespace unp4k.archive
 			var (count, centralOffset, centralSize) = this.ReadEndOfCentralDirectory();
 
 			if (count > Array.MaxLength) throw new InvalidDataException($"Too many entries ({count})");
+			if (centralOffset < 0 || centralSize < 0 || centralOffset > region.Length - centralSize) throw new InvalidDataException("Central directory lies outside the file");
 
+			this.CentralDirectoryOffset = centralOffset;
 			this._centralOffsets = new Int64[count];
 
 			var offset = centralOffset;
 			var end = centralOffset + centralSize;
 
+			var headerSize = Zip.SizeOf<CentralDirectoryHeader>();
+
 			for (var i = 0; i < count; i++)
 			{
-				if (offset + 46 > end || region.UInt32(offset) != CentralHeaderSignature) throw new InvalidDataException($"Bad central directory entry {i} at 0x{offset:X}");
+				if (offset + headerSize > end) throw new InvalidDataException($"Central directory entry {i} runs past the directory");
+
+				var header = Zip.Read<CentralDirectoryHeader>(region.Span(offset, headerSize));
+				if (header.Signature != ZipSignatures.CentralHeader) throw new InvalidDataException($"Bad central directory entry {i} at 0x{offset:X}");
 
 				this._centralOffsets[i] = offset;
-				offset += 46 + region.UInt16(offset + 28) + region.UInt16(offset + 30) + region.UInt16(offset + 32);
+				offset += header.RecordLength;
+
+				if (offset > end) throw new InvalidDataException($"Central directory entry {i} runs past the directory");
 			}
 
 			this.IndexTime = stopwatch.Elapsed;
-			this.Root = this.BuildTree();
+			this._directories = new DirectoryTable(this);
 			this.LoadTime = stopwatch.Elapsed;
 		}
 
@@ -137,36 +145,43 @@ namespace unp4k.archive
 		private (Int64 count, Int64 offset, Int64 size) ReadEndOfCentralDirectory()
 		{
 			var region = this.Region;
+			var endSize = Zip.SizeOf<EndOfCentralDirectory>();
 
-			// The end record is 22 bytes plus a comment of up to 64 KB
-			var minimum = Math.Max(0, region.Length - 22 - UInt16.MaxValue);
-			var eocd = -1L;
+			// The end record is followed by a comment of up to 64 KB; search backwards for it
+			var minimum = Math.Max(0, region.Length - endSize - UInt16.MaxValue);
+			var position = -1L;
 
-			for (var position = region.Length - 22; position >= minimum; position--)
+			for (var candidate = region.Length - endSize; candidate >= minimum; candidate--)
 			{
-				if (region.UInt32(position) == EndOfCentralDirectorySignature)
+				if (region.UInt32(candidate) == ZipSignatures.EndOfCentralDirectory)
 				{
-					eocd = position;
+					position = candidate;
 					break;
 				}
 			}
 
-			if (eocd < 0) throw new InvalidDataException("Not a zip/p4k archive (no end of central directory)");
+			if (position < 0) throw new InvalidDataException("Not a zip/p4k archive (no end of central directory)");
 
-			Int64 count = region.UInt16(eocd + 10);
-			Int64 size = region.UInt32(eocd + 12);
-			Int64 offset = region.UInt32(eocd + 16);
+			var end = Zip.Read<EndOfCentralDirectory>(region.Span(position, endSize));
+			Int64 count = end.EntriesTotal, size = end.CentralDirectorySize, offset = end.CentralDirectoryOffset;
 
 			// Zip64: a locator sits immediately before the end record
-			if (eocd >= 20 && region.UInt32(eocd - 20) == Zip64LocatorSignature)
+			var locatorSize = Zip.SizeOf<Zip64Locator>();
+
+			if (position >= locatorSize && region.UInt32(position - locatorSize) == ZipSignatures.Zip64Locator)
 			{
-				var zip64 = (Int64)region.UInt64(eocd - 20 + 8);
+				var locator = Zip.Read<Zip64Locator>(region.Span(position - locatorSize, locatorSize));
+				var zip64Offset = (Int64)locator.Zip64EndOffset;
+				var zip64Size = Zip.SizeOf<Zip64EndOfCentralDirectory>();
 
-				if (region.UInt32(zip64) != Zip64EndOfCentralDirectorySignature) throw new InvalidDataException("Bad zip64 end of central directory");
+				if (zip64Offset < 0 || zip64Offset > region.Length - zip64Size) throw new InvalidDataException("Bad zip64 end of central directory");
 
-				count = (Int64)region.UInt64(zip64 + 32);
-				size = (Int64)region.UInt64(zip64 + 40);
-				offset = (Int64)region.UInt64(zip64 + 48);
+				var zip64 = Zip.Read<Zip64EndOfCentralDirectory>(region.Span(zip64Offset, zip64Size));
+				if (zip64.Signature != ZipSignatures.Zip64EndOfCentralDirectory) throw new InvalidDataException("Bad zip64 end of central directory");
+
+				count = (Int64)zip64.EntriesTotal;
+				size = (Int64)zip64.CentralDirectorySize;
+				offset = (Int64)zip64.CentralDirectoryOffset;
 			}
 
 			return (count, offset, size);
@@ -174,53 +189,86 @@ namespace unp4k.archive
 
 		#region Entries
 
+		private CentralDirectoryHeader GetCentralHeader(Int32 index) => Zip.Read<CentralDirectoryHeader>(this.Region.Span(this._centralOffsets[index], Zip.SizeOf<CentralDirectoryHeader>()));
+
 		public ReadOnlySpan<Byte> GetNameBytes(Int32 index)
 		{
 			var central = this._centralOffsets[index];
-			return this.Region.Span(central + 46, this.Region.UInt16(central + 28));
+			var header = this.GetCentralHeader(index);
+			return this.Region.Span(central + Zip.SizeOf<CentralDirectoryHeader>(), header.NameLength);
 		}
 
 		public String GetName(Int32 index) => Encoding.UTF8.GetString(this.GetNameBytes(index));
 
+		private ReadOnlySpan<Byte> GetCentralExtra(Int32 index, Int32 nameLength, Int32 extraLength) =>
+			this.Region.Span(this._centralOffsets[index] + Zip.SizeOf<CentralDirectoryHeader>() + nameLength, extraLength);
+
 		/// <summary>
-		/// Reads an entry's details from the central directory
+		/// Reads an entry's details from the central directory (no allocation)
 		/// </summary>
 		public P4kEntry GetEntry(Int32 index)
 		{
-			var region = this.Region;
-			var central = this._centralOffsets[index];
+			var header = this.GetCentralHeader(index);
+			var extra = this.GetCentralExtra(index, header.NameLength, header.ExtraLength);
 
-			var method = region.UInt16(central + 10);
-			var dosTime = region.UInt16(central + 12);
-			var dosDate = region.UInt16(central + 14);
-			var crc = region.UInt32(central + 16);
-			Int64 compressedSize = region.UInt32(central + 20);
-			Int64 size = region.UInt32(central + 24);
-			var nameLength = region.UInt16(central + 28);
-			var extraLength = region.UInt16(central + 30);
-			Int64 localOffset = region.UInt32(central + 42);
+			Int64 size = header.Size, compressedSize = header.CompressedSize, localOffset = header.LocalHeaderOffset;
+			Boolean encrypted = false, cig = false;
 
-			var extra = region.Span(central + 46 + nameLength, extraLength);
+			if (extra.Length == Zip.SizeOf<CigCentralExtra>())
+			{
+				var cigExtra = Zip.Read<CigCentralExtra>(extra);
 
-			ReadZip64Extra(extra, ref size, ref compressedSize, ref localOffset);
+				if (cigExtra.IsValid)
+				{
+					// Cloud Imperium always writes every zip64 field
+					size = (Int64)cigExtra.Zip64.Size;
+					compressedSize = (Int64)cigExtra.Zip64.CompressedSize;
+					localOffset = (Int64)cigExtra.Zip64.LocalHeaderOffset;
+					encrypted = cigExtra.Encryption != 0;
+					cig = true;
+				}
+			}
 
-			// CryEngine marks encrypted entries in its own extra data block
-			var encrypted = extra.Length > 168 && extra[168] != 0;
+			if (!cig) ReadZip64Extra(extra, ref size, ref compressedSize, ref localOffset);
 
-			return new P4kEntry(index, method, encrypted, size, compressedSize, localOffset, crc, DosToDateTime(dosDate, dosTime));
+			return new P4kEntry(index, header.Method, encrypted, size, compressedSize, localOffset, header.Crc, DosToDateTime(header.ModifiedDate, header.ModifiedTime), header.NameLength, cig);
 		}
+
+		/// <summary>
+		/// A block of the Cloud Imperium central extra, or empty for ordinary zips
+		/// </summary>
+		private ReadOnlySpan<Byte> GetCigBlock(Int32 index, Int32 offset, Int32 length)
+		{
+			var header = this.GetCentralHeader(index);
+			var extra = this.GetCentralExtra(index, header.NameLength, header.ExtraLength);
+
+			if (extra.Length != Zip.SizeOf<CigCentralExtra>() || !Zip.Read<CigCentralExtra>(extra).IsValid) return ReadOnlySpan<Byte>.Empty;
+
+			return extra.Slice(offset, length);
+		}
+
+		/// <summary>
+		/// The SHA-256 of an entry's stored bytes, from a Cloud Imperium archive (empty otherwise)
+		/// </summary>
+		public ReadOnlySpan<Byte> GetStoredSha256(Int32 index) => this.GetCigBlock(index, CigSha256Offset, 32);
+
+		/// <summary>
+		/// The 128-byte block (0x5000) that is most likely a signature; empty for ordinary zips
+		/// </summary>
+		public ReadOnlySpan<Byte> GetSignature(Int32 index) => this.GetCigBlock(index, CigSignatureOffset, 128);
 
 		private static void ReadZip64Extra(ReadOnlySpan<Byte> extra, ref Int64 size, ref Int64 compressedSize, ref Int64 localOffset)
 		{
 			var position = 0;
 
-			while (position + 4 <= extra.Length)
-			{
-				var id = BitConverter.ToUInt16(extra.Slice(position, 2));
-				var length = BitConverter.ToUInt16(extra.Slice(position + 2, 2));
-				var data = extra.Slice(position + 4, Math.Min(length, extra.Length - position - 4));
+			var blockHeaderSize = Zip.SizeOf<ExtraBlockHeader>();
 
-				if (id == 0x0001)
+			while (position + blockHeaderSize <= extra.Length)
+			{
+				var block = Zip.Read<ExtraBlockHeader>(extra.Slice(position));
+				var data = extra.Slice(position + blockHeaderSize, Math.Min(block.Length, extra.Length - position - blockHeaderSize));
+
+				if (block.Id == ExtraBlockIds.Zip64)
 				{
 					// Only the fields that overflowed are present, in this order
 					var field = 0;
@@ -230,256 +278,52 @@ namespace unp4k.archive
 					return;
 				}
 
-				position += 4 + length;
+				position += blockHeaderSize + block.Length;
 			}
 		}
 
 		private static DateTime? DosToDateTime(UInt16 date, UInt16 time)
 		{
-			try
-			{
-				return new DateTime(1980 + (date >> 9), Math.Max(1, (date >> 5) & 0x0F), Math.Max(1, date & 0x1F), (time >> 11) & 0x1F, (time >> 5) & 0x3F, (time & 0x1F) * 2, DateTimeKind.Local);
-			}
-			catch (ArgumentOutOfRangeException)
-			{
-				return null;
-			}
+			Int32 year = 1980 + (date >> 9), month = (date >> 5) & 0x0F, day = date & 0x1F;
+			Int32 hour = (time >> 11) & 0x1F, minute = (time >> 5) & 0x3F, second = (time & 0x1F) * 2;
+
+			if (month < 1 || month > 12 || day < 1 || day > DateTime.DaysInMonth(year, month) || hour > 23 || minute > 59 || second > 59) return null;
+
+			return new DateTime(year, month, day, hour, minute, second, DateTimeKind.Local);
 		}
 
 		/// <summary>
-		/// Offset of the entry's (possibly encrypted and compressed) data in the region
+		/// Offset of the entry's stored (possibly encrypted and compressed) data. For Cloud Imperium
+		/// archives it is computed (data is 4096-aligned after the local header); other zips read the
+		/// local header.
 		/// </summary>
 		public Int64 GetDataOffset(in P4kEntry entry)
 		{
-			var region = this.Region;
-			var local = entry.LocalHeaderOffset;
-			var signature = region.UInt32(local);
+			if (entry.IsCigLayout) return AlignUp(entry.LocalHeaderOffset + Zip.SizeOf<LocalFileHeader>() + entry.NameLength + Zip.CigMinimumLocalExtra, Zip.CigAlignment);
 
-			if (signature != LocalHeaderSignature && signature != EncryptedLocalHeaderSignature) throw new InvalidDataException($"Bad local header for entry {entry.Index} at 0x{local:X}");
-
-			return local + 30 + region.UInt16(local + 26) + region.UInt16(local + 28);
+			return this.ReadLocalDataOffset(entry);
 		}
 
-		/// <summary>
-		/// Opens an entry's decoded contents. A stored, unencrypted entry is a zero-copy view of the
-		/// map and is seekable; other entries decompress as they are read.
-		/// </summary>
-		public Stream Open(Int32 index) => this.Open(this.GetEntry(index));
-
-		public Stream Open(in P4kEntry entry)
+		private Int64 ReadLocalDataOffset(in P4kEntry entry)
 		{
-			var stream = this.Region.OpenStream(this.GetDataOffset(entry), entry.CompressedSize);
-
-			if (entry.IsEncrypted) stream = this.Decrypt(stream, entry.CompressedSize);
-
-			switch (entry.Method)
-			{
-				case MethodStored:
-					return stream;
-
-				case MethodDeflate:
-					return new DeflateStream(stream, CompressionMode.Decompress);
-
-				case MethodZstd:
-					// Some entries are marked zstd but are stored as-is; check the frame magic
-					Span<Byte> magic = stackalloc Byte[4];
-					var read = stream.Read(magic);
-					stream.Position = 0;
-
-					if (read == 4 && magic[0] == 0x28 && magic[1] == 0xB5 && magic[2] == 0x2F && magic[3] == 0xFD) return new ZstdSharp.DecompressionStream(stream);
-
-					return stream;
-
-				default:
-					stream.Dispose();
-					throw new NotSupportedException($"Compression method {entry.Method} is not supported");
-			}
+			var local = this.ReadLocalHeader(entry);
+			return entry.LocalHeaderOffset + Zip.SizeOf<LocalFileHeader>() + local.NameLength + local.ExtraLength;
 		}
 
-		private Stream Decrypt(Stream encrypted, Int64 length)
+		private LocalFileHeader ReadLocalHeader(in P4kEntry entry)
 		{
-			if (length > Int32.MaxValue) throw new NotSupportedException("Encrypted entries over 2 GB are not supported");
+			var size = Zip.SizeOf<LocalFileHeader>();
+			var offset = entry.LocalHeaderOffset;
 
-			var cipherText = new Byte[length];
-			encrypted.ReadExactly(cipherText);
-			encrypted.Dispose();
+			if (offset < 0 || offset > this.Region.Length - size) throw new InvalidDataException($"Local header for entry {entry.Index} lies outside the file");
 
-			using var aes = Aes.Create();
-			aes.Key = this._key;
+			var header = Zip.Read<LocalFileHeader>(this.Region.Span(offset, size));
+			if (header.Signature != ZipSignatures.LocalHeader && header.Signature != ZipSignatures.EncryptedLocalHeader) throw new InvalidDataException($"Bad local header for entry {entry.Index} at 0x{offset:X}");
 
-			var plainText = aes.DecryptCbc(cipherText, new Byte[16], PaddingMode.None);
-
-			// Encrypted entries are padded with NULs; trim them as CryEngine does
-			var end = plainText.Length;
-			while (end > 0 && plainText[end - 1] == 0) end--;
-
-			return new MemoryStream(plainText, 0, end, writable: false);
+			return header;
 		}
 
-		/// <summary>
-		/// Gives a region holding an entry's decoded contents: a zero-copy slice for a stored,
-		/// unencrypted entry, otherwise the entry decompressed to a mapped temporary file that is
-		/// deleted when the archive is disposed.
-		/// </summary>
-		public MemoryRegion OpenRegion(Int32 index, CancellationToken cancellationToken = default)
-		{
-			var entry = this.GetEntry(index);
-
-			if (entry.Method == MethodStored && !entry.IsEncrypted) return this.Region.Slice(this.GetDataOffset(entry), entry.Size);
-
-			var region = TempFileRegion.Create(this.Open(entry), cancellationToken);
-			this.Own(region);
-			return region;
-		}
-
-		#endregion
-
-		#region Folder tree
-
-		private P4kDirectory BuildTree()
-		{
-			var root = new P4kDirectory(String.Empty, null);
-			var directories = this._directories = new Dictionary<String, P4kDirectory>(StringComparer.OrdinalIgnoreCase) { [String.Empty] = root };
-			var files = new Dictionary<P4kDirectory, List<Int32>>();
-
-			// Entries are mostly grouped by folder, so remember the last folder and skip the lookup
-			// (and the string it needs) while the folder part of the name is unchanged
-			var lastFolder = Array.Empty<Byte>();
-			var lastDirectory = root;
-
-			for (var index = 0; index < this.Count; index++)
-			{
-				var name = this.GetNameBytes(index);
-				var separator = name.LastIndexOfAny((Byte)'/', (Byte)'\\');
-				var folder = separator < 0 ? ReadOnlySpan<Byte>.Empty : name.Slice(0, separator);
-
-				P4kDirectory directory;
-
-				if (folder.SequenceEqual(lastFolder))
-				{
-					directory = lastDirectory;
-				}
-				else
-				{
-					directory = GetDirectory(directories, NormalisePath(folder));
-					lastFolder = folder.ToArray();
-					lastDirectory = directory;
-				}
-
-				// Names ending in a separator are folder entries
-				if (separator == name.Length - 1) continue;
-
-				if (!files.TryGetValue(directory, out var list)) files[directory] = list = new List<Int32>();
-				list.Add(index);
-			}
-
-			foreach (var (directory, list) in files) directory.FileIndexes = list.ToArray();
-
-			return root;
-		}
-
-		/// <summary>
-		/// The directory at a '/' or '\\' separated path (case-insensitive), or null
-		/// </summary>
-		public P4kDirectory? FindDirectory(String path)
-		{
-			path = path.Replace('\\', '/').Trim('/');
-			return this._directories.TryGetValue(path, out var directory) ? directory : null;
-		}
-
-		/// <summary>
-		/// The directory holding an entry
-		/// </summary>
-		public P4kDirectory GetDirectory(Int32 index)
-		{
-			var name = this.GetNameBytes(index);
-			var separator = name.LastIndexOfAny((Byte)'/', (Byte)'\\');
-			return this._directories[separator < 0 ? String.Empty : NormalisePath(name.Slice(0, separator))];
-		}
-
-		private static String NormalisePath(ReadOnlySpan<Byte> path)
-		{
-			var text = Encoding.UTF8.GetString(path);
-			return text.IndexOf('\\') >= 0 ? text.Replace('\\', '/') : text;
-		}
-
-		private static P4kDirectory GetDirectory(Dictionary<String, P4kDirectory> directories, String path)
-		{
-			if (directories.TryGetValue(path, out var directory)) return directory;
-
-			var separator = path.LastIndexOf('/');
-			var parent = GetDirectory(directories, separator < 0 ? String.Empty : path.Substring(0, separator));
-
-			directory = new P4kDirectory(path.Substring(separator + 1), parent);
-			parent.ChildList.Add(directory);
-			directories[path] = directory;
-
-			return directory;
-		}
-
-		#endregion
-
-		#region Search
-
-		/// <summary>
-		/// Finds entries whose path contains <paramref name="query"/> (ASCII case-insensitive),
-		/// scanning names directly in the mapped central directory.
-		/// </summary>
-		public IEnumerable<Int32> Search(String query, CancellationToken cancellationToken = default)
-		{
-			var needle = Encoding.UTF8.GetBytes(query.Replace('\\', '/'));
-			if (needle.Length == 0) yield break;
-
-			for (var index = 0; index < this.Count; index++)
-			{
-				if ((index & 0x3FFF) == 0) cancellationToken.ThrowIfCancellationRequested();
-
-				if (ContainsIgnoreCase(this.GetNameBytes(index), needle)) yield return index;
-			}
-		}
-
-		internal static Boolean ContainsIgnoreCase(ReadOnlySpan<Byte> haystack, ReadOnlySpan<Byte> needle)
-		{
-			var first = needle[0];
-			var start = 0;
-
-			while (start <= haystack.Length - needle.Length)
-			{
-				// Vectorised jump to the next byte that could start a match
-				var remaining = haystack.Slice(start, haystack.Length - needle.Length - start + 1);
-				var found = first == '/'
-					? remaining.IndexOfAny((Byte)'/', (Byte)'\\')
-					: remaining.IndexOfAny(Lower(first), Upper(first));
-
-				if (found < 0) return false;
-
-				start += found;
-
-				if (MatchesAt(haystack.Slice(start, needle.Length), needle)) return true;
-
-				start++;
-			}
-
-			return false;
-		}
-
-		private static Boolean MatchesAt(ReadOnlySpan<Byte> candidate, ReadOnlySpan<Byte> needle)
-		{
-			for (var i = 1; i < needle.Length; i++)
-			{
-				var h = candidate[i];
-				var n = needle[i];
-
-				if (h == n || Lower(h) == Lower(n) || (n == '/' && h == '\\')) continue;
-
-				return false;
-			}
-
-			return true;
-		}
-
-		private static Byte Lower(Byte b) => b >= 'A' && b <= 'Z' ? (Byte)(b + 32) : b;
-		private static Byte Upper(Byte b) => b >= 'a' && b <= 'z' ? (Byte)(b - 32) : b;
+		private static Int64 AlignUp(Int64 value, Int64 alignment) => (value + alignment - 1) / alignment * alignment;
 
 		#endregion
 
@@ -494,7 +338,9 @@ namespace unp4k.archive
 		}
 	}
 
-	public readonly record struct P4kEntry(Int32 Index, UInt16 Method, Boolean IsEncrypted, Int64 Size, Int64 CompressedSize, Int64 LocalHeaderOffset, UInt32 Crc32, DateTime? Modified)
+	/// <param name="NameLength">Length in bytes of the entry's name</param>
+	/// <param name="IsCigLayout">The entry has Cloud Imperium's extra data (SHA-256, signature, aligned data)</param>
+	public readonly record struct P4kEntry(Int32 Index, UInt16 Method, Boolean IsEncrypted, Int64 Size, Int64 CompressedSize, Int64 LocalHeaderOffset, UInt32 Crc32, DateTime? Modified, Int32 NameLength = 0, Boolean IsCigLayout = false)
 	{
 		public String MethodName => this.Method switch
 		{
@@ -503,28 +349,5 @@ namespace unp4k.archive
 			P4kArchive.MethodZstd => "Zstd",
 			_ => $"Method {this.Method}",
 		};
-	}
-
-	public sealed class P4kDirectory
-	{
-		internal readonly List<P4kDirectory> ChildList = new();
-
-		public String Name { get; }
-		public P4kDirectory? Parent { get; }
-		public IReadOnlyList<P4kDirectory> Directories => this.ChildList;
-		public Int32[] FileIndexes { get; internal set; } = Array.Empty<Int32>();
-
-		/// <summary>
-		/// Cached wrapper used by the virtual file system
-		/// </summary>
-		internal Object? Tag { get; set; }
-
-		internal P4kDirectory(String name, P4kDirectory? parent)
-		{
-			this.Name = name;
-			this.Parent = parent;
-		}
-
-		public override String ToString() => this.Name;
 	}
 }

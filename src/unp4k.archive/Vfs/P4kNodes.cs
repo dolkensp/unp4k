@@ -47,7 +47,7 @@ namespace unp4k.archive.Vfs
 		public Boolean HasBuiltFiles => this._files != null;
 
 		public override Boolean HasFolders => this.Directory.Directories.Count > 0;
-		public override Int32 FileCount => this.Directory.FileIndexes.Length;
+		public override Int32 FileCount => this.Directory.FileIndexes.Count;
 
 		public override IReadOnlyList<VfsFolder> Folders => this._folders ??= this.Directory.Directories
 			.Select(d => (VfsFolder)(d.Tag as P4kFolder ?? (P4kFolder)(d.Tag = new P4kFolder(this.Archive, d, d.Name, this))))
