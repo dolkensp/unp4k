@@ -15,6 +15,15 @@ namespace unp4k.archive.Models
 	public readonly record struct IvoSubmesh(Int32 MaterialIndex, Int32 FirstIndex, Int32 IndexCount, Int32 FirstVertex, Int32 VertexCount, Int32 Node = 0);
 
 	/// <summary>
+	/// A node of a model: a part (its submeshes name it), a helper or a hardpoint that items attach to
+	/// </summary>
+	/// <param name="Name">The node's name ("wing_left", "hardpoint_thruster_main"); empty if the model has no names</param>
+	/// <param name="Parent">Index of the parent node, -1 for the root</param>
+	/// <param name="World">Where the node is in the model (row-vector matrix: <c>Vector3.Transform(p, World)</c>)</param>
+	/// <param name="Local">Where the node is relative to its parent</param>
+	public readonly record struct IvoNode(String Name, Int32 Parent, Matrix4x4 World, Matrix4x4 Local);
+
+	/// <summary>
 	/// Geometry from a Star Citizen "#ivo" model (.cgf/.cga/.skin/.chr with its .cgfm/.cgam/.skinm
 	/// companion holding the mesh). Reverse-engineered; see docs/ivo-format.md.
 	/// </summary>
@@ -36,9 +45,13 @@ namespace unp4k.archive.Models
 		private const UInt32 StreamBoneWeights8 = 0x6ECA3708;
 
 		// Node chunk: 32-byte header (+ 32 bytes padding), then 208 bytes per node; the first field of a
-		// node is the 3×4 matrix that places its geometry in the model
+		// node is the 3×4 matrix that places its geometry in the model, the second the same relative
+		// to the parent, whose index is at +116. After the nodes: two tables of UInt16 (as many as the
+		// header's counts at +12 and +16), then the node names in node order, each ending in a NUL.
 		private const Int32 NodeTableOffset = 64;
 		private const Int32 NodeSize = 208;
+		private const Int32 NodeLocalOffset = 48;
+		private const Int32 NodeParentOffset = 116;
 
 		/// <summary>
 		/// Offset of the submesh table within the mesh chunk (version 0x900)
@@ -70,6 +83,25 @@ namespace unp4k.archive.Models
 		/// </summary>
 		public String? MaterialPath { get; }
 
+		/// <summary>
+		/// The model's nodes (parts, helpers, hardpoints), in file order; submeshes refer to them by index.
+		/// Empty for models without a node chunk.
+		/// </summary>
+		public IReadOnlyList<IvoNode> Nodes { get; internal init; } = Array.Empty<IvoNode>();
+
+		/// <summary>
+		/// The node of that name (case-insensitive), or null
+		/// </summary>
+		public IvoNode? FindNode(String name)
+		{
+			foreach (var node in this.Nodes)
+			{
+				if (node.Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return node;
+			}
+
+			return null;
+		}
+
 		internal IvoModel(Vector3[] positions, Vector2[] uvs, UInt32[] colors, Int32[] indices, IvoSubmesh[] submeshes, Vector3 min, Vector3 max, String? materialPath)
 		{
 			this.Positions = positions;
@@ -88,7 +120,7 @@ namespace unp4k.archive.Models
 		public IvoModel WithPositions(Vector3[] positions) =>
 			new(positions, this.Uvs, this.Colors, this.Indices, this.Submeshes, this.BoundsMin, this.BoundsMax, this.MaterialPath)
 			{
-				SkinBones = this.SkinBones, SkinWeights = this.SkinWeights, SkinInfluences = this.SkinInfluences,
+				SkinBones = this.SkinBones, SkinWeights = this.SkinWeights, SkinInfluences = this.SkinInfluences, Nodes = this.Nodes,
 			};
 
 		private readonly record struct Chunk(UInt32 Type, UInt32 Version, Int32 Offset, Int32 Length);
@@ -137,7 +169,7 @@ namespace unp4k.archive.Models
 		public static IvoModel Read(ReadOnlySpan<Byte> modelFile, ReadOnlySpan<Byte> meshFile)
 		{
 			String? materialPath = null;
-			Matrix4x4[]? nodes = null;
+			IvoNode[]? nodes = null;
 
 			foreach (var chunk in ReadChunks(modelFile))
 			{
@@ -149,7 +181,7 @@ namespace unp4k.archive.Models
 				}
 				else if (chunk.Type == ChunkNodes && nodes == null)
 				{
-					nodes = ReadNodes(modelFile.Slice(chunk.Offset, chunk.Length));
+					nodes = ReadNodeChunk(modelFile.Slice(chunk.Offset, chunk.Length));
 				}
 			}
 
@@ -162,29 +194,76 @@ namespace unp4k.archive.Models
 		}
 
 		/// <summary>
-		/// Each node's placement: the 3×4 row-major matrix at the start of the node (rotation, then
-		/// translation in the fourth column), as a System.Numerics row-vector matrix
+		/// The nodes of a model file (.cga/.cgf etc.), for models that have no mesh of their own (a
+		/// missile rack's attachment points, for example); empty if it has none
 		/// </summary>
-		private static Matrix4x4[]? ReadNodes(ReadOnlySpan<Byte> chunk)
+		public static IReadOnlyList<IvoNode> ReadNodes(ReadOnlySpan<Byte> modelFile)
+		{
+			foreach (var chunk in ReadChunks(modelFile))
+			{
+				if (chunk.Type == ChunkNodes) return (IReadOnlyList<IvoNode>?)ReadNodeChunk(modelFile.Slice(chunk.Offset, chunk.Length)) ?? Array.Empty<IvoNode>();
+			}
+
+			return Array.Empty<IvoNode>();
+		}
+
+		/// <summary>
+		/// Each node's placement (the 3×4 row-major matrices: rotation, then translation in the fourth
+		/// column, as System.Numerics row-vector matrices), parent and name
+		/// </summary>
+		private static IvoNode[]? ReadNodeChunk(ReadOnlySpan<Byte> chunk)
 		{
 			if (chunk.Length < NodeTableOffset) return null;
 
 			var count = I(chunk, 4);
 			if (count <= 0 || NodeTableOffset + (Int64)count * NodeSize > chunk.Length) return null;
 
-			var nodes = new Matrix4x4[count];
+			var names = ReadNodeNames(chunk, count);
+			var nodes = new IvoNode[count];
 
 			for (var n = 0; n < count; n++)
 			{
 				var m = chunk.Slice(NodeTableOffset + n * NodeSize);
-				nodes[n] = new Matrix4x4(
-					F(m, 0), F(m, 16), F(m, 32), 0,
-					F(m, 4), F(m, 20), F(m, 36), 0,
-					F(m, 8), F(m, 24), F(m, 40), 0,
-					F(m, 12), F(m, 28), F(m, 44), 1);
+				var parent = BinaryPrimitives.ReadUInt16LittleEndian(m.Slice(NodeParentOffset));
+				nodes[n] = new IvoNode(names?[n] ?? String.Empty, parent == 0xFFFF || parent >= count ? -1 : parent, Matrix(m), Matrix(m.Slice(NodeLocalOffset)));
 			}
 
 			return nodes;
+		}
+
+		private static Matrix4x4 Matrix(ReadOnlySpan<Byte> m) => new(
+			F(m, 0), F(m, 16), F(m, 32), 0,
+			F(m, 4), F(m, 20), F(m, 36), 0,
+			F(m, 8), F(m, 24), F(m, 40), 0,
+			F(m, 12), F(m, 28), F(m, 44), 1);
+
+		/// <summary>
+		/// The node names: one NUL-terminated string per node, after the nodes and two UInt16 tables
+		/// (null if they are not where expected or not text)
+		/// </summary>
+		private static String[]? ReadNodeNames(ReadOnlySpan<Byte> chunk, Int32 count)
+		{
+			var start = NodeTableOffset + (Int64)count * NodeSize + 2L * ((Int64)(UInt32)I(chunk, 12) + (UInt32)I(chunk, 16));
+			if (start >= chunk.Length) return null;
+
+			var text = chunk.Slice((Int32)start);
+			var names = new String[count];
+
+			for (var n = 0; n < count; n++)
+			{
+				var end = text.IndexOf((Byte)0);
+				if (end <= 0) return null;
+
+				foreach (var c in text.Slice(0, end))
+				{
+					if (c is < 0x20 or > 0x7E) return null;
+				}
+
+				names[n] = Encoding.ASCII.GetString(text.Slice(0, end));
+				text = text.Slice(end + 1);
+			}
+
+			return names;
 		}
 
 		private static Int32 FirstStream(ReadOnlySpan<Byte> mesh, Int32 afterSubmeshes, Int32 submeshCount)
@@ -199,7 +278,7 @@ namespace unp4k.archive.Models
 			return afterSubmeshes;
 		}
 
-		private static IvoModel ReadMesh(ReadOnlySpan<Byte> mesh, String? materialPath, Matrix4x4[]? nodes)
+		private static IvoModel ReadMesh(ReadOnlySpan<Byte> mesh, String? materialPath, IvoNode[]? nodes)
 		{
 			var vertexCount = I(mesh, 8);
 			var indexCount = I(mesh, 12);
@@ -311,15 +390,15 @@ namespace unp4k.archive.Models
 			{
 				foreach (var submesh in submeshes)
 				{
-					if (submesh.Node >= nodes.Length || nodes[submesh.Node].IsIdentity) continue;
+					if (submesh.Node >= nodes.Length || nodes[submesh.Node].World.IsIdentity) continue;
 
-					var transform = nodes[submesh.Node];
+					var transform = nodes[submesh.Node].World;
 					var end = Math.Min(positions.Length, submesh.FirstVertex + submesh.VertexCount);
 					for (var v = Math.Max(0, submesh.FirstVertex); v < end; v++) positions[v] = Vector3.Transform(positions[v], transform);
 				}
 			}
 
-			return new IvoModel(positions, uvs, colors, indices, submeshes, min, max, materialPath) { SkinBones = skinBones, SkinWeights = skinWeights, SkinInfluences = influences };
+			return new IvoModel(positions, uvs, colors, indices, submeshes, min, max, materialPath) { SkinBones = skinBones, SkinWeights = skinWeights, SkinInfluences = influences, Nodes = (IReadOnlyList<IvoNode>?)nodes ?? Array.Empty<IvoNode>() };
 		}
 
 		private static Int32 I(ReadOnlySpan<Byte> span, Int32 at) => BinaryPrimitives.ReadInt32LittleEndian(span.Slice(at));

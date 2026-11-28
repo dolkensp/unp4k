@@ -27,6 +27,40 @@ namespace unp4k.archive.Models
 			var palette = PaletteFor(dataForge, cdf, variant, warnings);
 			var variantMaterial = variant?.Material is { } material ? ResolveData(root, Path.ChangeExtension(material, ".mtl")) : null;
 
+			var character = ReadCharacter(definition, root, palette, variantMaterial, variant, warnings, cancellationToken);
+			var placed = character.Placed;
+
+			if (placed.Count == 0) throw new InvalidDataException("This character has no parts to show");
+
+			var (mesh, materials) = Merge(placed);
+			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
+			var rig = character.Skeleton is { } skeleton ? BuildRig(skeleton, placed, character.RigBones, mesh.Positions) : null;
+
+			var (min, max, radius) = VisibleBounds(mesh, materials);
+			return new LoadedModel
+			{
+				Mesh = mesh, Materials = materials, MaterialFile = null, Palette = palette, Warnings = warnings,
+				VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = cdf.FullPath, Variant = variant,
+				PartCount = placed.Count, MaterialFiles = MaterialFilesOf(root, character.Parts),
+				// The skeleton is part of the character even when it has no mesh of its own
+				Parts = character.Files,
+				Rig = rig,
+			};
+		}
+
+		/// <summary>
+		/// A character's parts, each with where it goes, and its skeleton
+		/// </summary>
+		/// <param name="Parts">Every part read (for the .mtl files they use)</param>
+		/// <param name="Files">The skeleton and the part files</param>
+		/// <param name="RigBones">For each placed part, the bone a rigid attachment rides on (-1 for the rest)</param>
+		private sealed record Character(List<(Part Part, Matrix4x4 Transform)> Placed, IReadOnlyList<Part> Parts, IReadOnlyList<VfsFile> Files, IvoSkeleton? Skeleton, List<Int32> RigBones);
+
+		/// <summary>
+		/// Reads the parts a character definition puts together (see <see cref="LoadCharacter"/>)
+		/// </summary>
+		private static Character ReadCharacter(XmlElement definition, VfsFolder root, ModelPalette? palette, VfsFile? variantMaterial, ModelVariant? variant, List<String> warnings, CancellationToken cancellationToken)
+		{
 			var placed = new List<(Part Part, Matrix4x4 Transform)>();
 			var rigBones = new List<Int32>(); // per placed part: the bone a rigid attachment rides on (-1 for the rest)
 			var parts = new Dictionary<(String, String?), Part>(); // shared parts (a bullet on two bones) are read once
@@ -115,22 +149,9 @@ namespace unp4k.archive.Models
 			}
 
 			if (unsupported > 0) warnings.Add($"{unsupported} attachment(s) of other kinds not shown");
-			if (placed.Count == 0) throw new InvalidDataException("This character has no parts to show");
 
-			var (mesh, materials) = Merge(placed);
-			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
-			var rig = skeleton == null ? null : BuildRig(skeleton, placed, rigBones, mesh.Positions);
-
-			var (min, max, radius) = VisibleBounds(mesh, materials);
-			return new LoadedModel
-			{
-				Mesh = mesh, Materials = materials, MaterialFile = null, Palette = palette, Warnings = warnings,
-				VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = cdf.FullPath, Variant = variant,
-				PartCount = placed.Count, MaterialFiles = MaterialFilesOf(root, parts.Values.Concat(placed.Select(p => p.Part))),
-				// The skeleton is part of the character even when it has no mesh of its own
-				Parts = placed.Select(p => p.Part.File).Prepend(skeletonFile).Where(f => f != null).Select(f => f!).Distinct().ToList(),
-				Rig = rig,
-			};
+			return new Character(placed, parts.Values.Concat(placed.Select(p => p.Part)).Distinct().ToList(),
+				placed.Select(p => p.Part.File).Prepend(skeletonFile).Where(f => f != null).Select(f => f!).Distinct().ToList(), skeleton, rigBones);
 		}
 
 		private static Int32 IndexOf(IvoSkeleton skeleton, String boneName)
@@ -194,15 +215,19 @@ namespace unp4k.archive.Models
 
 		/// <summary>
 		/// One mesh from placed parts: vertices moved into place, indices and submeshes offset, each
-		/// part's materials appended (once per distinct part)
+		/// part's materials appended (once per distinct part). <paramref name="starts"/>, if given, gets
+		/// where each placed part's vertices, indices and submeshes begin; <paramref name="nodes"/> are
+		/// kept as the merged mesh's nodes.
 		/// </summary>
-		private static (IvoModel Mesh, List<ModelMaterial?> Materials) Merge(List<(Part Part, Matrix4x4 Transform)> placed)
+		private static (IvoModel Mesh, List<ModelMaterial?> Materials) Merge(List<(Part Part, Matrix4x4 Transform)> placed, List<(Int32 Vertex, Int32 Index, Int32 Submesh)>? starts = null, IReadOnlyList<IvoNode>? nodes = null)
 		{
-			var positions = new List<Vector3>();
-			var uvs = new List<Vector2>();
-			var colors = new List<UInt32>();
-			var indices = new List<Int32>();
-			var submeshes = new List<IvoSubmesh>();
+			// (sized up front: a ship with its loadout runs to millions of vertices)
+			var vertexCount = placed.Sum(p => p.Part.Mesh.Positions.Length);
+			var positions = new List<Vector3>(vertexCount);
+			var uvs = new List<Vector2>(vertexCount);
+			var colors = new List<UInt32>(vertexCount);
+			var indices = new List<Int32>(placed.Sum(p => p.Part.Mesh.Indices.Length));
+			var submeshes = new List<IvoSubmesh>(placed.Sum(p => p.Part.Mesh.Submeshes.Length));
 			var materials = new List<ModelMaterial?>();
 			var materialBase = new Dictionary<Part, Int32>(ReferenceEqualityComparer.Instance);
 
@@ -217,6 +242,7 @@ namespace unp4k.archive.Models
 				var mesh = part.Mesh;
 				var vertexBase = positions.Count;
 				var indexBase = indices.Count;
+				starts?.Add((vertexBase, indexBase, submeshes.Count));
 
 				foreach (var p in mesh.Positions) positions.Add(transform.IsIdentity ? p : Vector3.Transform(p, transform));
 				uvs.AddRange(mesh.Uvs);
@@ -233,7 +259,7 @@ namespace unp4k.archive.Models
 
 			var min = positions.Count > 0 ? positions.Aggregate(Vector3.Min) : Vector3.Zero;
 			var max = positions.Count > 0 ? positions.Aggregate(Vector3.Max) : Vector3.Zero;
-			return (new IvoModel(positions.ToArray(), uvs.ToArray(), colors.ToArray(), indices.ToArray(), submeshes.ToArray(), min, max, null), materials);
+			return (new IvoModel(positions.ToArray(), uvs.ToArray(), colors.ToArray(), indices.ToArray(), submeshes.ToArray(), min, max, null) { Nodes = nodes ?? Array.Empty<IvoNode>() }, materials);
 		}
 
 		/// <summary>

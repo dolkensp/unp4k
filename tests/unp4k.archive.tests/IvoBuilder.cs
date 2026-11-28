@@ -138,6 +138,120 @@ public static class IvoBuilder
 		return File(new[] { (0x83353333u, Encoding.UTF8.GetBytes(materialPath + "\0\0\0\0")), (0x70697FDAu, nodes) });
 	}
 
+	/// <summary>
+	/// A model file with named nodes, each placed in the model by <c>World</c> (the local matrix is
+	/// worked out from the parent's), followed by two UInt16 tables (of 2 and 1 entries, as the
+	/// header says) and the names
+	/// </summary>
+	public static Byte[] ModelFile(String materialPath, params (String Name, Int32 Parent, Matrix4x4 World)[] nodes)
+	{
+		using var chunk = new MemoryStream();
+		var w = new BinaryWriter(chunk);
+		w.Write(0); w.Write(nodes.Length); w.Write(0); w.Write(2); w.Write(1);
+		w.Write(new Byte[64 - 20]);
+
+		static void Matrix(BinaryWriter w, Matrix4x4 m)
+		{
+			// 3×4 row-major: rotation columns, then translation in the fourth
+			Single[] rows = [m.M11, m.M21, m.M31, m.M41, m.M12, m.M22, m.M32, m.M42, m.M13, m.M23, m.M33, m.M43];
+			foreach (var value in rows) w.Write(value);
+		}
+
+		foreach (var (_, parent, world) in nodes)
+		{
+			var start = chunk.Position;
+			Matrix4x4.Invert(parent >= 0 ? nodes[parent].World : Matrix4x4.Identity, out var toParent);
+			Matrix(w, world);
+			Matrix(w, world * toParent);
+			w.Write(new Byte[116 - 96]);
+			w.Write((UInt16)(parent >= 0 ? parent : 0xFFFF)); w.Write((UInt16)(parent >= 0 ? 2 : 3));
+			w.Write(new Byte[208 - (chunk.Position - start)]);
+		}
+
+		w.Write((UInt16)7); w.Write((UInt16)8); w.Write((UInt16)9);
+		foreach (var (name, _, _) in nodes) { w.Write(Encoding.ASCII.GetBytes(name)); w.Write((Byte)0); }
+
+		return File(new[] { (0x83353333u, Encoding.UTF8.GetBytes(materialPath + "\0\0\0\0")), (0x70697FDAu, chunk.ToArray()) });
+	}
+
+	/// <summary>
+	/// A ship with a default loadout, and its records (as the DataForge writes them):
+	/// <list type="bullet">
+	/// <item>Data/Objects/test/test_ship.cga: a 2 m cube, with nodes "hardpoint_engine" at (0, -5, 0)
+	/// turned 90° about Z, and "hardpoint_dash" at (0, 3, 1)</item>
+	/// <item>TEST_Engine (by class name) on hardpoint_engine: engine.cga, a 2 m cube with node
+	/// "hardpoint_nozzle" at (1, 0, 0), where TEST_Nozzle (by reference, given by the ship's entry)
+	/// goes: nozzle.cgf, a 2 m cube</item>
+	/// <item>TEST_Engine again on hardpoint_seat, a port whose helper is hardpoint_dash, 1 m above it;
+	/// the engine's own default loadout puts the nozzle on it</item>
+	/// <item>an empty port, a port without a node, an item without a model and a class that does not exist</item>
+	/// </list>
+	/// </summary>
+	public static (P4kBuilder Archive, System.Xml.XmlElement[] Records) LoadoutArchive()
+	{
+		var (positions, uvs, indices) = Cube(2);
+		var nozzle = Guid.Parse("6f0c8a52-2c1d-4c56-9a51-5d0a9c7f1e01");
+
+		var records = $"""
+			<Records>
+			  <EntityClassDefinition.TEST_Ship __path="libs/foundry/records/entities/spaceships/test_ship.xml" __ref="0d9f6b8e-6f35-4d0f-8b55-0a4c64b7d001">
+			    <Components>
+			      <SGeometryResourceParams><Geometry><Geometry><Geometry path="Objects\Test\test_ship.cga" /></Geometry></Geometry></SGeometryResourceParams>
+			      <SItemPortContainerComponentParams><Ports>
+			        <SItemPortDef Name="hardpoint_seat"><AttachmentImplementation><SItemPortDefAttachmentImplementationBone><Helper><Helper Name="hardpoint_dash"><Offset><Rotation x="0" y="0" z="0" /><Position x="0" y="0" z="1" /></Offset></Helper></Helper></SItemPortDefAttachmentImplementationBone></AttachmentImplementation></SItemPortDef>
+			      </Ports></SItemPortContainerComponentParams>
+			      <SEntityComponentDefaultLoadoutParams><loadout><SItemPortLoadoutManualParams><entries>
+			        <SItemPortLoadoutEntryParams itemPortName="hardpoint_paint" />
+			        <SItemPortLoadoutEntryParams itemPortName="hardpoint_engine" entityClassName="TEST_Engine">
+			          <loadout><SItemPortLoadoutManualParams><entries>
+			            <SItemPortLoadoutEntryParams itemPortName="hardpoint_nozzle" entityClassReference="{nozzle}" />
+			          </entries></SItemPortLoadoutManualParams></loadout>
+			        </SItemPortLoadoutEntryParams>
+			        <SItemPortLoadoutEntryParams itemPortName="hardpoint_seat" entityClassName="TEST_Engine" />
+			        <SItemPortLoadoutEntryParams itemPortName="hardpoint_nowhere" entityClassName="TEST_Engine" />
+			        <SItemPortLoadoutEntryParams itemPortName="hardpoint_controller" entityClassName="TEST_Controller" />
+			        <SItemPortLoadoutEntryParams itemPortName="hardpoint_ghost" entityClassName="TEST_Missing" />
+			      </entries></SItemPortLoadoutManualParams></loadout></SEntityComponentDefaultLoadoutParams>
+			    </Components>
+			  </EntityClassDefinition.TEST_Ship>
+			  <EntityClassDefinition.TEST_Engine __path="libs/foundry/records/entities/scitem/ships/test_engine.xml" __ref="0d9f6b8e-6f35-4d0f-8b55-0a4c64b7d002">
+			    <Components>
+			      <SGeometryResourceParams><Geometry><Geometry><Geometry path="objects/test/engine.cga" /></Geometry></Geometry></SGeometryResourceParams>
+			      <SEntityComponentDefaultLoadoutParams><loadout><SItemPortLoadoutManualParams><entries>
+			        <SItemPortLoadoutEntryParams itemPortName="hardpoint_nozzle" entityClassName="TEST_Nozzle" />
+			      </entries></SItemPortLoadoutManualParams></loadout></SEntityComponentDefaultLoadoutParams>
+			    </Components>
+			  </EntityClassDefinition.TEST_Engine>
+			  <EntityClassDefinition.TEST_Nozzle __path="libs/foundry/records/entities/scitem/ships/test_nozzle.xml" __ref="{nozzle}">
+			    <Components>
+			      <SGeometryResourceParams><Geometry><Geometry><Geometry path="objects/test/nozzle.cgf" /></Geometry></Geometry></SGeometryResourceParams>
+			    </Components>
+			  </EntityClassDefinition.TEST_Nozzle>
+			  <EntityClassDefinition.TEST_Controller __path="libs/foundry/records/entities/scitem/ships/test_controller.xml" __ref="0d9f6b8e-6f35-4d0f-8b55-0a4c64b7d004">
+			    <Components />
+			  </EntityClassDefinition.TEST_Controller>
+			</Records>
+			""";
+
+		var document = new System.Xml.XmlDocument();
+		document.LoadXml(records);
+
+		var archive = CubeArchive()
+			.Add("Data/Objects/test/test_ship.cga", ModelFile("objects/test/cube",
+				("test_ship", -1, Matrix4x4.Identity),
+				("hardpoint_engine", 0, Matrix4x4.CreateRotationZ(MathF.PI / 2) * Matrix4x4.CreateTranslation(0, -5, 0)),
+				("hardpoint_dash", 0, Matrix4x4.CreateTranslation(0, 3, 1))))
+			.Add("Data/Objects/test/test_ship.cgam", MeshFile(positions, uvs, indices, materialIndex: 1))
+			.Add("Data/Objects/test/engine.cga", ModelFile("objects/test/cube",
+				("engine", -1, Matrix4x4.Identity),
+				("hardpoint_nozzle", 0, Matrix4x4.CreateTranslation(1, 0, 0))))
+			.Add("Data/Objects/test/engine.cgam", MeshFile(positions, uvs, indices, materialIndex: 1))
+			.Add("Data/Objects/test/nozzle.cgf", ModelFile("objects/test/cube"))
+			.Add("Data/Objects/test/nozzle.cgfm", MeshFile(positions, uvs, indices, materialIndex: 1));
+
+		return (archive, document.DocumentElement!.ChildNodes.OfType<System.Xml.XmlElement>().ToArray());
+	}
+
 	/// <param name="materialIndex">Low half of the submesh's first field</param>
 	/// <param name="node">High half of the submesh's first field</param>
 	public static Byte[] MeshFile(Vector3[] positions, Vector2[] uvs, UInt16[] indices, Int32 materialIndex, Int32 node = 0)

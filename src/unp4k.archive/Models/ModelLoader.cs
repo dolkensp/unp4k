@@ -177,7 +177,22 @@ namespace unp4k.archive.Models
 			Mesh = this.Mesh.WithPositions(positions), Materials = this.Materials, MaterialFile = this.MaterialFile, Source = this.Source,
 			Variant = this.Variant, MaterialFiles = this.MaterialFiles, Parts = this.Parts, PartCount = this.PartCount, Palette = this.Palette,
 			Warnings = this.Warnings, VisibleMin = this.VisibleMin, VisibleMax = this.VisibleMax, VisibleRadius = this.VisibleRadius, Rig = this.Rig,
+			Loadout = this.Loadout, Attachments = this.Attachments,
 		};
+
+		/// <summary>
+		/// The default loadout found for the model, when loaded with it (null otherwise, or if none was found)
+		/// </summary>
+		public Loadout? Loadout { get; init; }
+
+		/// <summary>
+		/// The items put on the model by its loadout, parents before their children. Each has its own
+		/// range of the mesh's vertices, indices and submeshes (children's are separate from their
+		/// parent's), so an item can be moved on its own: its vertices are in place by
+		/// <see cref="ModelAttachment.World"/>, and a new world transform is <c>Local × the parent's</c>.
+		/// The base model's own geometry comes first, before every attachment's.
+		/// </summary>
+		public IReadOnlyList<ModelAttachment> Attachments { get; init; } = Array.Empty<ModelAttachment>();
 
 		public ModelMaterial? MaterialFor(in IvoSubmesh submesh) => submesh.MaterialIndex >= 0 && submesh.MaterialIndex < this.Materials.Count ? this.Materials[submesh.MaterialIndex] : null;
 	}
@@ -189,7 +204,11 @@ namespace unp4k.archive.Models
 		/// (decoded at up to <paramref name="maxTextureSize"/>)
 		/// </summary>
 		/// <param name="usePalette">Look up the model's default paint scheme in the archive's .dcb (mounting it if needed)</param>
-		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default, Boolean usePalette = true, ModelVariant? variant = null)
+		/// <param name="includeLoadout">Put the items of the model's default loadout (thrusters, seats, guns...) on it
+		/// at their hardpoints (models, not character definitions); see <see cref="LoadedModel.Attachments"/></param>
+		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
+		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default, Boolean usePalette = true, ModelVariant? variant = null,
+			Boolean includeLoadout = false, EntityRecordSource? records = null)
 		{
 			// A character definition: its skeleton's parts put together
 			if (modelFile.Name.EndsWith(".cdf", StringComparison.OrdinalIgnoreCase)) return LoadCharacter(modelFile, maxTextureSize, cancellationToken, usePalette, variant);
@@ -208,8 +227,8 @@ namespace unp4k.archive.Models
 
 			var warnings = new List<String>();
 			var root = TopRoot(modelFile);
-			var dataForge = usePalette || variant != null ? OpenDataForge(root, warnings, cancellationToken) : null;
-			var palette = PaletteFor(dataForge, modelFile, variant, warnings);
+			var dataForge = usePalette || variant != null || (includeLoadout && records == null) ? OpenDataForge(root, warnings, cancellationToken) : null;
+			var palette = usePalette || variant != null ? PaletteFor(dataForge, modelFile, variant, warnings) : null;
 			var materialOverride = variant?.Material is { } material ? ResolveData(root, Path.ChangeExtension(material, ".mtl")) : null;
 
 			Part part;
@@ -222,6 +241,15 @@ namespace unp4k.archive.Models
 			{
 				// A skeleton has no mesh of its own: show the character it belongs to
 				return LoadCharacter(cdf, maxTextureSize, cancellationToken, usePalette, variant);
+			}
+
+			if (includeLoadout)
+			{
+				records ??= dataForge != null ? EntityRecordSource.FromDataForge(dataForge) : null;
+				var loadout = records != null ? FindLoadout(records, modelFile, variant, cancellationToken) : null;
+
+				if (loadout != null) return WithLoadout(modelFile, root, part, palette, variant, loadout, records!, maxTextureSize, warnings, cancellationToken);
+				warnings.Add(records == null ? "Loadout not loaded: no game database" : "No default loadout found for this model");
 			}
 
 			LoadTextures(part.Materials, root, maxTextureSize, warnings, cancellationToken);

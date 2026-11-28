@@ -93,15 +93,38 @@ stretched to fill the bounds.
 
 | Offset | Size | Field |
 |---|---|---|
-| 4 | 4 | node count |
+| 4 | 4 | node count *n* |
+| 8 | 4 | index of the root node (usually) |
+| 12 | 4 | count *a* of the first UInt16 table |
+| 16 | 4 | count *b* of the second UInt16 table |
 | 64 | 208 × n | nodes |
+| 64 + 208n | 2 × (a + b) | two UInt16 tables (unknown) |
+| then | | node names: *n* NUL-terminated ASCII strings, in node order |
 
-Each node starts with a 3 × 4 row-major matrix (12 floats: rotation columns, then translation in
-the last column). It places the node's geometry in the model, and Cryengine-Converter calls it
-`WorldToBone`. The parent index is at +112 and a bounding box at +120..+143. The names follow the
-nodes as a NUL-separated string table. Every submesh's vertices are transformed by its node's
-matrix. Multi-part models (`.cga` ships: wings, stabilisers, gear) come out unassembled at the
-origin without it.
+Node (208 bytes):
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 48 | placement in the model: 3 × 4 row-major matrix (rotation columns, then translation in the last column) |
+| 48 | 48 | placement relative to the parent node, same layout |
+| 108 | 4 | unknown (looks like a hash) |
+| 116 | 2 | parent node index; `0xFFFF` for the root |
+| 118 | 2 | node kind (unknown; 0 on mesh parts, 2 on most helpers and hardpoints, 3 on the root and some helpers) |
+| 120 | 24 | bounding box (6 floats; zero on helpers) |
+
+Every submesh's vertices are transformed by its node's model matrix (Cryengine-Converter calls
+it `WorldToBone`, but it places the part). Multi-part models (`.cga` ships: wings, stabilisers,
+gear) come out unassembled at the origin without it. Composing the local matrix with the parent's
+model matrix gives the node's own model matrix (to 1e-6 on the Arrow, Gladius and Ironclad).
+
+**Names.** The names follow the nodes and the two UInt16 tables. Read this way, all 21,014
+`.cga`/`.cgf` files under `Objects/Spaceships` with nodes (6,394 more have an empty node
+chunk) give *n* printable names; under `Objects/Spaceships/Ships` the root's name is the model's
+file name for 15,415 of 15,457 (the rest are named after a part: `baker_target_baked`,
+`btn_Doorpanel_Switch`). Names include the parts (`wing_left`, `canopy_glass`), helpers
+(`landingpad_helper`) and the hardpoints items are fitted to (`hardpoint_thruster_main`: the
+Arrow has 61). Some models are only nodes, with no mesh (missile pods: `missile_attach_01`…);
+their nodes still place what is fitted to them. Bomb racks have an empty node chunk.
 
 ## Materials
 

@@ -267,6 +267,77 @@ formats, not Epic's MetaHuman DNA, though the rig controls follow MetaHuman's na
 (`CTL_R_brow_down.translateY`, `CTL_expressions.blinkR`…). Not decoded; the preview lists the
 version, name, and the controls with the attributes they drive (RigLogic) or the names inside.
 
+## Default loadouts (ships, vehicles, items)
+
+Many ship models are partial: thrusters, seats, dashboards, guns, missile racks, doors and
+components are separate items, fitted at hardpoints by the entity's **default loadout** in the
+DataForge (`Game2.dcb`). The 3D preview and the glTF/zip exports can put them on
+(`ModelLoader.Load(…, includeLoadout: true)`).
+
+**The entity record.** The ship's record (`libs/foundry/records/entities/spaceships/anvl_arrow.xml`)
+names its model (`SGeometryResourceParams` … `<Geometry path="Objects\…\ANVL_Arrow.cga">`) and has
+
+```xml
+<SEntityComponentDefaultLoadoutParams><loadout><SItemPortLoadoutManualParams><entries>
+  <SItemPortLoadoutEntryParams itemPortName="hardpoint_thruster_main" entityClassName="ANVL_Arrow_Thruster_Main" />
+  <SItemPortLoadoutEntryParams itemPortName="hardpoint_gimbal_mount" entityClassReference="62022f65-…">
+    <loadout><SItemPortLoadoutManualParams><entries>
+      <SItemPortLoadoutEntryParams itemPortName="hardpoint_weapon_01" entityClassReference="81645f3b-…" />
+    </entries></SItemPortLoadoutManualParams></loadout>
+  </SItemPortLoadoutEntryParams>
+  <SItemPortLoadoutEntryParams itemPortName="hardpoint_paint" />
+</entries></SItemPortLoadoutManualParams></loadout></SEntityComponentDefaultLoadoutParams>
+```
+
+- The item is named by `entityClassName` (its record is `libs/foundry/records/entities/**/<name
+  lowercased>.xml`, e.g. `scitem/ships/thrusters/anvl_arrow_thruster_main.xml`; the record element
+  is `EntityClassDefinition.<name>`) or by `entityClassReference`, a record GUID. Newer ships (the
+  Ironclad) use references throughout. An entry with neither leaves the port empty.
+- An entry's own `loadout` is what is fitted to that item (a dashboard's screens, a gimbal's
+  guns). Without one, the item's record's own default loadout applies (a gun's barrel, mechanism
+  and power array; a relay's fuses).
+- The item's record gives its model the same way as the ship's (the first `Geometry path`), and
+  may give a `Material path` and a `Palette RootRecord` after it. Items without a model are
+  controllers, software and the like. An item without its own palette takes its parent's.
+- Ports are matched to nodes of the parent's model by name (`hardpoint_thruster_main`, see the
+  node names in [ivo-format.md](ivo-format.md#nodes-0x70697fda-model-file)). A port defined in the
+  record's `SItemPortContainerComponentParams/Ports/SItemPortDef` can name another node:
+  `AttachmentImplementation/*/Helper/Helper Name="…"` with an `Offset` (position, and rotation in
+  degrees about X, Y, Z). The Arrow's life support goes on `hardpoint_seat_pilot` this way.
+- The item is placed by the node's matrix in the parent's model. A nested item is placed by its
+  parent item's node: `item world = offset × node (in the parent item) × parent world`. An item
+  can be a `.cdf` (bones and the parts' nodes are its attachment points) or a model with only
+  nodes (missile pods). An item without a model that has items fitted to it (the Ironclad's
+  docking collar, which holds the command module) passes its place on to them.
+
+**Resolving** (`LoadoutResolver.Resolve`) follows references to a depth of 8, and not into an item
+already being resolved further up (a rack whose own loadout fits itself). Records are parsed once
+per database and kept, and class names are found through an index of entity record file names,
+so a big ship's 400 entries cost one read per distinct item. Which record goes with a model
+(`LoadoutResolver.FindEntity`): entity records named like the model (full name, then shorter),
+shortest name first, whose geometry is the model and that have a loadout; a livery from an entity
+record uses that record.
+
+**How much is placed.** Across 50 random ship records (distinct models), 4,528 of 4,677 fitted
+items with a model (96.8%) are placed, about 2 s per ship without textures; the Arrow gets 54 of 54
+(thrusters, seat, dashboard, gimbal and Gatling, wing guns, missile racks and missiles), the
+Gladius 54 of 55, the Ironclad 279 of 280. What is not placed:
+
+- ports whose node is not in the model, mostly interior ones (`hardpoint_relay_bridge`, door
+  panels, `$slot_…`), whose helpers are presumably in the ship's object containers (`.socpak`);
+- missiles on bomb racks (the rack models have an empty node chunk) and a gun's `magAttach`;
+- salvage heads' `hardpoint_salvage_subItem01`.
+
+`SItemPortLoadoutXMLParams` (a loadout in a separate XML file under `Scripts/Loadouts`) is not
+read: of 1,108 ship and ground vehicle records, 1,100 have manual loadouts and 10 an XML one,
+mostly templates with no file named.
+
+**In the loaded model**, `LoadedModel.Attachments` lists each placed item (parents first) with its
+port, loadout entry, model file, parent attachment, `Local` (relative to the parent) and `World`
+(in the model) transforms, and its own range of vertices, indices and submeshes (the base model's
+geometry comes first). The glTF export writes each item as its own node, named after its port,
+under its parent's node, with its mesh in its own space.
+
 ## Other previews
 
 - Holoviewer ships (`Objects/Spaceships/Holoviewer_Ships/**.obj`): Wavefront OBJ from 3ds Max, one

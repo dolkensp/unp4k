@@ -40,11 +40,13 @@ namespace unp4k.archive.Models
 		/// <summary>
 		/// The model and everything it uses: its geometry and levels of detail, a character's
 		/// skeleton and attachments, the .mtl files (and their layers), and every texture they
-		/// name with all its parts (mips, alpha)
+		/// name with all its parts (mips, alpha); with <paramref name="includeLoadout"/>, the models,
+		/// materials and textures of the items its default loadout puts on it too
 		/// </summary>
-		public static IReadOnlyList<VfsFile> RelatedFiles(VfsFile model, ModelVariant? variant = null, CancellationToken cancellationToken = default)
+		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
+		public static IReadOnlyList<VfsFile> RelatedFiles(VfsFile model, ModelVariant? variant = null, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null)
 		{
-			var loaded = ModelLoader.Load(model, maxTextureSize: 0, cancellationToken, usePalette: false, variant: variant);
+			var loaded = ModelLoader.Load(model, maxTextureSize: 0, cancellationToken, usePalette: false, variant: variant, includeLoadout: includeLoadout, records: records);
 			var root = ModelLoader.TopRoot(model);
 			var files = new List<VfsFile> { model };
 
@@ -97,6 +99,12 @@ namespace unp4k.archive.Models
 		}
 
 		/// <summary>
+		/// Writes a model and everything it uses (<see cref="RelatedFiles"/>) to a .zip
+		/// </summary>
+		public static void WriteZip(VfsFile model, Stream output, ModelVariant? variant = null, Boolean includeLoadout = false, CancellationToken cancellationToken = default) =>
+			WriteZip(RelatedFiles(model, variant, cancellationToken, includeLoadout), output, cancellationToken);
+
+		/// <summary>
 		/// Writes files to a .zip with their paths inside the archive (Data/Objects/...)
 		/// </summary>
 		public static void WriteZip(IReadOnlyList<VfsFile> files, Stream output, CancellationToken cancellationToken = default)
@@ -121,15 +129,19 @@ namespace unp4k.archive.Models
 		#region glTF
 
 		/// <summary>
-		/// Writes the model put together as glTF 2.0: one mesh with a primitive per material,
+		/// Writes the model put together as glTF 2.0: a mesh with a primitive per material,
 		/// converted to glTF's Y-up (CryEngine is Z-up; both are metres), smooth normals, texture
 		/// tiling applied to the UVs, materials with their colour (palette included), diffuse and
 		/// normal textures, and cut-out / blended transparency. <paramref name="path"/> is the .glb
-		/// or .gltf to write; a .gltf gets its .bin and textures beside it.
+		/// or .gltf to write; a .gltf gets its .bin and textures beside it. With
+		/// <paramref name="includeLoadout"/>, the items of the model's default loadout are put on it,
+		/// each as its own node (named after its port) under the node it is fitted to, so they can be
+		/// moved or hidden on their own.
 		/// </summary>
-		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default)
+		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
+		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null)
 		{
-			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant);
+			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant, includeLoadout: includeLoadout, records: records);
 			var root = ModelLoader.TopRoot(model);
 			var warnings = new List<String>(loaded.Warnings);
 			var binary = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
@@ -184,19 +196,42 @@ namespace unp4k.archive.Models
 				materialIndex[m] = gltf.AddMaterial(material, diffuse, normal);
 			}
 
-			// Geometry: a primitive per material (submeshes sharing one are merged)
+			// Geometry: a mesh for the model and one for each item on it, each with a primitive per
+			// material (submeshes sharing one are merged)
 			var mesh = loaded.Mesh;
-			var groups = mesh.Submeshes
-				.Where(s => loaded.MaterialFor(s)?.Hidden != true)
-				.GroupBy(s => loaded.MaterialFor(s) != null ? s.MaterialIndex : -1);
 
-			foreach (var group in groups)
+			Int32? Mesh(String meshName, ArraySegment<IvoSubmesh> submeshes, Matrix4x4? transform)
 			{
-				cancellationToken.ThrowIfCancellationRequested();
+				gltf.BeginMesh(meshName);
 
-				var tiling = group.Key >= 0 ? loaded.Materials[group.Key]!.UvTiling : 1;
-				var material = group.Key >= 0 && materialIndex.TryGetValue(group.Key, out var index) ? index : gltf.DefaultMaterial();
-				gltf.AddPrimitive(mesh, group, tiling, material);
+				var groups = submeshes
+					.Where(s => loaded.MaterialFor(s)?.Hidden != true)
+					.GroupBy(s => loaded.MaterialFor(s) != null ? s.MaterialIndex : -1);
+
+				foreach (var group in groups)
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+
+					var tiling = group.Key >= 0 ? loaded.Materials[group.Key]!.UvTiling : 1;
+					var material = group.Key >= 0 && materialIndex.TryGetValue(group.Key, out var index) ? index : gltf.DefaultMaterial();
+					gltf.AddPrimitive(mesh, group, tiling, material, transform);
+				}
+
+				return gltf.EndMesh();
+			}
+
+			var baseSubmeshes = loaded.Attachments.Count > 0 ? loaded.Attachments.Min(a => a.FirstSubmesh) : mesh.Submeshes.Length;
+			var rootNode = gltf.AddNode(name, Mesh(name, new ArraySegment<IvoSubmesh>(mesh.Submeshes, 0, baseSubmeshes), null), null, null);
+			var nodes = new Int32[loaded.Attachments.Count];
+
+			for (var a = 0; a < loaded.Attachments.Count; a++)
+			{
+				// Each item in its own space (its vertices are in place in the model), placed by its node
+				var attachment = loaded.Attachments[a];
+				var toItem = Matrix4x4.Invert(attachment.World, out var inverse) ? inverse : Matrix4x4.Identity;
+				var itemName = attachment.Entry.ClassName ?? attachment.Port;
+				var itemMesh = Mesh(itemName, new ArraySegment<IvoSubmesh>(mesh.Submeshes, attachment.FirstSubmesh, attachment.SubmeshCount), toItem);
+				nodes[a] = gltf.AddNode(attachment.Port, itemMesh, attachment.Local, attachment.Parent >= 0 ? nodes[attachment.Parent] : rootNode);
 			}
 
 			if (gltf.PrimitiveCount == 0) throw new InvalidDataException("Nothing to export: every part of this model is hidden");
@@ -256,7 +291,11 @@ namespace unp4k.archive.Models
 			private readonly List<Action<Utf8JsonWriter>> _bufferViews = new();
 			private readonly List<Action<Utf8JsonWriter>> _accessors = new();
 			private readonly List<Action<Utf8JsonWriter>> _materials = new();
-			private readonly List<Action<Utf8JsonWriter>> _primitives = new();
+			private readonly List<(String Name, List<Action<Utf8JsonWriter>> Primitives)> _meshes = new();
+			private readonly List<(String Name, Int32? Mesh, Matrix4x4? Matrix, List<Int32> Children, Boolean IsChild)> _nodes = new();
+			private List<Action<Utf8JsonWriter>> _primitives = new();
+			private String _meshName = String.Empty;
+			private Int32 _primitiveCount;
 			private readonly List<Action<Utf8JsonWriter>> _images = new();
 			private readonly List<(String File, Byte[] Png)> _externalImages = new();
 			private readonly HashSet<String> _imageNames = new(StringComparer.OrdinalIgnoreCase);
@@ -268,7 +307,39 @@ namespace unp4k.archive.Models
 				this._name = name;
 			}
 
-			public Int32 PrimitiveCount => this._primitives.Count;
+			public Int32 PrimitiveCount => this._primitiveCount;
+
+			/// <summary>
+			/// Starts a mesh: the primitives added next go in it
+			/// </summary>
+			public void BeginMesh(String name)
+			{
+				this._meshName = name;
+				this._primitives = new List<Action<Utf8JsonWriter>>();
+			}
+
+			/// <summary>
+			/// Ends the mesh begun last; its index, or null if it has no primitives (and so is left out)
+			/// </summary>
+			public Int32? EndMesh()
+			{
+				if (this._primitives.Count == 0) return null;
+
+				this._meshes.Add((this._meshName, this._primitives));
+				this._primitiveCount += this._primitives.Count;
+				return this._meshes.Count - 1;
+			}
+
+			/// <summary>
+			/// Adds a node: a mesh (if any) placed by a CryEngine (Z-up, row-vector) matrix relative to its parent
+			/// </summary>
+			public Int32 AddNode(String name, Int32? mesh, Matrix4x4? matrix, Int32? parent)
+			{
+				this._nodes.Add((name, mesh, matrix, new List<Int32>(), parent != null));
+				var index = this._nodes.Count - 1;
+				if (parent is { } p) this._nodes[p].Children.Add(index);
+				return index;
+			}
 
 			private Int32 BufferView(ReadOnlySpan<Byte> data, Int32? target)
 			{
@@ -370,9 +441,10 @@ namespace unp4k.archive.Models
 			public Int32 DefaultMaterial() => this._defaultMaterial ??= this.AddMaterial(new ModelMaterial { Name = "default", Color = new Vector3(0.75f) }, null, null);
 
 			/// <summary>
-			/// Submeshes as one primitive: their vertices (each once), converted to Y-up
+			/// Submeshes as one primitive: their vertices (each once), moved by <paramref name="transform"/>
+			/// if given, converted to Y-up
 			/// </summary>
-			public void AddPrimitive(IvoModel mesh, IEnumerable<IvoSubmesh> submeshes, Single uvTiling, Int32 material)
+			public void AddPrimitive(IvoModel mesh, IEnumerable<IvoSubmesh> submeshes, Single uvTiling, Int32 material, Matrix4x4? transform = null)
 			{
 				var remap = new Dictionary<Int32, Int32>();
 				var vertices = new List<Int32>();
@@ -409,11 +481,14 @@ namespace unp4k.archive.Models
 				if (indices.Count == 0) return;
 
 				// Smooth normals: each vertex the area-weighted sum of its triangles' normals
+				var placed = new Vector3[vertices.Count];
+				for (var i = 0; i < vertices.Count; i++) placed[i] = transform is { } t ? Vector3.Transform(mesh.Positions[vertices[i]], t) : mesh.Positions[vertices[i]];
+
 				var normals = new Vector3[vertices.Count];
 				for (var i = 0; i < indices.Count; i += 3)
 				{
-					var p0 = mesh.Positions[vertices[indices[i]]];
-					var face = Vector3.Cross(mesh.Positions[vertices[indices[i + 1]]] - p0, mesh.Positions[vertices[indices[i + 2]]] - p0);
+					var p0 = placed[indices[i]];
+					var face = Vector3.Cross(placed[indices[i + 1]] - p0, placed[indices[i + 2]] - p0);
 					normals[indices[i]] += face; normals[indices[i + 1]] += face; normals[indices[i + 2]] += face;
 				}
 
@@ -425,7 +500,7 @@ namespace unp4k.archive.Models
 
 				for (var i = 0; i < vertices.Count; i++)
 				{
-					var p = ToYUp(mesh.Positions[vertices[i]]);
+					var p = ToYUp(placed[i]);
 					var n = normals[i].LengthSquared() > 0 ? ToYUp(Vector3.Normalize(normals[i])) : Vector3.UnitY;
 					var uv = vertices[i] < mesh.Uvs.Length ? mesh.Uvs[vertices[i]] * uvTiling : Vector2.Zero;
 
@@ -460,6 +535,12 @@ namespace unp4k.archive.Models
 			/// </summary>
 			private static Vector3 ToYUp(Vector3 v) => new(v.X, v.Z, -v.Y);
 
+			/// <summary>
+			/// The same quarter turn as a row-vector matrix (p × ZUpToYUp = ToYUp(p)), and back
+			/// </summary>
+			private static readonly Matrix4x4 ZUpToYUp = new(1, 0, 0, 0, 0, 0, -1, 0, 0, 1, 0, 0, 0, 0, 0, 1);
+			private static readonly Matrix4x4 YUpToZUp = Matrix4x4.Transpose(ZUpToYUp);
+
 			private static Vector3 SrgbToLinear(Vector3 c)
 			{
 				static Single Channel(Single v) => v <= 0.04045f ? v / 12.92f : MathF.Pow((v + 0.055f) / 1.055f, 2.4f);
@@ -486,14 +567,39 @@ namespace unp4k.archive.Models
 					w.WriteEndObject();
 
 					w.WriteNumber("scene", 0);
-					w.WriteStartArray("scenes"); w.WriteStartObject(); w.WriteStartArray("nodes"); w.WriteNumberValue(0); w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
-					w.WriteStartArray("nodes"); w.WriteStartObject(); w.WriteString("name", this._name); w.WriteNumber("mesh", 0); w.WriteEndObject(); w.WriteEndArray();
+					w.WriteStartArray("scenes"); w.WriteStartObject(); w.WriteStartArray("nodes");
+					for (var n = 0; n < this._nodes.Count; n++) if (!this._nodes[n].IsChild) w.WriteNumberValue(n);
+					w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
+
+					w.WriteStartArray("nodes");
+					foreach (var (nodeName, mesh, matrix, children, _) in this._nodes)
+					{
+						w.WriteStartObject();
+						w.WriteString("name", nodeName);
+						if (mesh is { } m) w.WriteNumber("mesh", m);
+
+						if (matrix is { } local && !local.IsIdentity)
+						{
+							// Turned into Y-up; a row-vector matrix's rows are glTF's column-major columns
+							var yUp = YUpToZUp * local * ZUpToYUp;
+							w.WriteStartArray("matrix");
+							for (var r = 0; r < 4; r++) for (var c = 0; c < 4; c++) w.WriteNumberValue(yUp[r, c]);
+							w.WriteEndArray();
+						}
+
+						if (children.Count > 0) { w.WriteStartArray("children"); foreach (var child in children) w.WriteNumberValue(child); w.WriteEndArray(); }
+						w.WriteEndObject();
+					}
+					w.WriteEndArray();
 
 					w.WriteStartArray("meshes");
-					w.WriteStartObject();
-					w.WriteString("name", this._name);
-					w.WriteStartArray("primitives"); foreach (var p in this._primitives) p(w); w.WriteEndArray();
-					w.WriteEndObject();
+					foreach (var (meshName, primitives) in this._meshes)
+					{
+						w.WriteStartObject();
+						w.WriteString("name", meshName);
+						w.WriteStartArray("primitives"); foreach (var p in primitives) p(w); w.WriteEndArray();
+						w.WriteEndObject();
+					}
 					w.WriteEndArray();
 
 					WriteArray(w, "materials", this._materials);
