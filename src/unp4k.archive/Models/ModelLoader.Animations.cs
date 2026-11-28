@@ -116,7 +116,11 @@ namespace unp4k.archive.Models
 		/// </summary>
 		private static VfsFile? FindSkeleton(VfsFolder root, VfsFile file, IvoAnimation clip, IProgress<String>? progress, CancellationToken cancellationToken)
 		{
-			var sets = AnimationSetsByRoot.GetValue(root, r => new Lazy<AnimationSets>(() => BuildAnimationSets(r, progress, cancellationToken), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+			// Built once and shared, so not cancelled with whichever preview asked first (a Lazy would
+			// keep the cancellation as its result)
+			progress?.Report("Finding the skeleton (the first animation indexes the archive's animation sets)…");
+			var sets = AnimationSetsByRoot.GetValue(root, r => new Lazy<AnimationSets>(() => BuildAnimationSets(r, null, CancellationToken.None), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
+			cancellationToken.ThrowIfCancellationRequested();
 			var path = StripData(file.RelativePath).ToLowerInvariant();
 
 			var candidates = new List<String>();
