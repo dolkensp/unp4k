@@ -88,6 +88,102 @@ public sealed class ModelTests : IDisposable
 	}
 
 	[Fact]
+	public void ExportsGltfAndRelatedFiles()
+	{
+		var path = Path.Combine(this._directory, "Export.p4k");
+		IvoBuilder.CharacterArchive().Write(path);
+		var root = P4kFolder.OpenFile(path);
+
+		try
+		{
+			var gun = (VfsFile)root.ResolveAsync("Data/Objects/test/gun.cdf").Result!;
+
+			// .glb: one file with the texture inside, Z-up turned to glTF's Y-up
+			var glb = Path.Combine(this._directory, "gun.glb");
+			var result = ModelExport.WriteGltf(gun, glb);
+			Assert.Equal(1, result.Textures);
+
+			var bytes = File.ReadAllBytes(glb);
+			Assert.Equal(0x46546C67u, BitConverter.ToUInt32(bytes, 0));
+			var json = System.Text.Json.JsonDocument.Parse(bytes.AsMemory(20, BitConverter.ToInt32(bytes, 12)));
+			var doc = json.RootElement;
+
+			// (each part brings its materials: the skin's and the bone attachment's)
+			var material = doc.GetProperty("materials").EnumerateArray().First(m => m.GetProperty("name").GetString() == "painted");
+			Assert.True(material.GetProperty("pbrMetallicRoughness").TryGetProperty("baseColorTexture", out _));
+			Assert.Equal("image/png", doc.GetProperty("images")[0].GetProperty("mimeType").GetString());
+
+			// The cube on the muzzle bone sits at y 4..6 in the game: z -6..-4 in glTF
+			var positions = doc.GetProperty("meshes")[0].GetProperty("primitives").EnumerateArray()
+				.Select(p => doc.GetProperty("accessors")[p.GetProperty("attributes").GetProperty("POSITION").GetInt32()]).ToList();
+			Assert.Equal(-6, positions.Min(a => a.GetProperty("min")[2].GetSingle()), 3);
+			Assert.Equal(1, positions.Max(a => a.GetProperty("max")[1].GetSingle()), 3);
+
+			// .gltf: the buffer and textures beside it
+			var gltf = Path.Combine(this._directory, "unreal", "gun.gltf");
+			Directory.CreateDirectory(Path.GetDirectoryName(gltf)!);
+			Assert.Equal(3, ModelExport.WriteGltf(gun, gltf).Files);
+			Assert.True(File.Exists(Path.Combine(this._directory, "unreal", "gun.bin")));
+			Assert.Single(Directory.GetFiles(Path.Combine(this._directory, "unreal", "gun_textures"), "*.png"));
+
+			// Related files of a model: its geometry, level of detail, material and texture
+			var cube = (VfsFile)root.ResolveAsync("Data/Objects/test/cube.cgf").Result!;
+			var related = ModelExport.RelatedFiles(cube).Select(f => f.RelativePath).ToList();
+			Assert.Equal(new[] { "Data/Objects/test/cube.cgf", "Data/Objects/test/cube.cgfm", "Data/Objects/test/cube_lod1.cgf", "Data/Objects/test/cube_lod1.cgfm", "Data/Objects/test/cube.mtl", "Data/Objects/test/textures/red_diff.dds" }.Order(), related.Order());
+
+			// ...and of a character: its skeleton and attachments too
+			Assert.Contains("Data/Objects/test/rig.chr", ModelExport.RelatedFiles(gun).Select(f => f.RelativePath));
+
+			using var zip = new MemoryStream();
+			ModelExport.WriteZip(ModelExport.RelatedFiles(cube), zip);
+			zip.Position = 0;
+			using var archive = new System.IO.Compression.ZipArchive(zip);
+			Assert.Contains(archive.Entries, e => e.FullName == "Data/Objects/test/cube.mtl");
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
+
+	/// <summary>
+	/// Big models export on a small stack (the app exports on thread-pool threads): 80,000 triangles
+	/// overflowed the stack when each triangle took stack space
+	/// </summary>
+	[Fact]
+	public void ExportsALargeModelOnASmallStack()
+	{
+		var (positions, uvs, indices) = IvoBuilder.Grid(200);
+		var path = Path.Combine(this._directory, "Grid.p4k");
+		new P4kBuilder()
+			.Add("Data/Objects/test/grid.cgf", IvoBuilder.ModelFile("objects/test/none"))
+			.Add("Data/Objects/test/grid.cgfm", IvoBuilder.MeshFile(positions, uvs, indices, materialIndex: 0))
+			.Write(path);
+		var root = P4kFolder.OpenFile(path);
+
+		try
+		{
+			var grid = (VfsFile)root.ResolveAsync("Data/Objects/test/grid.cgf").Result!;
+			Exception? failure = null;
+			var thread = new Thread(() =>
+			{
+				try { ModelExport.WriteGltf(grid, Path.Combine(this._directory, "grid.glb")); }
+				catch (Exception ex) { failure = ex; }
+			}, maxStackSize: 256 * 1024);
+
+			thread.Start();
+			thread.Join();
+
+			Assert.Null(failure);
+			Assert.True(new FileInfo(Path.Combine(this._directory, "grid.glb")).Length > 80_000 * 3 * 4);
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
+
+	[Fact]
 	public void ReadsASkeleton()
 	{
 		var skeleton = IvoSkeleton.Read(IvoBuilder.SkeletonFile(("root", -1, Vector3.Zero), ("muzzle", 0, new Vector3(0, 5, 0))))!;

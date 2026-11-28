@@ -70,6 +70,11 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	/// <summary>
+	/// Waits for UI work that comes back to the UI thread, running it meanwhile (blocking would deadlock)
+	/// </summary>
+	private static void Await(Task task) => WaitFor(() => task.IsCompleted, "the task");
+
+	/// <summary>
 	/// A named control anywhere in the window, including inside the dock panes' views
 	/// </summary>
 	private static T? Find<T>(Window window, String name) where T : Control =>
@@ -489,6 +494,36 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void ExportsAModelForEachChoice()
+	{
+		var path = Path.Combine(this._directory, "Models.p4k");
+		IvoBuilder.CubeArchive().Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			var cube = (VfsFile)viewModel.Root!.ResolveAsync("Data/Objects/test/cube.cgf").Result!;
+			Assert.True(MainWindowViewModel.IsModel(cube));
+			Assert.False(MainWindowViewModel.IsModel((VfsFile)viewModel.Root.ResolveAsync("Data/Objects/test/cube.mtl").Result!));
+
+			var zip = Path.Combine(this._directory, "cube.zip");
+			Await(viewModel.ExportModelAsync(cube, ModelExportKind.Zip, zip));
+			Assert.Contains("Exported cube.cgf", viewModel.StatusText);
+			Assert.True(new FileInfo(zip).Length > 0);
+
+			var gltf = Path.Combine(this._directory, "cube.gltf");
+			Await(viewModel.ExportModelAsync(cube, ModelExportKind.Unreal, gltf));
+			Assert.Contains("1 textures", viewModel.StatusText);
+			Assert.True(File.Exists(Path.Combine(this._directory, "cube_textures", "red_diff.png")));
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void PreviewsA3DModelWithItsTexture()
 	{
 		var path = Path.Combine(this._directory, "Models.p4k");
@@ -518,7 +553,7 @@ public sealed class MainWindowTests : IDisposable
 			Settle();
 			Screenshot(window, "10-model-preview");
 
-			// Auto-orbit turns the camera until the view is handled: a scroll stops it
+			// Auto-orbit turns the camera until the view is dragged; zooming keeps it turning
 			var yaw = preview.Camera.Yaw;
 			viewModel.Preview.ToggleAutoOrbitCommand.Execute(null);
 			Assert.True(preview.AutoOrbit);
@@ -528,6 +563,11 @@ public sealed class MainWindowTests : IDisposable
 			var bounds = preview.Bounds;
 			var centre = preview.TranslatePoint(new Point(bounds.Width / 2, bounds.Height / 2), window)!.Value;
 			window.MouseWheel(centre, new Vector(0, 1));
+			Dispatcher.UIThread.RunJobs();
+			Assert.True(viewModel.Preview.AutoOrbit);
+
+			window.MouseDown(centre, Avalonia.Input.MouseButton.Left);
+			window.MouseUp(centre, Avalonia.Input.MouseButton.Left);
 			Dispatcher.UIThread.RunJobs();
 			Assert.False(viewModel.Preview.AutoOrbit);
 			yaw = preview.Camera.Yaw;

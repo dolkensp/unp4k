@@ -92,7 +92,7 @@
         <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" PreferGpu="{Binding UseGpu}" AutoOrbit="{Binding AutoOrbit}" Name="ModelPreview" />
               <!-- Auto-orbit: turns around the model until the view is handled -->
               <ToggleButton IsChecked="{Binding AutoOrbit}" Name="OrbitToggle" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8"
-                            Padding="10,4" FontSize="11" Opacity="0.85" ToolTip.Tip="Turn slowly around the model; drag, pan or scroll to stop">
+                            Padding="10,4" FontSize="11" Opacity="0.85" ToolTip.Tip="Turn slowly around the model; drag or pan to stop (zooming keeps it turning)">
                 <StackPanel Orientation="Horizontal" Spacing="5">
                   <TextBlock Text="⟳" FontSize="13" VerticalAlignment="Center" />
                   <TextBlock Text="Auto-Orbit" VerticalAlignment="Center" />

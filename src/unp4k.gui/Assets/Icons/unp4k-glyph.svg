@@ -1,0 +1,108 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1254 1254">
+  <title>unp4k</title>
+  <defs>
+    <radialGradient id="bg" cx="50%" cy="42%" r="65%">
+      <stop offset="0" stop-color="#0f2230"/>
+      <stop offset="1" stop-color="#040b11"/>
+    </radialGradient>
+
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur in="SourceGraphic" stdDeviation="9" result="b1"/>
+      <feGaussianBlur in="SourceGraphic" stdDeviation="22" result="b2"/>
+      <feMerge>
+        <feMergeNode in="b2"/>
+        <feMergeNode in="b1"/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <filter id="soft" x="-50%" y="-50%" width="200%" height="200%">
+      <feGaussianBlur stdDeviation="28"/>
+    </filter>
+
+    <!-- lower ring arcs fade out as they pass behind the crate -->
+    <linearGradient id="ringFade" gradientUnits="userSpaceOnUse" x1="0" y1="500" x2="0" y2="790">
+      <stop offset="0" stop-color="#19e6f0" stop-opacity="1"/>
+      <stop offset="1" stop-color="#19e6f0" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="lidEdge" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#6f7b90"/>
+      <stop offset="1" stop-color="#a4afc1"/>
+    </linearGradient>
+    <linearGradient id="lidFrame" x1="0" y1="1" x2="0.3" y2="0">
+      <stop offset="0" stop-color="#8794a9"/>
+      <stop offset="1" stop-color="#b9c3d3"/>
+    </linearGradient>
+    <linearGradient id="lidPanel" gradientUnits="userSpaceOnUse" x1="560" y1="450" x2="680" y2="265">
+      <stop offset="0" stop-color="#2a8ea3"/>
+      <stop offset="0.45" stop-color="#1a4a5c"/>
+      <stop offset="1" stop-color="#142a3a"/>
+    </linearGradient>
+    <radialGradient id="opening" gradientUnits="userSpaceOnUse" cx="625" cy="505" r="230" gradientTransform="translate(625 505) scale(1 0.45) translate(-625 -505)">
+      <stop offset="0" stop-color="#e6ffff"/>
+      <stop offset="0.35" stop-color="#5ff3fb"/>
+      <stop offset="1" stop-color="#0f6f86"/>
+    </radialGradient>
+    <radialGradient id="spill" gradientUnits="userSpaceOnUse" cx="625" cy="470" r="220" gradientTransform="translate(625 470) scale(1 0.7) translate(-625 -470)">
+      <stop offset="0" stop-color="#7ff6ff" stop-opacity="0.75"/>
+      <stop offset="0.5" stop-color="#19e6f0" stop-opacity="0.25"/>
+      <stop offset="1" stop-color="#19e6f0" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="rimFront" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0" stop-color="#aab5c7"/>
+      <stop offset="1" stop-color="#8d99ad"/>
+    </linearGradient>
+    <linearGradient id="bodyFront" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#34405a"/>
+      <stop offset="1" stop-color="#1e2739"/>
+    </linearGradient>
+    <linearGradient id="bodySide" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#55617a"/>
+      <stop offset="1" stop-color="#363f55"/>
+    </linearGradient>
+  </defs>
+
+  <!-- background tile -->
+  <rect x="18" y="18" width="1218" height="1218" rx="236" fill="url(#bg)"/>
+
+  <g id="art" transform="translate(-121.8 51) scale(1.2)">
+    <!-- ring: centre (624,501) r=396, broken at both sides just above the equator -->
+    <g fill="none" stroke-width="16" stroke-linecap="round" filter="url(#glow)">
+      <path d="M229.5 466.5 A396 396 0 0 1 1018.5 466.5" stroke="#19e6f0"/>
+      <path d="M1019.8 514.8 A396 396 0 0 1 822 844" stroke="url(#ringFade)"/>
+      <path d="M228.2 514.8 A396 396 0 0 0 426 844" stroke="url(#ringFade)"/>
+    </g>
+
+    <!-- lid, hinged on the back edge of the crate and swung open towards the viewer -->
+    <polygon points="350,490 490,270 890,225 868,197 466,242 328,464" fill="url(#lidEdge)" stroke="#5d687c" stroke-width="2" stroke-linejoin="round"/>
+    <polygon points="350,490 750,445 890,225 490,270" fill="url(#lidFrame)" stroke-linejoin="round"/>
+    <polygon points="390.5,470 730.5,432 849.5,245 509.5,283" fill="url(#lidPanel)"/>
+    <polygon points="390.5,470 730.5,432 849.5,245 509.5,283" fill="none" stroke="#19e6f0" stroke-width="5" stroke-linejoin="round" filter="url(#glow)" opacity="0.9"/>
+
+    <!-- crate top: rim surface and glowing opening -->
+    <polygon points="350,498 500,560 900,515 750,453" fill="#c3ccdb" stroke-linejoin="round"/>
+    <polygon points="391,499 519,552 859,514 731,461" fill="url(#opening)"/>
+
+    <!-- light spilling out of the crate -->
+    <ellipse cx="625" cy="450" rx="250" ry="150" fill="url(#spill)" filter="url(#soft)"/>
+
+    <!-- rim band -->
+    <polygon points="350,498 500,560 500,605 350,543" fill="#7c879b"/>
+    <polygon points="500,560 900,515 900,560 500,605" fill="url(#rimFront)"/>
+
+    <!-- body -->
+    <polygon points="350,543 500,605 500,820 350,735" fill="url(#bodySide)"/>
+    <polygon points="500,605 900,560 900,770 500,820" fill="url(#bodyFront)"/>
+
+    <!-- bevelled vertical edge between the side and the front -->
+    <polygon points="500,560 528,557 528,816 500,820" fill="#6d7990" opacity="0.6"/>
+    <polygon points="500,560 528,557 528,602 500,605" fill="#d2d9e5" opacity="0.7"/>
+
+    <!-- edge highlights -->
+    <polyline points="350,498 500,560 900,515" fill="none" stroke="#e3e8f0" stroke-width="3" stroke-linejoin="round" opacity="0.8"/>
+    <polyline points="350,543 500,605 900,560" fill="none" stroke="#1b2333" stroke-width="3" opacity="0.6"/>
+
+    <!-- status light on the front face -->
+    <line x1="648" y1="634" x2="796" y2="617" stroke="#19e6f0" stroke-width="22" stroke-linecap="round" filter="url(#glow)"/>
+  </g>
+</svg>

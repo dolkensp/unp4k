@@ -27,7 +27,7 @@ public sealed class ModelPreview : Border
 	public static readonly StyledProperty<Boolean> PreferGpuProperty = AvaloniaProperty.Register<ModelPreview, Boolean>(nameof(PreferGpu), defaultValue: true);
 
 	/// <summary>
-	/// Turn slowly around the model until the view is dragged, panned or zoomed (which turns this off)
+	/// Turn slowly around the model until the view is dragged or panned (which turns this off; zooming does not)
 	/// </summary>
 	public static readonly StyledProperty<Boolean> AutoOrbitProperty =
 		AvaloniaProperty.Register<ModelPreview, Boolean>(nameof(AutoOrbit), defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
@@ -317,8 +317,8 @@ public sealed class ModelPreview : Border
 
 	protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
 	{
+		// Zooming keeps the orbit going (only dragging or panning takes over the view)
 		base.OnPointerWheelChanged(e);
-		this.StopOrbit();
 		this._camera.Zoom(e.Delta.Y > 0 ? 0.9f : 1.1f);
 		this.Refresh();
 		e.Handled = true;

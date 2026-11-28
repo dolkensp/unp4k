@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Input;
 using Avalonia.Interactivity;
 using Avalonia.Media;
@@ -10,6 +11,7 @@ using Avalonia.VisualTree;
 using AvaloniaEdit;
 using AvaloniaEdit.Document;
 using AvaloniaEdit.Highlighting;
+using unp4k.archive.Vfs;
 using unp4k.gui.ViewModels;
 
 namespace unp4k.gui.Views;
@@ -29,7 +31,7 @@ public partial class MainWindow : Window
 		this.InitializeComponent();
 
 		this.StartOpenButton.Click += async (_, _) => await this.PickAndOpenAsync();
-		this.ExtractButton.Click += async (_, _) => await this.PickAndExtractAsync();
+		this.ExtractButton.Click += async (_, _) => await this.ExportAsync();
 		this.AddHandler(DragDrop.DropEvent, this.OnDrop);
 	}
 
@@ -108,7 +110,65 @@ public partial class MainWindow : Window
 
 	// Menu items (NativeMenu: the macOS menu bar, or the in-window menu elsewhere)
 	private void OnOpenMenu(Object? sender, EventArgs e) => _ = this.PickAndOpenAsync();
-	private void OnExtractMenu(Object? sender, EventArgs e) => _ = this.PickAndExtractAsync();
+	private void OnExtractMenu(Object? sender, EventArgs e) => _ = this.ExportAsync();
+
+	/// <summary>
+	/// One model selected: offer its export choices; otherwise extract the selection (or folder)
+	/// </summary>
+	private async Task ExportAsync()
+	{
+		if (this._viewModel?.SelectedItems is [{ Node: VfsFile file }] && MainWindowViewModel.IsModel(file))
+		{
+			this.ShowModelExportMenu(file);
+			return;
+		}
+
+		await this.PickAndExtractAsync();
+	}
+
+	private void ShowModelExportMenu(VfsFile file)
+	{
+		var name = Path.GetFileNameWithoutExtension(file.Name);
+
+		MenuItem Item(String header, String tip, ModelExportKind kind, String extension, String type) => new MenuItem
+		{
+			Header = header,
+			Command = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(() => this.SaveModelAsync(file, kind, name + extension, type)),
+			[ToolTip.TipProperty] = tip,
+		};
+
+		var menu = new MenuFlyout
+		{
+			Placement = PlacementMode.BottomEdgeAlignedRight,
+			Items =
+			{
+				Item("Raw file…", "The file exactly as stored in the archive", ModelExportKind.Raw, Path.GetExtension(file.Name), "Model"),
+				Item("Raw file + related files (.zip)…", "The model, its geometry and levels of detail, its materials and every texture they use, with their archive paths", ModelExportKind.Zip, ".zip", "Zip archive"),
+				new Separator(),
+				Item("Blender (.glb)…", "glTF 2.0, textures included: File > Import > glTF 2.0", ModelExportKind.Blender, ".glb", "glTF binary"),
+				Item("Unreal Engine (.gltf + textures)…", "glTF 2.0 with its textures beside it: drag into the Content Browser (Unreal 5 imports glTF natively)", ModelExportKind.Unreal, ".gltf", "glTF"),
+				Item("Unity (.glb, needs glTFast)…", "glTF 2.0, textures included: import with Unity's glTFast package (com.unity.cloud.gltfast)", ModelExportKind.Unity, ".glb", "glTF binary"),
+				Item("Godot (.glb)…", "glTF 2.0, textures included: drop into the project (Godot imports glTF natively)", ModelExportKind.Godot, ".glb", "glTF binary"),
+			},
+		};
+
+		menu.ShowAt(this.ExtractButton);
+	}
+
+	private async Task SaveModelAsync(VfsFile file, ModelExportKind kind, String suggested, String type)
+	{
+		var extension = Path.GetExtension(suggested);
+		var target = await this.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+		{
+			Title = $"Export {file.Name}",
+			SuggestedFileName = suggested,
+			DefaultExtension = extension.TrimStart('.'),
+			FileTypeChoices = new[] { new FilePickerFileType(type) { Patterns = new[] { "*" + extension } } },
+		});
+
+		var path = target?.TryGetLocalPath();
+		if (path != null && this._viewModel != null) await this._viewModel.ExportModelAsync(file, kind, path);
+	}
 	private void OnQuitMenu(Object? sender, EventArgs e) => this.Close();
 	private void OnResetLayoutMenu(Object? sender, EventArgs e) => this.ResetLayout();
 

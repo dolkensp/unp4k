@@ -126,6 +126,16 @@ namespace unp4k.archive.Models
 		public ModelVariant? Variant { get; init; }
 
 		/// <summary>
+		/// Every .mtl the model's materials came from (each part's, and their layers')
+		/// </summary>
+		public IReadOnlyList<VfsFile> MaterialFiles { get; init; } = Array.Empty<VfsFile>();
+
+		/// <summary>
+		/// The model files put together, for a character (.cdf): its skeleton and attachments
+		/// </summary>
+		public IReadOnlyList<VfsFile> Parts { get; init; } = Array.Empty<VfsFile>();
+
+		/// <summary>
 		/// How many parts were put together (a character's attachments); 1 for a single model
 		/// </summary>
 		public Int32 PartCount { get; init; } = 1;
@@ -193,6 +203,7 @@ namespace unp4k.archive.Models
 			{
 				Mesh = part.Mesh, Materials = part.Materials, MaterialFile = part.MaterialFile?.FullPath, Palette = palette, Warnings = warnings,
 				VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = modelFile.FullPath, Variant = variant,
+				MaterialFiles = MaterialFilesOf(root, new[] { part }),
 			};
 		}
 
@@ -208,9 +219,35 @@ namespace unp4k.archive.Models
 				: null;
 
 		/// <summary>
+		/// The parts' .mtl files and the layer .mtl files their materials use
+		/// </summary>
+		private static List<VfsFile> MaterialFilesOf(VfsFolder root, IEnumerable<Part> parts)
+		{
+			var files = new List<VfsFile>();
+
+			foreach (var part in parts)
+			{
+				if (part.MaterialFile != null) files.Add(part.MaterialFile);
+
+				foreach (var layer in part.Materials.Where(m => m != null).SelectMany(m => m!.Layers))
+				{
+					if (ResolveData(root, Path.ChangeExtension(layer.Path, ".mtl")) is { } file) files.Add(file);
+				}
+			}
+
+			return files.DistinctBy(f => f.FullPath, StringComparer.OrdinalIgnoreCase).ToList();
+		}
+
+		/// <summary>
 		/// A model's mesh and materials (textures not yet loaded)
 		/// </summary>
-		private sealed record Part(IvoModel Mesh, List<ModelMaterial?> Materials, VfsFile? MaterialFile);
+		private sealed record Part(IvoModel Mesh, List<ModelMaterial?> Materials, VfsFile? MaterialFile)
+		{
+			/// <summary>
+			/// The model file it was read from
+			/// </summary>
+			public VfsFile? File { get; init; }
+		}
 
 		/// <summary>
 		/// Reads a model and finds its materials: <paramref name="materialOverride"/> if given, else the
@@ -248,10 +285,10 @@ namespace unp4k.archive.Models
 			if (mtl == null)
 			{
 				if (!String.IsNullOrEmpty(mesh.MaterialPath)) warnings.Add($"Material not found: {mesh.MaterialPath}");
-				return new Part(mesh, new List<ModelMaterial?>(), null);
+				return new Part(mesh, new List<ModelMaterial?>(), null) { File = modelFile };
 			}
 
-			return new Part(mesh, ReadMaterials(mtl, root, palette, warnings), mtl);
+			return new Part(mesh, ReadMaterials(mtl, root, palette, warnings), mtl) { File = modelFile };
 		}
 
 		/// <summary>
@@ -424,7 +461,7 @@ namespace unp4k.archive.Models
 		/// <summary>
 		/// The outermost root (a model inside an opened .socpak still refers to Data paths in Data.p4k)
 		/// </summary>
-		private static VfsFolder TopRoot(VfsNode node)
+		internal static VfsFolder TopRoot(VfsNode node)
 		{
 			var folder = node as VfsFolder ?? node.Parent!;
 			while (folder.Parent != null) folder = folder.Parent;
@@ -434,7 +471,7 @@ namespace unp4k.archive.Models
 		/// <summary>
 		/// Finds a path relative to the game's Data folder (with or without the "Data/" prefix)
 		/// </summary>
-		private static VfsFile? ResolveData(VfsFolder root, String path)
+		internal static VfsFile? ResolveData(VfsFolder root, String path)
 		{
 			path = path.Replace('\\', '/').TrimStart('/');
 
@@ -741,6 +778,9 @@ namespace unp4k.archive.Models
 		/// </summary>
 		private static void LoadTextures(IReadOnlyList<ModelMaterial?> materials, VfsFolder root, Int32 maxSize, List<String> warnings, CancellationToken cancellationToken)
 		{
+			// 0: materials only (finding files to export, say)
+			if (maxSize <= 0) return;
+
 			var paths = materials.Where(m => m is { Hidden: false, TexturePath: not null }).Select(m => m!.TexturePath!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 			var decoded = new ConcurrentDictionary<String, DdsImage?>(StringComparer.OrdinalIgnoreCase);
 			var missing = new ConcurrentBag<String>();

@@ -13,6 +13,8 @@
     <!-- Workstation GC keeps the memory footprint small for an interactive app -->
     <ServerGarbageCollection>false</ServerGarbageCollection>
     <ConcurrentGarbageCollection>true</ConcurrentGarbageCollection>
+    <!-- Regenerate from Assets/Icons/unp4k.svg with tools/icons (npm run render) -->
+    <ApplicationIcon>Assets\Icons\unp4k.ico</ApplicationIcon>
   </PropertyGroup>
 
   <PropertyGroup Condition="'$(Configuration)'=='Release'">
@@ -33,6 +35,10 @@
     <PackageReference Include="Dock.Avalonia.Themes.Fluent" Version="12.1.0.6" />
     <PackageReference Include="Dock.Model.Mvvm" Version="12.1.0.6" />
     <PackageReference Include="CommunityToolkit.Mvvm" Version="8.4.0" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <AvaloniaResource Include="Assets\Icons\unp4k.ico" />
   </ItemGroup>
 
   <ItemGroup>

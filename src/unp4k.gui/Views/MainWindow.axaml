@@ -6,6 +6,7 @@
         x:Class="unp4k.gui.Views.MainWindow"
         x:DataType="vm:MainWindowViewModel"
         Title="{Binding Title}"
+        Icon="/Assets/Icons/unp4k.ico"
         Width="1400" Height="860" MinWidth="760" MinHeight="420"
         DragDrop.AllowDrop="True">
 
@@ -15,7 +16,7 @@
       <NativeMenuItem Header="File">
         <NativeMenu>
           <NativeMenuItem Header="Open…" Click="OnOpenMenu" />
-          <NativeMenuItem Header="Extract…" IsEnabled="{Binding HasRoot}" Click="OnExtractMenu" />
+          <NativeMenuItem Header="Export…" IsEnabled="{Binding HasRoot}" Click="OnExtractMenu" />
           <NativeMenuItemSeparator />
           <NativeMenuItem Header="Quit" Click="OnQuitMenu" />
         </NativeMenu>
@@ -79,13 +80,13 @@
           </TextBox.KeyBindings>
         </TextBox>
         <Button Grid.Column="4" Classes="tool" Name="ExtractButton" IsEnabled="{Binding HasRoot}"
-                ToolTip.Tip="Extract the selected items, or this folder, to disk">
+                ToolTip.Tip="Export the selected items, or this folder, to disk. A model offers its related files and formats for Blender, Unreal, Unity and Godot.">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <PathIcon Data="{StaticResource Icon.Extract}" />
-            <TextBlock Text="Extract" VerticalAlignment="Center" />
+            <TextBlock Text="Export" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
-        <TextBox Grid.Column="7" Name="SearchBox" Text="{Binding SearchText}" IsEnabled="{Binding HasRoot}"
+        <TextBox Grid.Column="5" Name="SearchBox" Text="{Binding SearchText}" IsEnabled="{Binding HasRoot}"
                  PlaceholderText="Search all files (Ctrl+F)" VerticalContentAlignment="Center">
           <TextBox.InnerLeftContent>
             <PathIcon Data="{StaticResource Icon.Search}" Margin="8,0,0,0" Opacity="0.6" />

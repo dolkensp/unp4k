@@ -63,13 +63,19 @@ Once mounted, CryXML files are served as standard XML and DataForge records are 
 unp4k.gui [path-to-file]
 ```
 
-You can also drag a file onto the window, or use **Open**.
+You can also drag a file onto the window, or use **File ▸ Open**.
 
-- **Browse** with the folder tree, the file list (click a column header to sort), the address bar (type a path and press Enter), and Back / Forward / Up (`Alt+Left`, `Alt+Right`, `Alt+Up` or `Backspace`).
+- **Browse** with the P4K Explorer tree (folders and files), the file list (click a column header to sort), the address bar (type a path and press Enter), and Back / Forward / Up (`Alt+Left`, `Alt+Right`, `Alt+Up` or `Backspace`).
 - **Open containers** such as `Game.dcb` or nested `.pak`/`.socpak` archives by double-clicking them. They open in place, so their contents appear in the tree and you can type paths through them (e.g. `Data/Game.dcb/libs/foundry/records/...`).
-- **Preview** the selected file: CryXML is shown as XML, DataForge records as XML, text with syntax highlighting, DDS textures as images (including Star Citizen's split `.dds.N` mip files), 3D models (`.cgf`, `.cga`, `.skin`, `.chr`) with their materials and textures (drag to orbit, scroll to zoom, double-click to reset), and anything else as hex.
+- **Related files nest** under the file they belong to, in the list and the tree: geometry (`.cgfm`, `.cgam`, `.skinm`, `.chrm`), levels of detail (`_lod1`…) and split texture parts (`.dds.N`, `.dds.a`).
+- **Preview** the selected file: CryXML is shown as XML, DataForge records as XML, text with syntax highlighting, DDS textures as images (including Star Citizen's split `.dds.N` mip files), materials (`.mtl`) as rendered material balls above their XML, and anything else as hex.
+- **3D models** (`.cgf`, `.cga`, `.skin`, `.chr`, and `.cdf` characters put together from their parts) show with their materials, textures and paint. Drag to orbit, right-drag to pan, scroll to zoom, double-click to reset. **Paint** picks a livery or paint the game defines (ship liveries, weapon and armour paints). **View** sets the mode (Textured, Solid, Wireframe), the renderer (GPU with OpenGL, or CPU; the CPU is used if OpenGL is unavailable) and **Auto-Orbit**.
+- **Panes**: the P4K Explorer and Preview can be docked to any side, tabbed together, or pulled out into their own windows; **View ▸ Preview Always on Top** keeps a floating preview above other windows, and **View ▸ Reset Layout** restores the default.
 - **Search** all file names with the search box (`Ctrl+F`). It also searches containers you have opened.
-- **Extract** the selected files and folders, or the current folder, with **Extract**. CryXML is converted to readable XML.
+- **Export** the selected files and folders, or the current folder, with **Export**. CryXML is converted to readable XML. For a model, Export offers:
+  - the **raw file** as stored;
+  - the **raw file with its related files** as a `.zip`: geometry, levels of detail, materials (with their layers) and every texture they use, at their archive paths;
+  - **glTF 2.0** for **Blender** or **Godot** (`.glb`), **Unreal Engine 5** (`.gltf` with the textures beside it: drag it into the Content Browser), or **Unity** (`.glb`, with Unity's glTFast package). The model is put together and converted to Y-up, with full-size diffuse and normal textures, the chosen paint, and cut-out or blended transparency for decals and glass.
 - **Decode** (on by default) converts CryXML and opens containers as folders. Untick it to see and extract every file exactly as stored in the archive, e.g. to get original files for validation or testing.
 
 Everything is read through memory-mapped files. The index stores one 8-byte offset per entry and the folder tree is built in a single pass, so a million-entry archive takes about 70 MB of managed memory. File contents are only read when you preview or extract them. A compressed `.dcb` inside a `.p4k` is unpacked to a temporary file and memory-mapped, rather than held in RAM.

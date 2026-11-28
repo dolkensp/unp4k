@@ -86,6 +86,37 @@ public static class IvoBuilder
 			.Add("Data/Objects/test/gun.cdf", cdf);
 	}
 
+	/// <summary>
+	/// A flat grid of n×n quads (2n² triangles) on the XY plane
+	/// </summary>
+	public static (Vector3[] Positions, Vector2[] Uvs, UInt16[] Indices) Grid(Int32 n)
+	{
+		var positions = new List<Vector3>();
+		var uvs = new List<Vector2>();
+		var indices = new List<UInt16>();
+
+		for (var y = 0; y <= n; y++)
+		{
+			for (var x = 0; x <= n; x++)
+			{
+				positions.Add(new Vector3(x, y, (x + y) % 2));
+				uvs.Add(new Vector2(x / (Single)n, y / (Single)n));
+			}
+		}
+
+		for (var y = 0; y < n; y++)
+		{
+			for (var x = 0; x < n; x++)
+			{
+				var a = (UInt16)(y * (n + 1) + x);
+				var b = (UInt16)(a + n + 1);
+				indices.AddRange(new[] { a, b, (UInt16)(a + 1), (UInt16)(a + 1), b, (UInt16)(b + 1) });
+			}
+		}
+
+		return (positions.ToArray(), uvs.ToArray(), indices.ToArray());
+	}
+
 	public static Byte[] ModelFile(String materialPath) => File(new[] { (0x83353333u, Encoding.UTF8.GetBytes(materialPath + "\0\0\0\0")) });
 
 	/// <summary>

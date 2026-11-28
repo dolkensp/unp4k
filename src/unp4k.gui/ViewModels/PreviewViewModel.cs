@@ -66,7 +66,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private Boolean _useGpu = true;
 
 	/// <summary>
-	/// Turn slowly around the model (View > Auto-Orbit); handling the view turns it off
+	/// Turn slowly around the model (View > Auto-Orbit); dragging or panning turns it off, zooming does not
 	/// </summary>
 	[ObservableProperty] private Boolean _autoOrbit;
 

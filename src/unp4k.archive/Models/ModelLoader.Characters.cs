@@ -30,6 +30,7 @@ namespace unp4k.archive.Models
 			var placed = new List<(Part Part, Matrix4x4 Transform)>();
 			var parts = new Dictionary<(String, String?), Part>(); // shared parts (a bullet on two bones) are read once
 			IvoSkeleton? skeleton = null;
+			VfsFile? skeletonFile = null;
 
 			Part? Read(VfsFile file, VfsFile? mtl)
 			{
@@ -51,6 +52,7 @@ namespace unp4k.archive.Models
 			if (definition.SelectSingleNode("Model") is XmlElement model && ResolveData(root, model.GetAttribute("File")) is { } chr)
 			{
 				skeleton = IvoSkeleton.Read(chr.ReadAllBytes());
+				skeletonFile = chr;
 
 				try
 				{
@@ -115,7 +117,9 @@ namespace unp4k.archive.Models
 			{
 				Mesh = mesh, Materials = materials, MaterialFile = null, Palette = palette, Warnings = warnings,
 				VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = cdf.FullPath, Variant = variant,
-				PartCount = placed.Count,
+				PartCount = placed.Count, MaterialFiles = MaterialFilesOf(root, parts.Values.Concat(placed.Select(p => p.Part))),
+				// The skeleton is part of the character even when it has no mesh of its own
+				Parts = placed.Select(p => p.Part.File).Prepend(skeletonFile).Where(f => f != null).Select(f => f!).Distinct().ToList(),
 			};
 		}
 

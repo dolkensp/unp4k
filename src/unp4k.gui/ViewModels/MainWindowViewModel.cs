@@ -594,6 +594,64 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	#region Busy state
 
+	#region Model export
+
+	/// <summary>
+	/// Models get export choices (raw, with related files, or for a 3D tool); other files are extracted
+	/// </summary>
+	public static Boolean IsModel(VfsNode node) => node is VfsFile file && Path.GetExtension(file.Name).ToLowerInvariant() is ".cgf" or ".cga" or ".skin" or ".chr" or ".cdf";
+
+	/// <summary>
+	/// Exports a model: the file as stored, it and everything it uses as a .zip, or glTF for a 3D
+	/// tool (with the paint chosen in the preview, if it is the model shown there)
+	/// </summary>
+	public async Task ExportModelAsync(VfsFile file, ModelExportKind kind, String target)
+	{
+		var cancellation = this.BeginBusy($"Exporting {file.Name}…");
+		var stopwatch = Stopwatch.StartNew();
+		var variant = this.Preview.Model is { } shown && shown.Source == file.FullPath ? shown.Variant : null;
+
+		try
+		{
+			var summary = await Task.Run(() =>
+			{
+				switch (kind)
+				{
+					case ModelExportKind.Raw:
+						using (var source = file.Open())
+						using (var output = File.Create(target)) source.CopyTo(output);
+						return "1 file";
+
+					case ModelExportKind.Zip:
+						var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, cancellation.Token);
+						using (var output = File.Create(target)) unp4k.archive.Models.ModelExport.WriteZip(files, output, cancellation.Token);
+						return $"{files.Count:N0} files";
+
+					default:
+						var result = unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: cancellation.Token);
+						var notes = result.Warnings.Count > 0 ? $" ({result.Warnings.Count} warning(s): {result.Warnings[0]})" : String.Empty;
+						return $"{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}{notes}";
+				}
+			}, cancellation.Token);
+
+			this.StatusText = $"Exported {file.Name} to {target} · {summary} · {stopwatch.Elapsed.TotalSeconds:0.0} s";
+		}
+		catch (OperationCanceledException)
+		{
+			this.StatusText = "Export cancelled";
+		}
+		catch (Exception ex)
+		{
+			this.StatusText = $"Export failed: {ex.Message}";
+		}
+		finally
+		{
+			this.EndBusy(cancellation);
+		}
+	}
+
+	#endregion
+
 	private CancellationTokenSource BeginBusy(String text)
 	{
 		this._busy?.Cancel();
@@ -628,6 +686,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this.CloseRoot();
 	}
 }
+
+/// <summary>
+/// How a model is exported: as stored, with what it uses (.zip), or as glTF for a 3D tool
+/// </summary>
+public enum ModelExportKind { Raw, Zip, Blender, Unreal, Unity, Godot }
 
 public sealed record ExtractRequest(IReadOnlyList<ItemViewModel> Items, String TargetDirectory);
 
