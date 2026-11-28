@@ -258,3 +258,7 @@ paket-files/
 
 .fake
 .ionide
+
+# Star Citizen game data (large binaries, never commit)
+*.p4k
+*.dcb
