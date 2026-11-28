@@ -401,13 +401,31 @@ public sealed class MainWindowTests : IDisposable
 
 			Assert.Equal(12, viewModel.Preview.Model!.TriangleCount);
 			Assert.Contains("12 triangles", viewModel.Preview.Message);
-			Assert.True(window.FindControl<unp4k.gui.Views.ModelView>("ModelPreview")!.IsVisible);
+			var preview = window.FindControl<unp4k.gui.Views.ModelPreview>("ModelPreview")!;
+			Assert.True(preview.IsEffectivelyVisible);
 			Assert.Equal("CGF file", viewModel.SelectedItem!.TypeText);
 
-			// Let the background render land, then capture it
-			var stopwatch = Stopwatch.StartNew();
-			while (stopwatch.ElapsedMilliseconds < 500) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(20); }
+			// Headless has no OpenGL: the CPU renderer (View > Renderer > CPU)
+			viewModel.Preview.SetRendererCommand.Execute("CPU");
+			Assert.False(preview.IsGpu);
+			Assert.Equal("CPU", preview.Renderer);
+
+			static void Settle() { var stopwatch = Stopwatch.StartNew(); while (stopwatch.ElapsedMilliseconds < 500) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(20); } }
+
+			// Let the background render land, then capture it; then each view mode
+			Settle();
 			Screenshot(window, "10-model-preview");
+
+			viewModel.Preview.SetViewModeCommand.Execute("Solid");
+			Assert.True(viewModel.Preview.IsSolid);
+			Assert.Equal(unp4k.archive.Models.ModelViewMode.Solid, preview.Mode);
+			Settle();
+			Screenshot(window, "10b-model-solid");
+
+			viewModel.Preview.SetViewModeCommand.Execute("Wireframe");
+			Assert.Equal(unp4k.archive.Models.ModelViewMode.Wireframe, preview.Mode);
+			Settle();
+			Screenshot(window, "10c-model-wireframe");
 		}
 		finally
 		{

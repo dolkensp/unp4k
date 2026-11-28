@@ -28,7 +28,6 @@ public partial class MainWindow : Window
 	{
 		this.InitializeComponent();
 
-		this.OpenButton.Click += async (_, _) => await this.PickAndOpenAsync();
 		this.StartOpenButton.Click += async (_, _) => await this.PickAndOpenAsync();
 		this.ExtractButton.Click += async (_, _) => await this.PickAndExtractAsync();
 
@@ -188,6 +187,11 @@ public partial class MainWindow : Window
 				break;
 		}
 	}
+
+	// Menu items (NativeMenu: the macOS menu bar, or the in-window menu elsewhere)
+	private void OnOpenMenu(Object? sender, EventArgs e) => _ = this.PickAndOpenAsync();
+	private void OnExtractMenu(Object? sender, EventArgs e) => _ = this.PickAndExtractAsync();
+	private void OnQuitMenu(Object? sender, EventArgs e) => this.Close();
 
 	private async Task PickAndOpenAsync()
 	{

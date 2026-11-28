@@ -18,11 +18,21 @@ public partial class App : Application
 			desktop.MainWindow = new MainWindow { DataContext = viewModel };
 			desktop.Exit += (_, _) => viewModel.Dispose();
 
-			// Open a file passed on the command line (or dropped on the executable)
+			// Open a file passed on the command line (or dropped on the executable); a path inside it
+			// after that is opened too ("Data.p4k Data/Objects/.../ship.cga")
 			var path = desktop.Args?.FirstOrDefault(File.Exists);
-			if (path != null) _ = viewModel.OpenAsync(path);
+			if (path != null) _ = OpenAsync(viewModel, path, desktop.Args!.SkipWhile(a => a != path).Skip(1).FirstOrDefault());
 		}
 
 		base.OnFrameworkInitializationCompleted();
+	}
+
+	private static async Task OpenAsync(MainWindowViewModel viewModel, String path, String? inside)
+	{
+		await viewModel.OpenAsync(path);
+		if (String.IsNullOrEmpty(inside)) return;
+
+		viewModel.AddressText = inside;
+		await viewModel.GoToAddressAsync();
 	}
 }

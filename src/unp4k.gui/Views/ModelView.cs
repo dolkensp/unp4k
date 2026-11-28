@@ -10,7 +10,7 @@ using unp4k.archive.Models;
 namespace unp4k.gui.Views;
 
 /// <summary>
-/// Interactive 3D preview: drag to orbit, scroll to zoom, double-click to reset. Frames are drawn
+/// CPU 3D preview (input is handled by <see cref="ModelPreview"/>). Frames are drawn
 /// by the CPU renderer on a background thread; while dragging they render at half resolution, and
 /// only the latest request is rendered when input arrives faster than frames.
 /// </summary>
@@ -24,74 +24,37 @@ public sealed class ModelView : Control
 		set => this.SetValue(ModelProperty, value);
 	}
 
-	private ModelCamera _camera = new();
 	private WriteableBitmap? _bitmap;
-	private Point? _dragFrom;
 	private Boolean _rendering;
 	private Boolean _pending;
 
+	/// <summary>
+	/// Shared with the host (<see cref="ModelPreview"/>), which handles input
+	/// </summary>
+	public ModelCamera Camera { get; set; } = new();
+
+	public ModelViewMode Mode { get; set; }
+
+	/// <summary>
+	/// While the view is being dragged, frames render at half resolution to keep up
+	/// </summary>
+	public Boolean Dragging { get; set; }
+
 	static ModelView()
 	{
-		FocusableProperty.OverrideDefaultValue<ModelView>(true);
 		ClipToBoundsProperty.OverrideDefaultValue<ModelView>(true);
 	}
 
 	protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
 	{
 		base.OnPropertyChanged(change);
-
-		if (change.Property == ModelProperty)
-		{
-			this._camera = new ModelCamera();
-			this.RequestRender();
-		}
-		else if (change.Property == BoundsProperty)
-		{
-			this.RequestRender();
-		}
+		if (change.Property == ModelProperty || change.Property == BoundsProperty) this.RequestRender();
 	}
 
-	protected override void OnPointerPressed(PointerPressedEventArgs e)
-	{
-		base.OnPointerPressed(e);
-
-		if (e.ClickCount == 2)
-		{
-			this._camera = new ModelCamera();
-			this.RequestRender();
-			return;
-		}
-
-		this._dragFrom = e.GetPosition(this);
-		e.Pointer.Capture(this);
-	}
-
-	protected override void OnPointerMoved(PointerEventArgs e)
-	{
-		base.OnPointerMoved(e);
-		if (this._dragFrom is not { } from) return;
-
-		var to = e.GetPosition(this);
-		this._camera.Orbit((Single)(from.X - to.X) * 0.01f, (Single)(to.Y - from.Y) * 0.01f);
-		this._dragFrom = to;
-		this.RequestRender();
-	}
-
-	protected override void OnPointerReleased(PointerReleasedEventArgs e)
-	{
-		base.OnPointerReleased(e);
-		this._dragFrom = null;
-		e.Pointer.Capture(null);
-		this.RequestRender();
-	}
-
-	protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
-	{
-		base.OnPointerWheelChanged(e);
-		this._camera.Zoom(e.Delta.Y > 0 ? 0.9f : 1.1f);
-		this.RequestRender();
-		e.Handled = true;
-	}
+	/// <summary>
+	/// Draws the current camera and mode
+	/// </summary>
+	public void Refresh() => this.RequestRender();
 
 	/// <summary>
 	/// Renders the current view; if a frame is already in progress, one more follows it
@@ -113,17 +76,18 @@ public sealed class ModelView : Control
 		}
 
 		var scaling = TopLevel.GetTopLevel(this)?.RenderScaling ?? 1;
-		var detail = this._dragFrom != null ? 0.5 : 1.0;
+		var detail = this.Dragging ? 0.5 : 1.0;
 		var width = Math.Max(1, (Int32)(this.Bounds.Width * scaling * detail));
 		var height = Math.Max(1, (Int32)(this.Bounds.Height * scaling * detail));
-		var camera = new ModelCamera { Yaw = this._camera.Yaw, Pitch = this._camera.Pitch, Distance = this._camera.Distance };
+		var camera = new ModelCamera { Yaw = this.Camera.Yaw, Pitch = this.Camera.Pitch, Distance = this.Camera.Distance };
+		var mode = this.Mode;
 
 		this._rendering = true;
 
 		Task.Run(() =>
 		{
 			var pixels = new UInt32[width * height];
-			ModelRenderer.Render(model, camera, width, height, pixels);
+			ModelRenderer.Render(model, camera, width, height, pixels, mode);
 			return pixels;
 		}).ContinueWith(task =>
 		{

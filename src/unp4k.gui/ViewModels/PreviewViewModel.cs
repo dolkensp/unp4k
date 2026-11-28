@@ -52,6 +52,31 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[ObservableProperty] private IReadOnlyList<MaterialCardViewModel>? _materials;
 
 	/// <summary>
+	/// How 3D models are drawn (View ▸ View Mode)
+	/// </summary>
+	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(IsTextured), nameof(IsSolid), nameof(IsWireframe))]
+	private unp4k.archive.Models.ModelViewMode _viewMode = Enum.TryParse<unp4k.archive.Models.ModelViewMode>(Environment.GetEnvironmentVariable("UNP4K_VIEW_MODE"), true, out var mode) ? mode : default;
+
+	/// <summary>
+	/// Draw models on the GPU when it works (View ▸ Renderer); off uses the CPU renderer
+	/// </summary>
+	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(UseCpu))]
+	private Boolean _useGpu = true;
+
+	public Boolean IsTextured => this.ViewMode == unp4k.archive.Models.ModelViewMode.Textured;
+	public Boolean IsSolid => this.ViewMode == unp4k.archive.Models.ModelViewMode.Solid;
+	public Boolean IsWireframe => this.ViewMode == unp4k.archive.Models.ModelViewMode.Wireframe;
+	public Boolean UseCpu => !this.UseGpu;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void SetViewMode(String mode) => this.ViewMode = Enum.Parse<unp4k.archive.Models.ModelViewMode>(mode);
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void SetRenderer(String renderer) => this.UseGpu = renderer == "GPU";
+
+	/// <summary>
 	/// Raised (on the UI thread) when a preview has finished loading
 	/// </summary>
 	public event EventHandler? Loaded;
@@ -140,7 +165,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 					case ContentKind.Model:
 						var model = unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token);
 						var textured = model.Materials.Count(m => m?.Texture != null);
-						var summary = $"{model.TriangleCount:N0} triangles, {model.Mesh.Submeshes.Length} parts, {model.Materials.Count} materials ({textured} textured). Drag to orbit, scroll to zoom, double-click to reset.";
+						var summary = $"{model.TriangleCount:N0} triangles, {model.Mesh.Submeshes.Length} parts, {model.Materials.Count} materials ({textured} textured). Drag to orbit, right-drag to pan, scroll to zoom, double-click to reset.";
 						if (model.Warnings.Count > 0) summary += " " + String.Join(" ", model.Warnings);
 						return new Result(PreviewKind.Model, summary, Model: model);
 

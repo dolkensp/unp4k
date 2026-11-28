@@ -55,6 +55,16 @@ namespace unp4k.archive.Models
 		public Int32 PaletteSlot { get; init; }
 
 		/// <summary>
+		/// See-through (Glass shaders): drawn blended after everything else
+		/// </summary>
+		public Boolean IsGlass => this.Shader.StartsWith("Glass", StringComparison.OrdinalIgnoreCase);
+
+		/// <summary>
+		/// Laid over other surfaces (decal flag, mesh decals): drawn blended, by texture alpha, on top
+		/// </summary>
+		public Boolean IsDecal => this.Shader.Equals("MeshDecal", StringComparison.OrdinalIgnoreCase) || this.Flags.Any(f => f.Equals("DECAL", StringComparison.OrdinalIgnoreCase));
+
+		/// <summary>
 		/// Not drawn (NoDraw shader: proxies, placeholders)
 		/// </summary>
 		public Boolean Hidden { get; init; }

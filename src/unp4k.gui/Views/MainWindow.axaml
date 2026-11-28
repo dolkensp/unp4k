@@ -81,6 +81,46 @@
     </Style>
   </Window.Styles>
 
+  <NativeMenu.Menu>
+    <NativeMenu>
+      <NativeMenuItem Header="File">
+        <NativeMenu>
+          <NativeMenuItem Header="Open…" Click="OnOpenMenu" />
+          <NativeMenuItem Header="Extract…" IsEnabled="{Binding HasRoot}" Click="OnExtractMenu" />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Quit" Click="OnQuitMenu" />
+        </NativeMenu>
+      </NativeMenuItem>
+      <NativeMenuItem Header="View">
+        <NativeMenu>
+          <NativeMenuItem Header="Decode Contents" ToggleType="CheckBox" IsChecked="{Binding DecodeContents}"
+                          ToolTip="Convert CryXML to XML and open .dcb/.socpak/.pak files as folders. Off shows and extracts files exactly as stored." />
+          <NativeMenuItemSeparator />
+          <NativeMenuItem Header="View Mode">
+            <NativeMenu>
+              <NativeMenuItem Header="Textured" ToggleType="Radio" IsChecked="{Binding Preview.IsTextured}" Command="{Binding Preview.SetViewModeCommand}" CommandParameter="Textured" />
+              <NativeMenuItem Header="Solid" ToggleType="Radio" IsChecked="{Binding Preview.IsSolid}" Command="{Binding Preview.SetViewModeCommand}" CommandParameter="Solid" />
+              <NativeMenuItem Header="Wireframe" ToggleType="Radio" IsChecked="{Binding Preview.IsWireframe}" Command="{Binding Preview.SetViewModeCommand}" CommandParameter="Wireframe" />
+            </NativeMenu>
+          </NativeMenuItem>
+          <NativeMenuItem Header="Renderer">
+            <NativeMenu>
+              <NativeMenuItem Header="GPU (OpenGL)" ToggleType="Radio" IsChecked="{Binding Preview.UseGpu}" Command="{Binding Preview.SetRendererCommand}" CommandParameter="GPU" />
+              <NativeMenuItem Header="CPU" ToggleType="Radio" IsChecked="{Binding Preview.UseCpu}" Command="{Binding Preview.SetRendererCommand}" CommandParameter="CPU" />
+            </NativeMenu>
+          </NativeMenuItem>
+        </NativeMenu>
+      </NativeMenuItem>
+      <NativeMenuItem Header="Go">
+        <NativeMenu>
+          <NativeMenuItem Header="Back" Command="{Binding BackCommand}" />
+          <NativeMenuItem Header="Forward" Command="{Binding ForwardCommand}" />
+          <NativeMenuItem Header="Up" Command="{Binding UpCommand}" />
+        </NativeMenu>
+      </NativeMenuItem>
+    </NativeMenu>
+  </NativeMenu.Menu>
+
   <Window.KeyBindings>
     <KeyBinding Gesture="Alt+Left" Command="{Binding BackCommand}" />
     <KeyBinding Gesture="Alt+Right" Command="{Binding ForwardCommand}" />
@@ -89,34 +129,29 @@
 
   <DockPanel>
 
-    <!-- Toolbar: open, navigation, address, search -->
+    <!-- Menu: in the system menu bar on macOS, in the window elsewhere -->
+    <NativeMenuBar DockPanel.Dock="Top" />
+
+    <!-- Toolbar: navigation, address, extract, search -->
     <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,280" ColumnSpacing="4">
-        <Button Grid.Column="0" Classes="tool" Name="OpenButton" ToolTip.Tip="Open a .p4k or .dcb file (Ctrl+O)">
-          <StackPanel Orientation="Horizontal" Spacing="6">
-            <PathIcon Data="{StaticResource Icon.Open}" />
-            <TextBlock Text="Open" VerticalAlignment="Center" />
-          </StackPanel>
-        </Button>
-        <Button Grid.Column="1" Classes="tool" Command="{Binding BackCommand}" ToolTip.Tip="Back (Alt+Left)">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,280" ColumnSpacing="4">
+        <Button Grid.Column="0" Classes="tool" Command="{Binding BackCommand}" ToolTip.Tip="Back (Alt+Left)">
           <PathIcon Data="{StaticResource Icon.Back}" />
         </Button>
-        <Button Grid.Column="2" Classes="tool" Command="{Binding ForwardCommand}" ToolTip.Tip="Forward (Alt+Right)">
+        <Button Grid.Column="1" Classes="tool" Command="{Binding ForwardCommand}" ToolTip.Tip="Forward (Alt+Right)">
           <PathIcon Data="{StaticResource Icon.Forward}" />
         </Button>
-        <Button Grid.Column="3" Classes="tool" Command="{Binding UpCommand}" ToolTip.Tip="Up (Alt+Up / Backspace)">
+        <Button Grid.Column="2" Classes="tool" Command="{Binding UpCommand}" ToolTip.Tip="Up (Alt+Up / Backspace)">
           <PathIcon Data="{StaticResource Icon.Up}" />
         </Button>
-        <TextBox Grid.Column="4" Name="AddressBox" Text="{Binding AddressText}" IsEnabled="{Binding HasRoot}"
+        <TextBox Grid.Column="3" Name="AddressBox" Text="{Binding AddressText}" IsEnabled="{Binding HasRoot}"
                  VerticalContentAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="12"
                  PlaceholderText="Path (Ctrl+L)">
           <TextBox.KeyBindings>
             <KeyBinding Gesture="Enter" Command="{Binding GoToAddressCommand}" />
           </TextBox.KeyBindings>
         </TextBox>
-        <CheckBox Grid.Column="5" Name="DecodeToggle" Content="Decode" IsChecked="{Binding DecodeContents}" IsEnabled="{Binding HasRoot}" Margin="6,0"
-                  ToolTip.Tip="Decode: convert CryXML to XML and open .dcb/.socpak/.pak files as folders. Untick to see and extract files exactly as stored in the archive." />
-        <Button Grid.Column="6" Classes="tool" Name="ExtractButton" IsEnabled="{Binding HasRoot}"
+        <Button Grid.Column="4" Classes="tool" Name="ExtractButton" IsEnabled="{Binding HasRoot}"
                 ToolTip.Tip="Extract the selected items, or this folder, to disk">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <PathIcon Data="{StaticResource Icon.Extract}" />
@@ -298,7 +333,12 @@
               </Border>
             </ScrollViewer>
 
-            <views:ModelView Model="{Binding Model}" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}" Name="ModelPreview" />
+            <Panel IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}">
+              <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" PreferGpu="{Binding UseGpu}" Name="ModelPreview" />
+              <!-- Which renderer is in use (GPU, or the CPU fallback) -->
+              <TextBlock Text="{Binding #ModelPreview.Renderer}" FontSize="10" Margin="8,4" Opacity="0.6" Foreground="White"
+                         HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False" />
+            </Panel>
 
             <ListBox ItemsSource="{Binding Hex}" FontFamily="{StaticResource MonoFont}" FontSize="11" Background="Transparent"
                      ScrollViewer.HorizontalScrollBarVisibility="Auto"

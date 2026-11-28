@@ -39,6 +39,32 @@ public sealed class ModelTests : IDisposable
 		for (var i = 0; i < positions.Length; i++) Assert.True(Vector3.Distance(positions[i] + offset, model.Positions[i]) < 1e-3f);
 	}
 
+	[Theory]
+	[InlineData(40, 0)]
+	[InlineData(0, -25)]
+	[InlineData(-30, 15)]
+	public void PanningMovesTheModelWithThePointer(Single dx, Single dy)
+	{
+		var (positions, uvs, indices) = IvoBuilder.Cube(2);
+		var mesh = IvoModel.Read(IvoBuilder.ModelFile("objects/test/cube"), IvoBuilder.MeshFile(positions, uvs, indices, materialIndex: 0));
+		var model = new LoadedModel { Mesh = mesh, Materials = Array.Empty<ModelMaterial?>(), Warnings = Array.Empty<String>(), VisibleMin = mesh.BoundsMin, VisibleMax = mesh.BoundsMax };
+		const Int32 width = 400, height = 300;
+
+		Vector2 Centre(ModelCamera camera)
+		{
+			var clip = Vector4.Transform(Vector3.Zero, camera.ViewFor(model, width / (Single)height).ViewProjection);
+			return new Vector2((clip.X / clip.W * 0.5f + 0.5f) * width, (0.5f - clip.Y / clip.W * 0.5f) * height);
+		}
+
+		var camera = new ModelCamera();
+		var before = Centre(camera);
+		camera.Pan(dx, dy, height);
+		var after = Centre(camera);
+
+		Assert.Equal(dx, after.X - before.X, 0.5f);
+		Assert.Equal(dy, after.Y - before.Y, 0.5f);
+	}
+
 	[Fact]
 	public void LoadsMaterialsAndRendersTheTexture()
 	{

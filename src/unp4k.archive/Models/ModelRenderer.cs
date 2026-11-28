@@ -16,7 +16,7 @@ namespace unp4k.archive.Models
 		public Single Pitch { get; set; } = 0.35f;
 
 		/// <summary>Distance from the centre: 1 fits the model's bounding sphere in view</summary>
-		public Single Distance { get; set; } = 0.9f;
+		public Single Distance { get; set; } = 1f;
 
 		public void Orbit(Single deltaYaw, Single deltaPitch)
 		{
@@ -24,8 +24,83 @@ namespace unp4k.archive.Models
 			this.Pitch = Math.Clamp(this.Pitch + deltaPitch, -1.55f, 1.55f);
 		}
 
-		public void Zoom(Single factor) => this.Distance = Math.Clamp(this.Distance * factor, 0.15f, 20f);
+		public void Zoom(Single factor) => this.Distance = Math.Clamp(this.Distance * factor, 0.02f, 20f);
+
+		/// <summary>
+		/// Where the camera looks, relative to the centre of the model's bounds, in units of its radius
+		/// </summary>
+		public Vector3 Offset { get; set; }
+
+		/// <summary>
+		/// Moves the camera sideways and up/down by a drag of (dx, dy) pixels in a viewport
+		/// <paramref name="viewHeight"/> pixels high, so the model follows the pointer
+		/// </summary>
+		public void Pan(Single dx, Single dy, Single viewHeight)
+		{
+			var (right, up) = this.Axes();
+
+			// At the target's distance the view is 2·tan(fov/2)·distance high; distance is in radii
+			// (1 fits the sphere: 1/sin(fov/2)), so a pixel is this many radii
+			const Single verticalFov = MathF.PI / 4;
+			var perPixel = 2 * MathF.Tan(verticalFov / 2) * this.Distance / MathF.Sin(verticalFov / 2) / Math.Max(1, viewHeight);
+			this.Offset += (-dx * right + dy * up) * perPixel;
+		}
+
+		/// <summary>
+		/// The view's right and up directions
+		/// </summary>
+		private (Vector3 Right, Vector3 Up) Axes()
+		{
+			var direction = new Vector3(MathF.Cos(this.Pitch) * MathF.Cos(this.Yaw), MathF.Cos(this.Pitch) * MathF.Sin(this.Yaw), MathF.Sin(this.Pitch));
+			var right = Vector3.Normalize(Vector3.Cross(Vector3.UnitZ, direction));
+			var up = Vector3.Cross(direction, right);
+			return (right, up);
+		}
+
+		/// <summary>
+		/// View and projection for a model in a viewport of the given aspect ratio: the bounding
+		/// sphere fits the narrower field of view at <see cref="Distance"/> 1. The light comes from
+		/// over the viewer's shoulder.
+		/// </summary>
+		public CameraView ViewFor(LoadedModel model, Single aspect)
+		{
+			var radius = Math.Max(1e-4f, model.VisibleRadius > 0 ? model.VisibleRadius : Vector3.Distance(model.VisibleMin, model.VisibleMax) / 2);
+			var center = (model.VisibleMin + model.VisibleMax) / 2 + this.Offset * radius;
+
+			const Single verticalFov = MathF.PI / 4;
+			var horizontalFov = 2 * MathF.Atan(MathF.Tan(verticalFov / 2) * aspect);
+			var distance = radius / MathF.Sin(Math.Min(verticalFov, horizontalFov) / 2) * this.Distance;
+
+			var direction = new Vector3(MathF.Cos(this.Pitch) * MathF.Cos(this.Yaw), MathF.Cos(this.Pitch) * MathF.Sin(this.Yaw), MathF.Sin(this.Pitch));
+			var eye = center + direction * distance;
+			// Panned, the model may be behind the target: keep it all within the depth range
+			var reach = radius * (1.5f + this.Offset.Length());
+			var near = Math.Max(radius * 0.005f, distance - reach);
+			var far = distance + reach + radius;
+
+			var view = Matrix4x4.CreateLookAt(eye, center, Vector3.UnitZ);
+			var projection = Matrix4x4.CreatePerspectiveFieldOfView(verticalFov, aspect, near, far);
+			return new CameraView(view * projection, eye, Vector3.Normalize(direction + new Vector3(0.3f, -0.2f, 0.6f)), near);
+		}
 	}
+
+	/// <summary>
+	/// How models are drawn (named as in Blender's viewport)
+	/// </summary>
+	public enum ModelViewMode
+	{
+		/// <summary>Materials, textures and paint</summary>
+		Textured,
+
+		/// <summary>Plain grey surfaces, to see the shape</summary>
+		Solid,
+
+		/// <summary>Triangle edges only</summary>
+		Wireframe,
+	}
+
+	/// <param name="ViewProjection">World to clip space (row vectors, as System.Numerics)</param>
+	public readonly record struct CameraView(Matrix4x4 ViewProjection, Vector3 Eye, Vector3 Light, Single Near);
 
 	/// <summary>
 	/// A small CPU rasteriser for previews: z-buffered, perspective-correct textured triangles with
@@ -37,32 +112,12 @@ namespace unp4k.archive.Models
 		/// <summary>
 		/// Renders into <paramref name="pixels"/> (RGBA, little-endian: red in the low byte)
 		/// </summary>
-		public static void Render(LoadedModel model, ModelCamera camera, Int32 width, Int32 height, UInt32[] pixels)
+		public static void Render(LoadedModel model, ModelCamera camera, Int32 width, Int32 height, UInt32[] pixels, ModelViewMode mode = ModelViewMode.Textured)
 		{
 			if (pixels.Length < width * height) throw new ArgumentException("Pixel buffer is too small", nameof(pixels));
 
 			var mesh = model.Mesh;
-			var center = (model.VisibleMin + model.VisibleMax) / 2;
-			var radius = Math.Max(1e-4f, model.VisibleRadius > 0 ? model.VisibleRadius : Vector3.Distance(model.VisibleMin, model.VisibleMax) / 2);
-
-			// Fit the bounding sphere to the narrower field of view
-			const Single verticalFov = MathF.PI / 4;
-			var aspect = width / (Single)height;
-			var horizontalFov = 2 * MathF.Atan(MathF.Tan(verticalFov / 2) * aspect);
-			var fit = radius / MathF.Sin(Math.Min(verticalFov, horizontalFov) / 2);
-			var distance = fit * camera.Distance;
-
-			var direction = new Vector3(MathF.Cos(camera.Pitch) * MathF.Cos(camera.Yaw), MathF.Cos(camera.Pitch) * MathF.Sin(camera.Yaw), MathF.Sin(camera.Pitch));
-			var eye = center + direction * distance;
-			var near = Math.Max(radius * 0.01f, distance - radius * 1.5f);
-			var far = distance + radius * 2f;
-
-			var view = Matrix4x4.CreateLookAt(eye, center, Vector3.UnitZ);
-			var projection = Matrix4x4.CreatePerspectiveFieldOfView(verticalFov, aspect, near, far);
-			var viewProjection = view * projection;
-
-			// Light from over the viewer's shoulder
-			var light = Vector3.Normalize(direction + new Vector3(0.3f, -0.2f, 0.6f));
+			var (viewProjection, _, light, near) = camera.ViewFor(model, width / (Single)height);
 
 			// Project every vertex once
 			var count = mesh.Positions.Length;
@@ -107,6 +162,9 @@ namespace unp4k.archive.Models
 					var material = model.MaterialFor(submesh);
 					if (material?.Hidden == true) continue;
 
+					// Solid: one grey for everything
+					if (mode == ModelViewMode.Solid) material = SolidMaterial;
+
 					var end = Math.Min(mesh.Indices.Length, submesh.FirstIndex + submesh.IndexCount) - 2;
 
 					for (var i = submesh.FirstIndex; i < end; i += 3)
@@ -117,10 +175,46 @@ namespace unp4k.archive.Models
 
 						if ((UInt32)a >= (UInt32)count || (UInt32)b >= (UInt32)count || (UInt32)c >= (UInt32)count) continue;
 
-						DrawTriangle(mesh, material, screen, a, b, c, light, width, top, bottom, pixels, depth);
+						if (mode == ModelViewMode.Wireframe)
+						{
+							DrawLine(screen[a], screen[b], width, top, bottom, pixels);
+							DrawLine(screen[b], screen[c], width, top, bottom, pixels);
+							DrawLine(screen[c], screen[a], width, top, bottom, pixels);
+						}
+						else
+						{
+							DrawTriangle(mesh, material, screen, a, b, c, light, width, top, bottom, pixels, depth);
+						}
 					}
 				}
 			});
+		}
+
+		private static readonly ModelMaterial SolidMaterial = new() { Name = "solid", Color = new Vector3(0.78f) };
+
+		private const UInt32 WireColor = 0xFFD8D0C8;
+
+		/// <summary>
+		/// A line between two projected points, the rows within [top, bottom) only (each band draws its share)
+		/// </summary>
+		private static void DrawLine(Vector4 from, Vector4 to, Int32 width, Int32 top, Int32 bottom, UInt32[] pixels)
+		{
+			if (Single.IsNaN(from.X) || Single.IsNaN(to.X)) return;
+			if ((from.Y < top && to.Y < top) || (from.Y >= bottom && to.Y >= bottom)) return;
+			if ((from.X < 0 && to.X < 0) || (from.X >= width && to.X >= width)) return;
+
+			var dx = to.X - from.X;
+			var dy = to.Y - from.Y;
+			var steps = (Int32)MathF.Ceiling(Math.Max(MathF.Abs(dx), MathF.Abs(dy)));
+			if (steps > 8192) return;
+
+			for (var i = 0; i <= steps; i++)
+			{
+				var t = steps == 0 ? 0 : i / (Single)steps;
+				var x = (Int32)(from.X + dx * t);
+				var y = (Int32)(from.Y + dy * t);
+				if (y >= top && y < bottom && (UInt32)x < (UInt32)width) pixels[y * width + x] = WireColor;
+			}
 		}
 
 		private static void DrawTriangle(IvoModel mesh, ModelMaterial? material, Vector4[] screen, Int32 a, Int32 b, Int32 c, Vector3 light, Int32 width, Int32 top, Int32 bottom, UInt32[] pixels, Single[] depth)
