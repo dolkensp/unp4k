@@ -948,7 +948,14 @@ namespace unforge
 			return this.ReadRecordAtIndex(recordIndex);
 		}
 
-		public XmlElement ReadRecordByReferenceAsXml(XmlNode xmlNode, Guid reference) => this.ReadRecordByReference(reference)?.ToXmlElement(xmlNode as XmlDocument ?? xmlNode.OwnerDocument);
+		public XmlElement ReadRecordByReferenceAsXml(XmlNode xmlNode, Guid reference)
+		{
+			// Readers share one stream position, so reads are serialised (as ReadRecordByPathAsXml)
+			lock (this.BaseStream)
+			{
+				return this.ReadRecordByReference(reference)?.ToXmlElement(xmlNode as XmlDocument ?? xmlNode.OwnerDocument);
+			}
+		}
 
 		public List<Int32> RecordStack { get; set; } = new List<Int32> { };
 

@@ -50,7 +50,11 @@ NUL-terminated), `0x70697FDA` (nodes), `0x9351756F`, `0x58DE1772`, `0xBE5E493E` 
 | 20 | 4 | vertex count |
 | 24 | 24 | six floats (unknown; look like a centre and sizes) |
 
-Indices are usually global; a few models store them relative to the submesh's first vertex.
+Indices are global when they fit. Otherwise they count from a base vertex. 16-bit indices in
+models with more than 65,536 vertices (the Asgard has 504,393) are relative to a running base that
+moves on to a submesh's first vertex when the next group would not fit. Some models count from each
+submesh's own first vertex. In both cases a submesh's lowest index is its first vertex, which gives
+the offset (`firstVertex − minIndex`).
 
 ### Streams
 
@@ -92,7 +96,8 @@ The `.mtl` is CryXML. Submesh material indices select `<SubMaterials>/<Material>
 `Shader="NoDraw"` entries are proxies and are not drawn. `TexSlot1` is the diffuse texture (`.tif` in
 the file; the archive holds the `.dds`); `TexSlot2` is the normal map. The `Diffuse` colour tints the
 texture. Layered materials may have no texture of their own and use `<MatLayers><Layer Path=...>`
-(its `TintColor` tints the layer's texture).
+(its `TintColor` tints the layer's texture). On `HardSurface` materials the layers always give the
+look: their own `TexSlot1` is a macro AO map (`%MACRO_AO_MAP`), not a diffuse.
 
 Colours (`Diffuse`, `Specular`, `TintColor`) are **linear** and must be converted to sRGB for display;
 used as-is, ships come out almost black. Metals (`HardSurface`, raw metal) have a black diffuse and
@@ -105,12 +110,15 @@ are not files.
 ## Paint schemes (tint palettes)
 
 Paint colours are not in the `.mtl`. Layers with `PaletteTint="1"`/`"2"`/`"3"` take the colour of
-`entryA`/`entryB`/`entryC` from a `TintPaletteTree` DataForge record. Glass with `%USE_TINT_PALETTE`
+`entryA`/`entryB`/`entryC` from a `TintPaletteTree` DataForge record, in place of the layer's
+`TintColor`. Glass with `%USE_TINT_PALETTE`
 takes `glassColor`. These colours are sRGB bytes (`<tintColor r g b>`); the `.mtl` defaults match
 them after linear-to-sRGB conversion.
 
 Ship entities (`libs/foundry/records/entities/spaceships/<ship>.xml`) pair each `<Geometry path>`
 with a `<Palette RootRecord="guid">`; the first pair is the default, and liveries add a `<Material
 path>` override. The default palette is also findable by name:
-`libs/foundry/records/tintpalettes/brand/<maker>/<ship>/<model name>_default.xml`. The preview
-uses that name lookup, which avoids reading every entity record.
+`libs/foundry/records/tintpalettes/brand/<maker>/<ship>/<model name>_default.xml`. Not every ship
+has one (the Asgard only has named liveries). The preview tries the `_default` record first, then
+the entity record named after the model. Both are lookups by name, so no scan of every record is
+needed.

@@ -183,23 +183,36 @@ namespace unp4k.archive.Models
 		}
 
 		/// <summary>
-		/// Indices are usually global; a few models store them relative to each submesh's first vertex
+		/// Indices are global when they fit; otherwise they count from a base vertex. 16-bit indices
+		/// in models with more than 65,536 vertices are relative to a running base that moves on when
+		/// the next submeshes would not fit, and some models count from each submesh's first vertex.
+		/// Either way the submesh's lowest index is its first vertex, which gives the offset.
 		/// </summary>
 		private static void NormaliseIndices(IvoModel mesh)
 		{
 			foreach (var submesh in mesh.Submeshes)
 			{
-				if (submesh.FirstVertex == 0) continue;
-
 				var end = Math.Min(mesh.Indices.Length, submesh.FirstIndex + submesh.IndexCount);
-				var local = false;
+				if (end <= submesh.FirstIndex) continue;
 
-				for (var i = submesh.FirstIndex; i < end; i++)
+				var span = mesh.Indices.AsSpan(submesh.FirstIndex, end - submesh.FirstIndex);
+				var min = Int32.MaxValue;
+				var max = Int32.MinValue;
+
+				foreach (var index in span)
 				{
-					if (mesh.Indices[i] < submesh.FirstVertex) { local = true; break; }
+					min = Math.Min(min, index);
+					max = Math.Max(max, index);
 				}
 
-				if (local) for (var i = submesh.FirstIndex; i < end; i++) mesh.Indices[i] += submesh.FirstVertex;
+				var vertexEnd = submesh.FirstVertex + submesh.VertexCount;
+				if (min >= submesh.FirstVertex && max < vertexEnd) continue;
+
+				// Only rebase when the whole range then lands inside the submesh's vertices
+				var offset = submesh.FirstVertex - min;
+				if (max + offset >= vertexEnd || max + offset >= mesh.Positions.Length) continue;
+
+				foreach (ref var index in span) index += offset;
 			}
 		}
 
@@ -225,10 +238,12 @@ namespace unp4k.archive.Models
 		}
 
 		/// <summary>
-		/// The default tint palette for a model: the DataForge record
-		/// <c>libs/foundry/records/tintpalettes/**/&lt;model name&gt;_default.xml</c>. Entities pair their
-		/// geometry with a palette by reference; matching the name finds the default one without
-		/// reading every entity record.
+		/// The default tint palette for a model, found by name so no scan of every record is needed:
+		/// <list type="number">
+		/// <item>the record <c>libs/foundry/records/tintpalettes/**/&lt;model name&gt;_default.xml</c></item>
+		/// <item>else the entity record <c>libs/foundry/records/entities/**/&lt;model name&gt;.xml</c>, whose
+		/// first <c>&lt;Geometry path&gt;</c> for this model is followed by its <c>&lt;Palette RootRecord&gt;</c></item>
+		/// </list>
 		/// </summary>
 		private static ModelPalette? FindPalette(VfsFolder root, VfsFile modelFile, List<String> warnings, CancellationToken cancellationToken)
 		{
@@ -240,21 +255,60 @@ namespace unp4k.archive.Models
 
 				if (dcb.MountAsync(cancellationToken).GetAwaiter().GetResult() is not DataForgeFolder { DataForge: var dataForge }) return null;
 
-				const String prefix = "libs/foundry/records/tintpalettes/";
-				var suffix = "/" + Path.GetFileNameWithoutExtension(modelFile.Name) + "_default.xml";
-				var path = dataForge.PathToRecordMap.Keys.FirstOrDefault(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && p.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
-				if (path == null) return null;
+				var name = Path.GetFileNameWithoutExtension(modelFile.Name);
+				XmlElement? record = null;
+				String? path = FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/tintpalettes/", "/" + name + "_default.xml");
 
-				if (dataForge.ReadRecordByPathAsXml(path)?.SelectSingleNode("root") is not XmlElement tree) return null;
+				if (path != null)
+				{
+					record = dataForge.ReadRecordByPathAsXml(path);
+				}
+				else if (FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/entities/", "/" + name + ".xml") is { } entityPath
+					&& dataForge.ReadRecordByPathAsXml(entityPath) is { } entity
+					&& PaletteReference(entity, modelFile) is { } reference)
+				{
+					record = dataForge.ReadRecordByReferenceAsXml(new XmlDocument(), reference);
+					path = record?.GetAttribute("__path") is { Length: > 0 } recordPath ? recordPath : entityPath;
+				}
 
-				Vector3 Entry(String name) => ByteColor(tree.SelectSingleNode(name + "/tintColor") as XmlElement) ?? Vector3.One;
-				return new ModelPalette(path, Entry("entryA"), Entry("entryB"), Entry("entryC"), ByteColor(tree.SelectSingleNode("glassColor") as XmlElement));
+				if (record?.SelectSingleNode("root") is not XmlElement tree) return null;
+
+				Vector3 Entry(String entry) => ByteColor(tree.SelectSingleNode(entry + "/tintColor") as XmlElement) ?? Vector3.One;
+				return new ModelPalette(path!, Entry("entryA"), Entry("entryB"), Entry("entryC"), ByteColor(tree.SelectSingleNode("glassColor") as XmlElement));
 			}
 			catch (Exception ex) when (ex is IOException or InvalidDataException or XmlException)
 			{
 				warnings.Add($"Paint scheme not loaded: {ex.Message}");
 				return null;
 			}
+		}
+
+		private static String? FindRecordPath(IEnumerable<String> paths, String prefix, String suffix) =>
+			paths.FirstOrDefault(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && p.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+
+		/// <summary>
+		/// The palette paired with this model's geometry in an entity record: the first
+		/// <c>Palette</c> after a <c>Geometry</c> whose path is the model
+		/// </summary>
+		private static Guid? PaletteReference(XmlElement entity, VfsFile modelFile)
+		{
+			var model = modelFile.RelativePath.Replace('\\', '/');
+			var matched = false;
+
+			foreach (var element in entity.SelectNodes("//Geometry | //Palette")!.OfType<XmlElement>())
+			{
+				if (element.Name == "Geometry")
+				{
+					var path = element.GetAttribute("path").Replace('\\', '/');
+					matched = path.Length > 0 && model.EndsWith(path, StringComparison.OrdinalIgnoreCase);
+				}
+				else if (matched && Guid.TryParse(element.GetAttribute("RootRecord"), out var reference) && reference != Guid.Empty)
+				{
+					return reference;
+				}
+			}
+
+			return null;
 		}
 
 		private static Vector3? ByteColor(XmlElement? element) =>
@@ -304,13 +358,21 @@ namespace unp4k.archive.Models
 			var color = ParseColor(element.GetAttribute("Diffuse")) ?? Vector3.One;
 			var srgbTint = Vector3.One;
 
-			// Layered materials (common on ships) take their look from the first layer's material
-			if (texture == null && element.SelectSingleNode("MatLayers/Layer") is XmlElement layer && layer.GetAttribute("Path") is { Length: > 0 } layerPath)
+			// Layered materials (common on ships) take their look from the first layer's material.
+			// HardSurface's own TexSlot1 is a macro AO map, not a diffuse, so its layers always win.
+			var hardSurface = shader.Equals("HardSurface", StringComparison.OrdinalIgnoreCase);
+			if ((texture == null || hardSurface) && element.SelectSingleNode("MatLayers/Layer") is XmlElement layer && layer.GetAttribute("Path") is { Length: > 0 } layerPath)
 			{
 				var tint = ParseColor(layer.GetAttribute("TintColor")) ?? Vector3.One;
 
-				// PaletteTint 1-3 takes the paint scheme's entry A-C (sRGB, so applied after conversion)
-				if (Int32.TryParse(layer.GetAttribute("PaletteTint"), out var slot) && palette?.Entry(slot) is { } paint) srgbTint = paint;
+				// PaletteTint 1-3 takes the paint scheme's entry A-C instead of the layer's own tint
+				// (sRGB, so applied after conversion)
+				if (Int32.TryParse(layer.GetAttribute("PaletteTint"), out var slot) && palette?.Entry(slot) is { } paint)
+				{
+					srgbTint = paint;
+					tint = Vector3.One;
+				}
+
 				var layerFile = ResolveData(root, Path.ChangeExtension(layerPath, ".mtl"));
 				var layerMaterial = layerFile == null ? null : LoadXml(layerFile)?.DocumentElement;
 
@@ -321,6 +383,7 @@ namespace unp4k.archive.Models
 				}
 				else
 				{
+					texture = null;
 					color = tint;
 				}
 			}
