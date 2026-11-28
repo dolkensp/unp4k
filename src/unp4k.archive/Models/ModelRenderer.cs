@@ -157,10 +157,15 @@ namespace unp4k.archive.Models
 				var top = band * bandHeight;
 				var bottom = Math.Min(height, top + bandHeight);
 
+				// Opaque first, then glass blended over it (as the GPU view does)
+				for (var pass = 0; pass < 2; pass++)
 				foreach (var submesh in mesh.Submeshes)
 				{
 					var material = model.MaterialFor(submesh);
 					if (material?.Hidden == true) continue;
+
+					var glass = mode == ModelViewMode.Textured && material?.IsGlass == true;
+					if (glass != (pass == 1)) continue;
 
 					// Solid: one grey for everything
 					if (mode == ModelViewMode.Solid) material = SolidMaterial;
@@ -183,7 +188,7 @@ namespace unp4k.archive.Models
 						}
 						else
 						{
-							DrawTriangle(mesh, material, screen, a, b, c, light, width, top, bottom, pixels, depth);
+							DrawTriangle(mesh, material, screen, a, b, c, light, width, top, bottom, pixels, depth, glass);
 						}
 					}
 				}
@@ -217,7 +222,21 @@ namespace unp4k.archive.Models
 			}
 		}
 
-		private static void DrawTriangle(IvoModel mesh, ModelMaterial? material, Vector4[] screen, Int32 a, Int32 b, Int32 c, Vector3 light, Int32 width, Int32 top, Int32 bottom, UInt32[] pixels, Single[] depth)
+		/// <summary>
+		/// Glass is drawn at this opacity over what is behind it, without hiding what is drawn later
+		/// </summary>
+		private const UInt32 GlassOpacity = 77; // of 256
+
+		private static UInt32 Blend(UInt32 under, UInt32 over)
+		{
+			const UInt32 keep = 256 - GlassOpacity;
+			var r = ((under & 0xFF) * keep + (over & 0xFF) * GlassOpacity) >> 8;
+			var g = (((under >> 8) & 0xFF) * keep + ((over >> 8) & 0xFF) * GlassOpacity) >> 8;
+			var b = (((under >> 16) & 0xFF) * keep + ((over >> 16) & 0xFF) * GlassOpacity) >> 8;
+			return 0xFF000000u | b << 16 | g << 8 | r;
+		}
+
+		private static void DrawTriangle(IvoModel mesh, ModelMaterial? material, Vector4[] screen, Int32 a, Int32 b, Int32 c, Vector3 light, Int32 width, Int32 top, Int32 bottom, UInt32[] pixels, Single[] depth, Boolean glass = false)
 		{
 			var s0 = screen[a];
 			var s1 = screen[b];
@@ -283,6 +302,7 @@ namespace unp4k.archive.Models
 
 					if (texture == null)
 					{
+						if (glass) { pixels[index] = Blend(pixels[index], flat); continue; }
 						depth[index] = z;
 						pixels[index] = flat;
 						continue;
@@ -299,12 +319,13 @@ namespace unp4k.archive.Models
 
 					// Alpha test: cut-out parts of decals and alpha-tested materials are not drawn
 					if ((texel >> 24) < cutoff) continue;
-					depth[index] = z;
+					if (!glass) depth[index] = z;
 
 					var r = ((texel & 0xFF) * tintR) >> 8;
 					var g = (((texel >> 8) & 0xFF) * tintG) >> 8;
 					var bl = (((texel >> 16) & 0xFF) * tintB) >> 8;
-					pixels[index] = 0xFF000000u | Math.Min(255u, bl) << 16 | Math.Min(255u, g) << 8 | Math.Min(255u, r);
+					var colour = 0xFF000000u | Math.Min(255u, bl) << 16 | Math.Min(255u, g) << 8 | Math.Min(255u, r);
+					pixels[index] = glass ? Blend(pixels[index], colour) : colour;
 				}
 			}
 		}
