@@ -338,6 +338,19 @@ port, loadout entry, model file, parent attachment, `Local` (relative to the par
 geometry comes first). The glTF export writes each item as its own node, named after its port,
 under its parent's node, with its mesh in its own space.
 
+## Interiors (vehicle object containers)
+
+`ModelLoader.Load(…, includeInteriors: true)` (View ▸ Include Interiors) puts a vehicle's object
+containers in place: its entity record's `SVehicleObjectContainerParams` list `.socpak` files, each
+hung from a node of the vehicle model (see "Object containers" for the placement rules). Every
+placement is read with `ObjectContainer.ReadVehicle`; each distinct model (with its material
+override) is loaded once, in parallel, and every placement adds a transformed copy to the merged
+mesh after the vehicle's own geometry (so the loadout's attachment ranges stay valid). Interior
+textures are read at 256 px. Materials that use the same image share one decoded copy.
+
+For scale: the Ironclad's 10 containers place 8,663 copies of 1,000 models. With its loadout that
+is 25 million triangles, about 2.3 GB, and half a minute to load, so the option is off by default.
+
 ## Other previews
 
 - Holoviewer ships (`Objects/Spaceships/Holoviewer_Ships/**.obj`): Wavefront OBJ from 3ds Max, one

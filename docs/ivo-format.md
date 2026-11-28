@@ -307,3 +307,27 @@ allowed) whose clips are known by the paths in their index. `$AnimEventDatabase`
 `.animevents`. `bhm_skeleton_v7.chrparams` uses `Animations/Characters/Human/male_v7`,
 `Animations/pu/male` and others; the Vendetta's uses `Animations/fps_weapons/weapons_v7/apar/hmg/vendetta`.
 `.bspace`, `.comb` and `.aim` (blend spaces, combinations, aim poses) are not decoded.
+
+### Playing a clip (what the explorer does)
+
+`ModelLoader.LoadAnimation` reads a `.caf` or `.dba` and finds what to show it on:
+
+1. **The skeleton.** On first use, every `.chrparams` in the archive (about 4,300) is indexed: each
+   `#filepath` folder (and sub-folders named by its entries) and each `$TracksDatabase` pattern maps to
+   the `.chr` beside the `.chrparams`. A clip takes the skeletons whose folders or patterns match it;
+   of those whose bones at least half its tracks find, the best match wins, ties going to a skeleton
+   that characters use, then to a base skeleton rather than a `variants/` one (face animation sets
+   add their own `.chrparams` with the same folders). With no listed match, every indexed skeleton is
+   scored by how many tracks find their bone.
+2. **A character.** The same pass reads every `.cdf`'s `<Model File>` (about 1,700), so each skeleton
+   knows the characters wearing it. The one with the most `CA_SKIN` attachments is used (a whole body
+   shows a clip best; NPC heads with their body suit come first for the human skeletons). With none,
+   the skeleton is drawn as bones (`ModelLoader.SkeletonModel`).
+3. **The rig.** A character loaded from a `.cdf` keeps a `CharacterRig`: for each part, its range of
+   the merged mesh's vertices and either its skinning (its own bone list from its `0xC2011111` chunk,
+   mapped to the skeleton by id) or the bone a `CA_BONE` attachment rides on. `Apply(pose)` moves the
+   vertices by `inverse(bind) × posed` per bone, weighted for skins (linear blend skinning on the
+   CPU, about 2–25 ms for 40k vertices).
+
+"In place" takes the clip's travel out: the hips' horizontal drift from the bind pose is subtracted
+from every bone (height and turning are kept).
