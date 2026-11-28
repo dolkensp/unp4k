@@ -12,7 +12,6 @@ namespace unp4k.archive.Vfs
 		private readonly String _name;
 		private IReadOnlyList<VfsFolder>? _folders;
 		private IReadOnlyList<VfsFile>? _files;
-		private Dictionary<Int32, P4kFile>? _filesByIndex;
 
 		public P4kArchive Archive { get; }
 		public P4kDirectory Directory { get; }
@@ -56,15 +55,14 @@ namespace unp4k.archive.Vfs
 			.ToArray();
 
 		public override IReadOnlyList<VfsFile> Files => this._files ??= this.Directory.FileIndexes
-			.Select(i => (VfsFile)new P4kFile(this.Archive, i, this))
+			.Select(i => (VfsFile)this.GetFile(i))
 			.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase)
 			.ToArray();
 
-		internal P4kFile GetFile(Int32 index)
-		{
-			var map = this._filesByIndex ??= this.Files.Cast<P4kFile>().ToDictionary(f => f.Index);
-			return map[index];
-		}
+		/// <summary>
+		/// The wrapper for one of this folder's entries, without building the whole file list
+		/// </summary>
+		internal P4kFile GetFile(Int32 index) => this.Archive.Files.GetOrAdd(index, i => new P4kFile(this.Archive, i, this));
 
 		/// <summary>
 		/// The wrapper for a directory of this folder's archive, creating wrappers up from the root

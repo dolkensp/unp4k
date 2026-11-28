@@ -49,6 +49,12 @@ namespace unp4k.archive
 		private readonly Byte[] _key;
 		private readonly List<IDisposable> _owned = new();
 
+		/// <summary>
+		/// File wrappers created so far, so each entry has one wrapper wherever it is reached from
+		/// (a folder listing or a search result) without building whole folders
+		/// </summary>
+		internal readonly System.Collections.Concurrent.ConcurrentDictionary<Int32, Vfs.P4kFile> Files = new();
+
 		public MemoryRegion Region { get; }
 
 		/// <summary>
