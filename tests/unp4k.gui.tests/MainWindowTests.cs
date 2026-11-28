@@ -291,6 +291,41 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void PanesHideAndShowInPlace()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			var factory = window.DockFactory!;
+			T? View<T>() where T : Control { AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); return window.GetVisualDescendants().OfType<T>().FirstOrDefault(); }
+
+			var files = View<unp4k.gui.Views.FilesView>();
+			Assert.NotNull(View<unp4k.gui.Views.PreviewView>());
+
+			// Hidden and shown again; the file list is the same control throughout (not rebuilt)
+			factory.TogglePane(explorer: false);
+			Assert.False(factory.ShowPreview);
+			Assert.Null(View<unp4k.gui.Views.PreviewView>());
+			factory.TogglePane(explorer: false);
+			Assert.True(factory.ShowPreview);
+			Assert.NotNull(View<unp4k.gui.Views.PreviewView>());
+
+			factory.TogglePane(explorer: true);
+			Assert.Null(View<unp4k.gui.Views.ExplorerView>());
+			factory.TogglePane(explorer: true);
+			Assert.NotNull(View<unp4k.gui.Views.ExplorerView>());
+			Assert.Same(files, View<unp4k.gui.Views.FilesView>());
+			Screenshot(window, "20-panes-back");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void SearchQueryParsing()
 	{
 		var query = SearchQuery.Parse("ship  ext:dds,png gladius");

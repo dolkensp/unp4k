@@ -88,6 +88,7 @@ public sealed class DockFactory : Factory
 
 	private ToolDock? _left;
 	private ToolDock? _right;
+	private ProportionalDock? _mainDock;
 
 	public override IRootDock CreateLayout()
 	{
@@ -123,7 +124,7 @@ public sealed class DockFactory : Factory
 			VisibleDockables = this.CreateList<IDockable>(preview),
 		};
 
-		var main = new ProportionalDock
+		var main = this._mainDock = new ProportionalDock
 		{
 			Id = "Main",
 			Orientation = Orientation.Horizontal,
@@ -200,6 +201,50 @@ public sealed class DockFactory : Factory
 	{
 		this.ApplyAlwaysOnTop();
 		this.UpdateWindowTitles();
+	}
+
+	/// <summary>
+	/// Shows or hides the explorer or the preview where it is, without rebuilding the layout (so
+	/// the other panes keep their state: the camera, zoom, scroll)
+	/// </summary>
+	public void TogglePane(Boolean explorer)
+	{
+		var tool = explorer ? (Tool?)this.Explorer : this.Preview;
+		var home = explorer ? this._left : this._right;
+		if (tool == null || home == null || this._mainDock is not { VisibleDockables: { } panes } main) return;
+
+		var shown = explorer ? this.ShowExplorer : this.ShowPreview;
+		if (shown)
+		{
+			if (tool.Owner != null) this.RemoveDockable(tool, true);
+			if (!explorer) this._main.Preview.AlwaysOnTop = false;
+		}
+		else
+		{
+			// Its dock goes back on its side (it is taken out when emptied), then the pane into it
+			if (!panes.Contains(home))
+			{
+				if (explorer)
+				{
+					this.InsertDockable(main, new ProportionalDockSplitter(), 0);
+					this.InsertDockable(main, home, 0);
+				}
+				else
+				{
+					this.AddDockable(main, new ProportionalDockSplitter());
+					this.AddDockable(main, home);
+				}
+			}
+
+			this.AddDockable(home, tool);
+			home.ActiveDockable = tool;
+		}
+
+		if (explorer) this.ShowExplorer = !shown;
+		else this.ShowPreview = !shown;
+
+		this.SaveProportions();
+		this.PanesChanged?.Invoke();
 	}
 
 	/// <summary>

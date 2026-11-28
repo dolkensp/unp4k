@@ -192,10 +192,7 @@ public partial class MainWindow : Window
 	{
 		if (this.DockFactory is not { } factory) return;
 
-		if (explorer) factory.ShowExplorer = !factory.ShowExplorer;
-		else factory.ShowPreview = !factory.ShowPreview;
-
-		this.BuildLayout(reset: false);
+		factory.TogglePane(explorer);
 	}
 
 	private void UpdatePaneMenus()
