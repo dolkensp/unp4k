@@ -267,6 +267,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 					default:
 						var bytes = file.ReadAllBytes(MaxHexBytes);
 
+						// Object container lists and tables, damage maps: what is known, then the data
+						if (ObjectContainerFiles.CanDescribe(file))
+						{
+							return new Result(PreviewKind.Text, "Decoded as far as the format is known; the rest in hex", ObjectContainerFiles.Describe(file));
+						}
+
 						// A character customizer save: what it is made of, then its data
 						if (file.Extension.Equals(".chf", StringComparison.OrdinalIgnoreCase) && CharacterHeadFile.Unpack(bytes) is { } payload)
 						{

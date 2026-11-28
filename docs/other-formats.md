@@ -9,6 +9,9 @@ Many files are CryXML (`CryXmlB`) whatever their extension, e.g. `Libs/CIGAudio/
 
 - **Names that are not valid XML.** Element names can be `0`, `1`… (`CIGAudioData.bin`) or empty
   (`.rmxml` room maps). They are written readably: `_0`, `_`.
+- **XML namespaces.** Some files are SpreadsheetML (`Libs/Communication/Voice`): CryXML keeps
+  `xmlns` declarations and prefixed names (`ss:Type`) as plain strings. They are turned back into
+  namespaces; a prefix that is never declared becomes part of the name (`ss_Type`).
 - **Empty strings and shared tails.** An empty string is a real value, not a missing one. An
   offset that does not start a string points into one (strings share their tails), so it reads
   from there to the string's end.
@@ -38,11 +41,31 @@ A `.socpak` is a zip archive (10,631 in `Data.p4k`) holding a piece of a level:
 | `name.xml` | manifest: version, entity counts, bounds, child containers (`<ChildObjectContainers>`), and `crcSOC`, the **CRC-32C of the `.soc`** |
 | `name_editor.xml` | editor data |
 | `name.soc` | the scene: a chunk file (below) |
-| `name.brmp` | `BMRP`, a version, then at 20 a count and that many CryGUIDs: the static entities (`entityCountStatic` in the manifest) |
-| `name.altg` | `ALTG` and a small table (unknown) |
+| `name.brmp` | the entities, below |
+| `name.altg` | `ALTG`, below |
 | `name.rmxml` | room map (CryXML): rooms linked by `SuperGUID` pairs, with `Distance` and `Features` |
 | `name/entdata/*.entxml` | one entity each (CryXML), e.g. a child container's placement |
 | textures, `.cgf` models | some containers carry their own |
+
+### Entity lists (`.brmp`)
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | `BMRP` |
+| 4 | 4 | varies (unknown; reads as a float in some: -4.0, 0, 1e10) |
+| 8 | 12 | zero |
+| 20 | 4 | static entity count (the manifest's `entityCountStatic`) |
+| 24 | 4 | dynamic entity count (`entityCountDynamic`) |
+| 28 | 16 × n | CryGUIDs: the static entities, then the dynamic ones |
+
+The static entities are the `.soc`'s (every one matches an `EntityCryGUID` there); the dynamic
+ones are not in the `.soc`. The preview names the static ones (class and position) from it.
+
+### `.altg`
+
+`ALTG`, 4 zero bytes, a version (6) at 8, 16 zero bytes, and an entry count at 28; then entries
+of varying size: floats, including bounding boxes (6 floats, min then max), and 32-bit values
+that look like hashes. Not decoded; the preview lists the bounding boxes it finds and the hex.
 
 ### Chunk files (`.soc`, older `.cgf`)
 
@@ -70,6 +93,13 @@ table entry is 16 bytes:
 The preview shows a chunk file as XML: each chunk with what it holds, the CryXML converted, and
 the names in binary chunks listed. Some `.cgf` models inside containers use this older format
 rather than `#ivo`; the 3D preview does not read them yet.
+
+## "BB" save slots (`.chf`, `.dm`)
+
+Character customizer saves (`.chf`) and damage maps (`Libs/DamageMaps/**.dm`, 35 files: ships,
+stations, salvage parts) share a container: a fixed 4 KB or 8 KB slot with a 16-byte header and
+a zstd frame (below). A damage map's data begins with 4 and 16 then dense packed data (not
+decoded; most likely a damage grid). The preview shows the header and the decompressed data.
 
 ## Character customizer saves (`.chf`)
 

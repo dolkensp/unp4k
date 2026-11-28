@@ -55,6 +55,26 @@ public sealed class ContentNameTests
 		Assert.Equal(2, SocFile.ReadChunks(file.ToArray()).Length);
 	}
 
+	/// <summary>
+	/// SpreadsheetML stored as CryXML (Libs/Communication/Voice): xmlns declarations and prefixed
+	/// names become real namespaces, so the XML is well-formed
+	/// </summary>
+	[Fact]
+	public void KeepsXmlNamespacesFromCryXml()
+	{
+		var bytes = Fixtures.CryXml(("Workbook", new[] { ("xmlns", "urn:schemas-microsoft-com:office:spreadsheet"), ("xmlns:ss", "urn:schemas-microsoft-com:office:spreadsheet") }),
+			("ss:Worksheet", new[] { ("ss:Name", "Lines"), ("undeclared:Thing", "1") }));
+
+		var xml = ContentInspector.CryXmlToString(bytes);
+		var document = new System.Xml.XmlDocument();
+		document.LoadXml(xml);
+
+		Assert.Equal("urn:schemas-microsoft-com:office:spreadsheet", document.DocumentElement!.NamespaceURI);
+		var sheet = (System.Xml.XmlElement)document.DocumentElement.FirstChild!;
+		Assert.Equal("Lines", sheet.GetAttribute("Name", "urn:schemas-microsoft-com:office:spreadsheet"));
+		Assert.Equal("1", sheet.GetAttribute("undeclared_Thing"));
+	}
+
 	[Fact]
 	public void UnpacksCharacterHeadFiles()
 	{

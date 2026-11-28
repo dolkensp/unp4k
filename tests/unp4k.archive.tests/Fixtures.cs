@@ -10,6 +10,67 @@ public static class Fixtures
 	/// <summary>
 	/// A minimal little-endian CryXmlB document: &lt;Root version="1"&gt;&lt;Child name="two" /&gt;&lt;/Root&gt;
 	/// </summary>
+	/// <summary>
+	/// CryXML of a chain of elements (each the child of the one before) with their attributes
+	/// </summary>
+	public static Byte[] CryXml(params (String Name, (String Name, String Value)[] Attributes)[] nodes)
+	{
+		var strings = new List<Byte>();
+		var offsets = new Dictionary<String, Int32>();
+		Int32 Str(String s)
+		{
+			if (offsets.TryGetValue(s, out var existing)) return existing;
+			var offset = offsets[s] = strings.Count;
+			strings.AddRange(Encoding.UTF8.GetBytes(s));
+			strings.Add(0);
+			return offset;
+		}
+
+		var empty = Str("");
+		var attributeCount = nodes.Sum(n => n.Attributes.Length);
+		const Int32 headerLength = 8 + 9 * 4;
+		var nodeOffset = headerLength;
+		var attributeOffset = nodeOffset + nodes.Length * 28;
+		var childOffset = attributeOffset + attributeCount * 8;
+		var childCount = Math.Max(0, nodes.Length - 1);
+		var stringOffset = childOffset + childCount * 4;
+
+		var nodeBytes = new Byte[stringOffset - headerLength];
+		void Int(Int32 at, Int32 value) => BinaryPrimitives.WriteInt32LittleEndian(nodeBytes.AsSpan(at - headerLength), value);
+		void Short(Int32 at, Int16 value) => BinaryPrimitives.WriteInt16LittleEndian(nodeBytes.AsSpan(at - headerLength), value);
+
+		var attribute = 0;
+		for (var i = 0; i < nodes.Length; i++)
+		{
+			var at = nodeOffset + i * 28;
+			Int(at, Str(nodes[i].Name)); Int(at + 4, empty);
+			Short(at + 8, (Int16)nodes[i].Attributes.Length); Short(at + 10, (Int16)(i + 1 < nodes.Length ? 1 : 0));
+			Int(at + 12, i - 1); Int(at + 16, attribute); Int(at + 20, i + 1 < nodes.Length ? i : -1);
+
+			foreach (var (name, value) in nodes[i].Attributes)
+			{
+				Int(attributeOffset + attribute * 8, Str(name));
+				Int(attributeOffset + attribute * 8 + 4, Str(value));
+				attribute++;
+			}
+
+			if (i + 1 < nodes.Length) Int(childOffset + i * 4, i + 1);
+		}
+
+		var length = stringOffset + strings.Count;
+		var data = new Byte[length];
+		Encoding.ASCII.GetBytes("CryXmlB").CopyTo(data, 0);
+		void Header(Int32 at, Int32 value) => BinaryPrimitives.WriteInt32LittleEndian(data.AsSpan(at), value);
+		Header(8, length);
+		Header(12, nodeOffset); Header(16, nodes.Length);
+		Header(20, attributeOffset); Header(24, attributeCount);
+		Header(28, childOffset); Header(32, childCount);
+		Header(36, stringOffset); Header(40, strings.Count);
+		nodeBytes.CopyTo(data, headerLength);
+		strings.ToArray().CopyTo(data, stringOffset);
+		return data;
+	}
+
 	public static Byte[] CryXml()
 	{
 		// String table: offsets are relative to its start

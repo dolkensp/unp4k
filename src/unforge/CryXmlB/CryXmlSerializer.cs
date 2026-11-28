@@ -109,6 +109,68 @@ namespace unforge
             return CryXmlSerializer.ReadStream(File.OpenRead(inFile), byteOrder, writeLog);
         }
 
+        private const String XmlnsNamespace = "http://www.w3.org/2000/xmlns/";
+
+        /// <summary>
+        /// An element with its attributes, honouring XML namespaces: CryXML keeps xmlns
+        /// declarations and prefixed names (ss:Type) as plain strings (SpreadsheetML files in
+        /// Libs/Communication/Voice), so prefixes are resolved against the declarations in scope.
+        /// Names that are not valid XML ("0", "") are made readable ("_0", "_"); a prefix that is
+        /// never declared becomes part of the name (ss_Type).
+        /// </summary>
+        private static XmlElement CreateElement(XmlDocument document, String name, List<(String Name, String Value)> attributes, XmlElement? parent)
+        {
+            String? Namespace(String prefix)
+            {
+                foreach (var (attribute, value) in attributes)
+                {
+                    if (prefix.Length == 0 ? attribute == "xmlns" : attribute == "xmlns:" + prefix) return value;
+                }
+
+                var inherited = parent?.GetNamespaceOfPrefix(prefix);
+                return String.IsNullOrEmpty(inherited) ? (prefix.Length == 0 ? String.Empty : null) : inherited;
+            }
+
+            XmlElement element;
+            var colon = name.IndexOf(':');
+
+            if (colon > 0 && Namespace(name[..colon]) is { Length: > 0 } elementNamespace && IsName(name))
+            {
+                element = document.CreateElement(name, elementNamespace);
+            }
+            else
+            {
+                var plain = colon > 0 ? name.Replace(':', '_') : name;
+                element = document.CreateElement(DataForgeElement.ElementName(plain), Namespace(String.Empty) ?? String.Empty);
+            }
+
+            foreach (var (attribute, value) in attributes)
+            {
+                if (attribute == "xmlns" || (attribute.StartsWith("xmlns:", StringComparison.Ordinal) && IsName(attribute)))
+                {
+                    element.SetAttributeNode(document.CreateAttribute(attribute, XmlnsNamespace)).Value = value;
+                    continue;
+                }
+
+                var separator = attribute.IndexOf(':');
+                if (separator > 0 && Namespace(attribute[..separator]) is { Length: > 0 } attributeNamespace && IsName(attribute))
+                {
+                    element.SetAttributeNode(document.CreateAttribute(attribute, attributeNamespace)).Value = value;
+                    continue;
+                }
+
+                element.SetAttribute(DataForgeElement.AttributeName(separator > 0 ? attribute.Replace(':', '_') : attribute), value);
+            }
+
+            return element;
+        }
+
+        private static Boolean IsName(String name)
+        {
+            try { XmlConvert.VerifyName(name); return true; }
+            catch (Exception ex) when (ex is XmlException or ArgumentException) { return false; }
+        }
+
         public static XmlDocument ReadStream(Stream inStream, ByteOrderEnum byteOrder = ByteOrderEnum.AutoDetect, Boolean writeLog = false)
         {
             using (BinaryReader br = new BinaryReader(inStream))
@@ -312,14 +374,13 @@ namespace unforge
 
                 foreach (var node in nodeTable)
                 {
-                    // Names that are not valid XML ("0") are made readable, as for DataForge ("_0")
-                    XmlElement element = xmlDoc.CreateElement(DataForgeElement.ElementName(Lookup(node.NodeNameOffset)));
-
-                    for (Int32 i = 0, j = node.AttributeCount; i < j; i++)
+                    var attributes = new List<(String Name, String Value)>(node.AttributeCount);
+                    for (Int32 i = 0, j = node.AttributeCount; i < j; i++, attributeIndex++)
                     {
-                        element.SetAttribute(DataForgeElement.AttributeName(Lookup(attributeTable[attributeIndex].NameOffset)), Lookup(attributeTable[attributeIndex].ValueOffset));
-                        attributeIndex++;
+                        attributes.Add((Lookup(attributeTable[attributeIndex].NameOffset), Lookup(attributeTable[attributeIndex].ValueOffset)));
                     }
+
+                    var element = CreateElement(xmlDoc, Lookup(node.NodeNameOffset), attributes, xmlMap.GetValueOrDefault(node.ParentNodeID));
                     
                     xmlMap[node.NodeID] = element;
 
