@@ -249,9 +249,10 @@ namespace unp4k.archive.Models
 			var flat = 0xFF000000u | (UInt32)Math.Clamp(color.Z, 0, 255) << 16 | (UInt32)Math.Clamp(color.Y, 0, 255) << 8 | (UInt32)Math.Clamp(color.X, 0, 255);
 
 			// Perspective-correct UVs: interpolate u/w, v/w and 1/w
-			var uv0 = mesh.Uvs[a] * s0.W;
-			var uv1 = mesh.Uvs[b] * s1.W;
-			var uv2 = mesh.Uvs[c] * s2.W;
+			var tiling = material?.UvTiling ?? 1;
+			var uv0 = mesh.Uvs[a] * (s0.W * tiling);
+			var uv1 = mesh.Uvs[b] * (s1.W * tiling);
+			var uv2 = mesh.Uvs[c] * (s2.W * tiling);
 			var textureWidth = material?.TextureWidth ?? 0;
 			var textureHeight = material?.TextureHeight ?? 0;
 			var cutoff = (UInt32)(material?.AlphaCutoff ?? 0);

@@ -62,7 +62,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 	private delegate* unmanaged<Int32, IntPtr> _getString;
 
 	private Int32 _program, _vertexArray, _vertexBuffer, _indexBuffer;
-	private Int32 _uViewProjection, _uTexture, _uHasTexture, _uColor, _uCutoff, _uLight, _uEye, _uBlend, _uUnlit;
+	private Int32 _uViewProjection, _uTexture, _uHasTexture, _uColor, _uCutoff, _uLight, _uEye, _uBlend, _uUnlit, _uUvScale;
 	private Boolean _initialised;
 	private Boolean _failed;
 
@@ -228,12 +228,13 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			uniform float uCutoff;
 			uniform int uBlend;
 			uniform int uUnlit;
+			uniform float uUvScale;
 			uniform vec3 uLight;
 			uniform vec3 uEye;
 			out vec4 fragColor;
 			void main()
 			{
-				vec4 texel = uHasTexture == 1 ? texture(uTexture, vUv) : vec4(1.0);
+				vec4 texel = uHasTexture == 1 ? texture(uTexture, vUv * uUvScale) : vec4(1.0);
 				if (texel.a < uCutoff) discard;
 				if (uUnlit == 1) { fragColor = uColor; return; }
 
@@ -273,6 +274,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 		this._uCutoff = gl.GetUniformLocationString(program, "uCutoff");
 		this._uBlend = gl.GetUniformLocationString(program, "uBlend");
 		this._uUnlit = gl.GetUniformLocationString(program, "uUnlit");
+		this._uUvScale = gl.GetUniformLocationString(program, "uUvScale");
 		this._uLight = gl.GetUniformLocationString(program, "uLight");
 		this._uEye = gl.GetUniformLocationString(program, "uEye");
 		return program;
@@ -528,6 +530,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			var texture = !solid && material != null && submesh.MaterialIndex < this._textures.Length ? this._textures[submesh.MaterialIndex] : 0;
 			gl.BindTexture(GL_TEXTURE_2D, texture != 0 ? texture : this._whiteTexture);
 			gl.Uniform1i(this._uHasTexture, texture != 0 ? 1 : 0);
+			gl.Uniform1f(this._uUvScale, material?.UvTiling ?? 1);
 
 			var color = solid ? new Vector3(0.78f) : material?.Color ?? new Vector3(0.75f);
 			var opacity = material?.IsGlass == true ? 0.3f : 1f;

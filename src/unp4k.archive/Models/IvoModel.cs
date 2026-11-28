@@ -137,7 +137,7 @@ namespace unp4k.archive.Models
 				if (chunk.Type == ChunkMesh || chunk.Type == ChunkMeshLegacy) return ReadMesh(meshFile.Slice(chunk.Offset, chunk.Length), materialPath, nodes);
 			}
 
-			throw new InvalidDataException("No mesh in the #ivo file");
+			throw new InvalidDataException("No mesh: this file has no geometry of its own (a skeleton, for example; a .cdf attaches the parts)");
 		}
 
 		/// <summary>
@@ -164,6 +164,18 @@ namespace unp4k.archive.Models
 			}
 
 			return nodes;
+		}
+
+		private static Int32 FirstStream(ReadOnlySpan<Byte> mesh, Int32 afterSubmeshes, Int32 submeshCount)
+		{
+			var limit = Math.Min(mesh.Length - 8, afterSubmeshes + submeshCount * 8 + 64);
+
+			for (var position = afterSubmeshes; position <= limit; position += 4)
+			{
+				if (BinaryPrimitives.ReadUInt32LittleEndian(mesh.Slice(position)) == StreamIndices && I(mesh, position + 4) is 2 or 4) return position;
+			}
+
+			return afterSubmeshes;
 		}
 
 		private static IvoModel ReadMesh(ReadOnlySpan<Byte> mesh, String? materialPath, Matrix4x4[]? nodes)
@@ -200,8 +212,10 @@ namespace unp4k.archive.Models
 			var extent = Vector3.Max(Vector3.Abs(scaleMax - scaleMin) / 2, Vector3.One);
 			Boolean haveIndices = false, havePositions = false;
 
-			// Streams: [type][bytes per element][elements], each padded to 8 bytes
-			var position = SubmeshTableOffset + submeshCount * SubmeshSize;
+			// Streams: [type][bytes per element][elements], each padded to 8 bytes. Some meshes have a
+			// 4-byte value per submesh (hashes, most likely) before them, so the first stream (the
+			// indices) is found by its marker
+			var position = FirstStream(mesh, SubmeshTableOffset + submeshCount * SubmeshSize, submeshCount);
 
 			while (position + 8 <= mesh.Length)
 			{

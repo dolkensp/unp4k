@@ -59,6 +59,8 @@ the offset (`firstVertex − minIndex`).
 ### Streams
 
 After the submeshes: `[type u32][bytes per element u32][elements]`, each stream padded to 8 bytes.
+Some meshes (many character `.skin` files) have 4 bytes per submesh before the first stream,
+probably hashes. The index stream is the first stream, so it is found by its marker.
 Index streams have one element per index; all others one per vertex.
 
 | Type | Size | Contents |
@@ -92,11 +94,21 @@ origin without it.
 
 ## Materials
 
+**Which `.mtl`.** The model's material path is relative to `Data`, or a bare name next to the
+model. Skins and characters often give a material *name* that is not a file. A character
+definition (`.cdf`) attaches them and says which `.mtl` to use:
+`<Attachment Binding="…/thing.skin" Material="…/thing_mat.mtl">`, or `<Model File=… Material=…>`.
+The preview checks the `.cdf` files next to the model and up to two folders above. As a last
+resort it searches for an `.mtl` of that name anywhere and takes the one sharing most of the
+model's path (armour and clothing keep theirs in `mtl_var/` folders). On 300 random skins and
+characters this finds a material for 91%. Skeleton-only `.chr` files have no mesh.
+
 The `.mtl` is CryXML. Submesh material indices select `<SubMaterials>/<Material>` entries by position.
 `Shader="NoDraw"` entries are proxies and are not drawn. `TexSlot1` is the diffuse texture (`.tif` in
 the file; the archive holds the `.dds`); `TexSlot2` is the normal map. The `Diffuse` colour tints the
 texture. Layered materials may have no texture of their own and use `<MatLayers><Layer Path=...>`
-(its `TintColor` tints the layer's texture). On `HardSurface` materials the layers always give the
+(its `TintColor` tints the layer's texture, and `UVTiling` repeats it). Metal layers keep their
+colour in the layer material's `Specular`. `LayerBlend_V2` (weapons) works the same way. On `HardSurface` materials the layers always give the
 look: their own `TexSlot1` is a macro AO map (`%MACRO_AO_MAP`), not a diffuse.
 
 Colours (`Diffuse`, `Specular`, `TintColor`) are **linear** and must be converted to sRGB for display;

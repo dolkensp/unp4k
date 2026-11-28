@@ -55,6 +55,11 @@ namespace unp4k.archive.Models
 		public Int32 PaletteSlot { get; init; }
 
 		/// <summary>
+		/// How many times the texture repeats across the UVs (a layer's UVTiling)
+		/// </summary>
+		public Single UvTiling { get; init; } = 1;
+
+		/// <summary>
 		/// See-through (Glass shaders): drawn blended after everything else
 		/// </summary>
 		public Boolean IsGlass => this.Shader.StartsWith("Glass", StringComparison.OrdinalIgnoreCase);
@@ -159,21 +164,30 @@ namespace unp4k.archive.Models
 			IReadOnlyList<ModelMaterial?> materials = Array.Empty<ModelMaterial?>();
 			String? materialFile = null;
 
+			// Paths are relative to Data; a bare name is next to the model. Skins and characters often
+			// name a material that is not a file: the .cdf that attaches them says which .mtl to use.
+			VfsFile? mtl = null;
+
 			if (!String.IsNullOrEmpty(mesh.MaterialPath))
 			{
-				// Paths are relative to Data; a bare name is next to the model
 				var mtlName = Path.ChangeExtension(mesh.MaterialPath, ".mtl");
-				var mtl = ResolveData(root, mtlName) ?? modelFile.Parent?.FindFile(Path.GetFileName(mtlName));
+				mtl = ResolveData(root, mtlName) ?? modelFile.Parent?.FindFile(Path.GetFileName(mtlName));
+			}
 
-				if (mtl == null)
-				{
-					warnings.Add($"Material not found: {mesh.MaterialPath}");
-				}
-				else
-				{
-					materialFile = mtl.FullPath;
-					materials = ReadMaterials(mtl, root, palette, warnings);
-				}
+			mtl ??= MaterialFromCharacterDefinition(root, modelFile);
+
+			// Last resort: a .mtl of that name anywhere (armour and clothing keep theirs in variant
+			// folders), the one sharing most of the model's path
+			if (mtl == null && !String.IsNullOrEmpty(mesh.MaterialPath)) mtl = FindByName(root, Path.GetFileName(Path.ChangeExtension(mesh.MaterialPath, ".mtl")), modelFile, cancellationToken);
+
+			if (mtl == null)
+			{
+				if (!String.IsNullOrEmpty(mesh.MaterialPath)) warnings.Add($"Material not found: {mesh.MaterialPath}");
+			}
+			else
+			{
+				materialFile = mtl.FullPath;
+				materials = ReadMaterials(mtl, root, palette, warnings);
 			}
 
 			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
@@ -286,6 +300,67 @@ namespace unp4k.archive.Models
 
 				foreach (ref var index in span) index += offset;
 			}
+		}
+
+		/// <summary>
+		/// The material a character definition (.cdf) gives this model: an attachment whose Binding is
+		/// the model, or the .cdf's own Model. The .cdf files next to the model are checked, then
+		/// those up to two folders above.
+		/// </summary>
+		private static VfsFile? MaterialFromCharacterDefinition(VfsFolder root, VfsFile modelFile)
+		{
+			var model = StripData(modelFile.RelativePath);
+			var folder = modelFile.Parent;
+
+			for (var level = 0; level < 3 && folder != null; level++, folder = folder.Parent)
+			{
+				foreach (var cdf in folder.Files.Where(f => f.Name.EndsWith(".cdf", StringComparison.OrdinalIgnoreCase)))
+				{
+					var definition = LoadXml(cdf)?.DocumentElement;
+					if (definition == null) continue;
+
+					foreach (var element in definition.SelectNodes("Model | AttachmentList/Attachment")!.OfType<XmlElement>())
+					{
+						var binding = StripData(element.GetAttribute(element.Name == "Model" ? "File" : "Binding"));
+						var material = element.GetAttribute("Material");
+
+						if (material.Length > 0 && binding.Equals(model, StringComparison.OrdinalIgnoreCase) && ResolveData(root, Path.ChangeExtension(material, ".mtl")) is { } mtl)
+						{
+							return mtl;
+						}
+					}
+				}
+			}
+
+			return null;
+		}
+
+		private static VfsFile? FindByName(VfsFolder root, String name, VfsFile near, CancellationToken cancellationToken)
+		{
+			var path = near.RelativePath;
+
+			return VfsSearch.Search(root, name, cancellationToken)
+				.Where(f => f.Name.Equals(name, StringComparison.OrdinalIgnoreCase))
+				.Take(64)
+				.OrderByDescending(f => CommonPrefix(f.RelativePath, path))
+				.FirstOrDefault();
+
+			static Int32 CommonPrefix(String a, String b)
+			{
+				var length = Math.Min(a.Length, b.Length);
+				var i = 0;
+				while (i < length && Char.ToLowerInvariant(a[i]) == Char.ToLowerInvariant(b[i])) i++;
+				return i;
+			}
+		}
+
+		/// <summary>
+		/// A path relative to Data, with forward slashes
+		/// </summary>
+		private static String StripData(String path)
+		{
+			path = path.Replace('\\', '/').TrimStart('/');
+			return path.StartsWith("Data/", StringComparison.OrdinalIgnoreCase) ? path[5..] : path;
 		}
 
 		/// <summary>
@@ -452,6 +527,7 @@ namespace unp4k.archive.Models
 		private static ModelMaterial ToMaterial(XmlElement element, Int32 index, VfsFolder root, ModelPalette? palette, List<String> warnings)
 		{
 			var paletteSlot = 0;
+			var uvTiling = 1f;
 			var shader = element.GetAttribute("Shader");
 			var texture = DiffuseTexture(element);
 			var color = ParseColor(element.GetAttribute("Diffuse")) ?? Vector3.One;
@@ -473,13 +549,24 @@ namespace unp4k.archive.Models
 					tint = Vector3.One;
 				}
 
+				// Layers tile their texture across the surface
+				if (Single.TryParse(layer.GetAttribute("UVTiling"), NumberStyles.Float, CultureInfo.InvariantCulture, out var tiling) && tiling > 0) uvTiling = tiling;
+
 				var layerFile = ResolveData(root, Path.ChangeExtension(layerPath, ".mtl"));
 				var layerMaterial = layerFile == null ? null : LoadXml(layerFile)?.DocumentElement;
 
 				if (layerMaterial != null)
 				{
 					texture = DiffuseTexture(layerMaterial);
-					color = (ParseColor(layerMaterial.GetAttribute("Diffuse")) ?? Vector3.One) * tint;
+					var layerColor = ParseColor(layerMaterial.GetAttribute("Diffuse")) ?? Vector3.One;
+
+					// Metal layers keep their colour in Specular (diffuse is black)
+					if (Math.Max(layerColor.X, Math.Max(layerColor.Y, layerColor.Z)) < 0.01f && ParseColor(layerMaterial.GetAttribute("Specular")) is { } layerSpecular && Math.Max(layerSpecular.X, Math.Max(layerSpecular.Y, layerSpecular.Z)) > 0.05f)
+					{
+						layerColor = layerSpecular;
+					}
+
+					color = layerColor * tint;
 				}
 				else
 				{
@@ -519,6 +606,7 @@ namespace unp4k.archive.Models
 					return new MaterialLayer(l.GetAttribute("Name"), l.GetAttribute("Path"), tint, slot);
 				}).ToList(),
 				PaletteSlot = paletteSlot,
+				UvTiling = uvTiling,
 				AlphaCutoff = (Byte)Math.Clamp(alphaTest * 255, 0, 255),
 				// Mesh decals without a diffuse map (stencils, paint masks) would draw as solid overlays
 				Hidden = shader.Equals("NoDraw", StringComparison.OrdinalIgnoreCase) || (texture == null && shader.Equals("MeshDecal", StringComparison.OrdinalIgnoreCase)),
