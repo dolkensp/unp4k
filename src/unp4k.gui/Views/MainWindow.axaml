@@ -53,6 +53,8 @@
           <NativeMenuItem Header="Reset Camera" IsEnabled="{Binding Preview.IsModel}" Click="OnResetCameraMenu" />
           <NativeMenuItem Header="Include Default Loadout" ToggleType="CheckBox" IsChecked="{Binding Preview.IncludeLoadout}" Command="{Binding Preview.ToggleIncludeLoadoutCommand}"
                           ToolTip="Fit ships and vehicles with their default thrusters, seats, weapons and other parts, in the preview and in exports" />
+          <NativeMenuItem Header="Include Interiors" ToggleType="CheckBox" IsChecked="{Binding Preview.IncludeInteriors}" Command="{Binding Preview.ToggleIncludeInteriorsCommand}"
+                          ToolTip="Put ships' interiors, hangars and bays in place (their object containers), in the preview and in exports. Large ships take a while." />
           <NativeMenuItem Header="Renderer">
             <NativeMenu>
               <NativeMenuItem Header="GPU (OpenGL)" ToggleType="Radio" IsChecked="{Binding Preview.UseGpu}" Command="{Binding Preview.SetRendererCommand}" CommandParameter="GPU" />

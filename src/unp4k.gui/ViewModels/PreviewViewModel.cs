@@ -130,6 +130,21 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private void ToggleIncludeLoadout() => this.IncludeLoadout = !this.IncludeLoadout;
 
 	/// <summary>
+	/// Put ships' interiors in place: the object containers (rooms, hangars, bays) their record hangs
+	/// from the model (View > Include Interiors). Large ships take a while and a lot of memory.
+	/// </summary>
+	[ObservableProperty] private Boolean _includeInteriors;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ToggleIncludeInteriors() => this.IncludeInteriors = !this.IncludeInteriors;
+
+	partial void OnIncludeInteriorsChanged(Boolean value)
+	{
+		this.SaveSettings();
+		if (this.Kind == PreviewKind.Model && this.Animation == null) this.ReloadModel();
+	}
+
+	/// <summary>
 	/// Play a sound as soon as it is shown
 	/// </summary>
 	[ObservableProperty] private Boolean _autoPlayAudio;
@@ -162,6 +177,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.UseGpu = settings.PreferGpu;
 		this.AutoOrbit = settings.AutoOrbit;
 		this.IncludeLoadout = settings.IncludeLoadout;
+		this.IncludeInteriors = settings.IncludeInteriors;
 		this.AutoPlayAudio = settings.AutoPlayAudio;
 		this.LoopAudio = settings.LoopAudio;
 		this.WordWrap = settings.WordWrap;
@@ -176,6 +192,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		settings.PreferGpu = this.UseGpu;
 		settings.AutoOrbit = this.AutoOrbit;
 		settings.IncludeLoadout = this.IncludeLoadout;
+		settings.IncludeInteriors = this.IncludeInteriors;
 		settings.AutoPlayAudio = this.AutoPlayAudio;
 		settings.LoopAudio = this.LoopAudio;
 		settings.WordWrap = this.WordWrap;
@@ -192,7 +209,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	partial void OnIncludeLoadoutChanged(Boolean value)
 	{
 		this.SaveSettings();
-		if (this.Kind == PreviewKind.Model) this.ReloadModel();
+		if (this.Kind == PreviewKind.Model && this.Animation == null) this.ReloadModel();
 	}
 
 	/// <summary>
@@ -250,7 +267,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 		try
 		{
-			var result = await Task.Run(() => Load(node, token), token);
+			var (loadout, interiors) = (this.IncludeLoadout, this.IncludeInteriors);
+			var result = await BackgroundWork.Shared.Run(() => Load(node, token, loadout, interiors), token);
 			if (token.IsCancellationRequested) return;
 
 			this.Apply(result);
@@ -313,7 +331,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		if (value == null || this.FlashSource is not { } source) return;
 
 		// Decode off the UI thread: external textures are DDS files
-		Task.Run(() => DecodeFlashImage(source, value)).ContinueWith(task =>
+		BackgroundWork.Shared.Run(() => DecodeFlashImage(source, value)).ContinueWith(task =>
 		{
 			if (this.SelectedFlashImage != value) { (task.Result.Image as IDisposable)?.Dispose(); return; }
 			this.FlashBitmap = task.Result.Image;
@@ -503,7 +521,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 		this._posing = true;
 		var lockRoot = this.LockRoot;
-		Task.Run(() =>
+		BackgroundWork.Shared.Run(() =>
 		{
 			var pose = choice.Clip.Pose(rig.Skeleton, (Single)frame);
 			if (lockRoot) KeepInPlace(rig.Skeleton, pose);
@@ -602,7 +620,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		if (this._settingMip || value == null || this._imageFile is not { } file) return;
 
 		var size = Math.Max(value.Width, value.Height);
-		Task.Run(() => DdsDecoder.Decode(file, size)).ContinueWith(task =>
+		BackgroundWork.Shared.Run(() => DdsDecoder.Decode(file, size)).ContinueWith(task =>
 		{
 			if (this._imageFile != file) return;
 
@@ -1001,7 +1019,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this._variantCancellation?.Cancel();
 		var token = (this._variantCancellation = new CancellationTokenSource()).Token;
 
-		Task.Run(() => unp4k.archive.Models.ModelLoader.FindVariants(file, token), token).ContinueWith(task =>
+		BackgroundWork.Shared.Run(() => unp4k.archive.Models.ModelLoader.FindVariants(file, token), token).ContinueWith(task =>
 		{
 			if (!task.IsCompletedSuccessfully || token.IsCancellationRequested || this._modelFile != file) return;
 
@@ -1026,10 +1044,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 		var variant = value == this.Variants.FirstOrDefault() ? null : value;
 		this._variantCancellation?.Cancel();
 		var token = (this._variantCancellation = new CancellationTokenSource()).Token;
-		this.ReloadingText = this.IncludeLoadout ? $"Loading {(value != null ? value.Name + " with" : "the")} loadout…" : $"Loading {value?.Name ?? file.Name}…";
+		var extras = String.Join(" and ", new[] { this.IncludeLoadout ? "loadout" : null, this.IncludeInteriors ? "interior" : null }.Where(x => x != null));
+		this.ReloadingText = extras.Length > 0 ? $"Loading {value?.Name ?? file.Name} with its {extras}…" : $"Loading {value?.Name ?? file.Name}…";
 		this.IsReloading = true;
 
-		Task.Run(() => unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token, variant: variant), token).ContinueWith(task =>
+		var (loadout, interiors) = (this.IncludeLoadout, this.IncludeInteriors);
+		BackgroundWork.Shared.Run(() => unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token, variant: variant, includeLoadout: loadout, includeInteriors: interiors), token).ContinueWith(task =>
 		{
 			if (token.IsCancellationRequested || this._modelFile != file) return;
 
@@ -1053,7 +1073,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	public const Int32 MaterialBallSize = 96;
 
-	private static Result Load(VfsNode node, CancellationToken token)
+	private static Result Load(VfsNode node, CancellationToken token, Boolean includeLoadout = false, Boolean includeInteriors = false)
 	{
 		switch (node)
 		{
@@ -1126,7 +1146,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 					case ContentKind.Model:
 					case ContentKind.Xml or ContentKind.CryXml when file.Extension.Equals(".cdf", StringComparison.OrdinalIgnoreCase):
-						var model = unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token);
+						var model = unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token, includeLoadout: includeLoadout, includeInteriors: includeInteriors);
 						return new Result(PreviewKind.Model, Summarise(model), Model: model, File: file);
 
 					case ContentKind.Xml or ContentKind.CryXml when file.Extension.Equals(".mtl", StringComparison.OrdinalIgnoreCase):

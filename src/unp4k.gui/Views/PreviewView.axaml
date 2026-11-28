@@ -145,7 +145,8 @@
             <RadioButton Classes="segment" GroupName="ViewMode" Content="Solid" IsChecked="{Binding IsSolid, Mode=OneWay}" Command="{Binding SetViewModeCommand}" CommandParameter="Solid" ToolTip.Tip="Solid (2)" />
             <RadioButton Classes="segment" GroupName="ViewMode" Content="Wireframe" IsChecked="{Binding IsWireframe, Mode=OneWay}" Command="{Binding SetViewModeCommand}" CommandParameter="Wireframe" ToolTip.Tip="Wireframe (3)" />
             <Rectangle Width="1" Margin="3,2" Fill="{DynamicResource PaneBorder}" />
-            <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" />
+            <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" IsVisible="{Binding !HasAnimation}" />
+            <ToggleButton IsChecked="{Binding IncludeInteriors}" ToolTip.Tip="Put the interior, hangars and bays in place (ships' object containers); large ships take a while" Content="Interior" IsVisible="{Binding !HasAnimation}" />
             <ToggleButton IsChecked="{Binding AutoOrbit}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning" Content="⟳ Orbit" />
             <Button Name="ResetCameraButton" ToolTip.Tip="Reset the view (F, or double-click)" AutomationProperties.Name="Reset view">
               <PathIcon Data="{StaticResource Icon.Reset}" Width="12" Height="12" />

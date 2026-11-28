@@ -258,7 +258,7 @@ public partial class PreviewView : UserControl
 		var sounds = preview.BankSounds().ToList();
 		MainWindow.Current?.Notify($"Exporting {sounds.Count:N0} sounds…", null);
 
-		var (written, failed) = await Task.Run(() =>
+		var (written, failed) = await BackgroundWork.Shared.Run(() =>
 		{
 			var errors = new List<String>();
 			var count = 0;
@@ -346,7 +346,7 @@ public partial class PreviewView : UserControl
 		var images = preview.FlashImages;
 		MainWindow.Current?.Notify($"Exporting {images.Count} image(s)…", null);
 
-		var (written, missing) = await Task.Run(() =>
+		var (written, missing) = await BackgroundWork.Shared.Run(() =>
 		{
 			Int32 count = 0, notFound = 0;
 			foreach (var image in images)

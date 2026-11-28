@@ -7,6 +7,8 @@ using Avalonia.Platform;
 using Avalonia.Threading;
 using unp4k.archive.Models;
 
+using unp4k.gui.ViewModels;
+
 namespace unp4k.gui.Views;
 
 /// <summary>
@@ -84,7 +86,7 @@ public sealed class ModelView : Control
 
 		this._rendering = true;
 
-		Task.Run(() =>
+		BackgroundWork.Shared.Run(() =>
 		{
 			var pixels = new UInt32[width * height];
 			ModelRenderer.Render(model, camera, width, height, pixels, mode);

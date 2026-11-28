@@ -208,7 +208,7 @@ namespace unp4k.archive.Models
 		/// at their hardpoints (models, not character definitions); see <see cref="LoadedModel.Attachments"/></param>
 		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
 		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default, Boolean usePalette = true, ModelVariant? variant = null,
-			Boolean includeLoadout = false, EntityRecordSource? records = null)
+			Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false)
 		{
 			// A character definition: its skeleton's parts put together
 			if (modelFile.Name.EndsWith(".cdf", StringComparison.OrdinalIgnoreCase)) return LoadCharacter(modelFile, maxTextureSize, cancellationToken, usePalette, variant);
@@ -227,7 +227,7 @@ namespace unp4k.archive.Models
 
 			var warnings = new List<String>();
 			var root = TopRoot(modelFile);
-			var dataForge = usePalette || variant != null || (includeLoadout && records == null) ? OpenDataForge(root, warnings, cancellationToken) : null;
+			var dataForge = usePalette || variant != null || ((includeLoadout || includeInteriors) && records == null) ? OpenDataForge(root, warnings, cancellationToken) : null;
 			var palette = usePalette || variant != null ? PaletteFor(dataForge, modelFile, variant, warnings) : null;
 			var materialOverride = variant?.Material is { } material ? ResolveData(root, Path.ChangeExtension(material, ".mtl")) : null;
 
@@ -243,24 +243,37 @@ namespace unp4k.archive.Models
 				return LoadCharacter(cdf, maxTextureSize, cancellationToken, usePalette, variant);
 			}
 
+			if (includeLoadout || includeInteriors) records ??= dataForge != null ? EntityRecordSource.FromDataForge(dataForge) : null;
+
+			LoadedModel? result = null;
 			if (includeLoadout)
 			{
-				records ??= dataForge != null ? EntityRecordSource.FromDataForge(dataForge) : null;
 				var loadout = records != null ? FindLoadout(records, modelFile, variant, cancellationToken) : null;
 
-				if (loadout != null) return WithLoadout(modelFile, root, part, palette, variant, loadout, records!, maxTextureSize, warnings, cancellationToken);
-				warnings.Add(records == null ? "Loadout not loaded: no game database" : "No default loadout found for this model");
+				if (loadout != null) result = WithLoadout(modelFile, root, part, palette, variant, loadout, records!, maxTextureSize, warnings, cancellationToken);
+				else warnings.Add(records == null ? "Loadout not loaded: no game database" : "No default loadout found for this model");
 			}
 
-			LoadTextures(part.Materials, root, maxTextureSize, warnings, cancellationToken);
-
-			var (min, max, radius) = VisibleBounds(part.Mesh, part.Materials);
-			return new LoadedModel
+			if (result == null)
 			{
-				Mesh = part.Mesh, Materials = part.Materials, MaterialFile = part.MaterialFile?.FullPath, Palette = palette, Warnings = warnings,
-				VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = modelFile.FullPath, Variant = variant,
-				MaterialFiles = MaterialFilesOf(root, new[] { part }),
-			};
+				LoadTextures(part.Materials, root, maxTextureSize, warnings, cancellationToken);
+
+				var (min, max, radius) = VisibleBounds(part.Mesh, part.Materials);
+				result = new LoadedModel
+				{
+					Mesh = part.Mesh, Materials = part.Materials, MaterialFile = part.MaterialFile?.FullPath, Palette = palette, Warnings = warnings,
+					VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = modelFile.FullPath, Variant = variant,
+					MaterialFiles = MaterialFilesOf(root, new[] { part }),
+				};
+			}
+
+			if (includeInteriors)
+			{
+				if (records != null) result = WithInteriors(result, modelFile, root, records, variant, maxTextureSize, warnings, cancellationToken);
+				else warnings.Add("Interiors not loaded: no game database");
+			}
+
+			return result;
 		}
 
 		[System.Text.RegularExpressions.GeneratedRegex(@"^(?<base>.+)_lod\d+(?<ext>\.(cgf|cga|skin|chr))$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
@@ -856,12 +869,20 @@ namespace unp4k.archive.Models
 				}
 			});
 
+			// Materials using the same image share its pixels (a ship's library .mtl has hundreds of
+			// sub-materials over a few dozen textures)
+			var pixels = new Dictionary<String, UInt32[]>(StringComparer.OrdinalIgnoreCase);
 			foreach (var material in materials)
 			{
 				if (material?.TexturePath == null || !decoded.TryGetValue(material.TexturePath, out var image) || image == null) continue;
 
-				material.Texture = new UInt32[image.Width * image.Height];
-				Buffer.BlockCopy(image.Rgba, 0, material.Texture, 0, image.Rgba.Length);
+				if (!pixels.TryGetValue(material.TexturePath, out var shared))
+				{
+					pixels[material.TexturePath] = shared = new UInt32[image.Width * image.Height];
+					Buffer.BlockCopy(image.Rgba, 0, shared, 0, image.Rgba.Length);
+				}
+
+				material.Texture = shared;
 				material.TextureWidth = image.Width;
 				material.TextureHeight = image.Height;
 			}

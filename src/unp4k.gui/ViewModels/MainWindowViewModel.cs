@@ -346,7 +346,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this._forward.Clear();
 		this.CurrentFolder = null;
 
-		if (this.Root != null) VfsOpen.Close(this.Root);
+		// The archive is memory-mapped: close it once nothing still reads it
+		if (this.Root is { } old) BackgroundWork.Shared.WhenIdle().ContinueWith(_ => VfsOpen.Close(old), TaskScheduler.Default);
 		this.Root = null;
 	}
 
@@ -413,7 +414,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		var token = cancellation.Token;
 
 		// Build rows off the UI thread: a folder can hold tens of thousands of files
-		Task.Run(() =>
+		BackgroundWork.Shared.Run(() =>
 		{
 			var items = new List<ItemViewModel>(folder.Folders.Count + folder.FileCount);
 			items.AddRange(folder.Folders.Select(f => new ItemViewModel(f)));
@@ -877,7 +878,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			this.IsSearching = true;
 
 			var stopwatch = Stopwatch.StartNew();
-			var results = await Task.Run(() => VfsSearch.Search(root, query.ArchiveQuery, token)
+			var results = await BackgroundWork.Shared.Run(() => VfsSearch.Search(root, query.ArchiveQuery, token)
 				.Where(f => query.Matches(f) && (scope == null || IsInside(f, scope)))
 				.Take(MaxSearchResults + 1)
 				.Select(f => new ItemViewModel(f) { ShowLocation = true })
@@ -962,7 +963,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		try
 		{
 			var options = new ExtractOptions { ConvertCryXml = this.DecodeContents };
-			var errors = await Task.Run(() => Extractor.ExtractAsync(nodes, request.TargetDirectory, options, progress, cancellation.Token));
+			var errors = await BackgroundWork.Shared.Run(() => Extractor.ExtractAsync(nodes, request.TargetDirectory, options, progress, cancellation.Token));
 
 			if (errors.Count == 0) this.Notify($"Exported to {request.TargetDirectory} in {stopwatch.Elapsed.TotalSeconds:0.0} s", reveal: request.TargetDirectory);
 			else this.Notify($"Exported with {errors.Count:N0} error{(errors.Count == 1 ? "" : "s")} (first: {errors[0].Path}: {errors[0].Error})", isError: true, reveal: request.TargetDirectory, details: errors.Select(e => $"{e.Path}: {e.Error}").ToList());
@@ -1005,7 +1006,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 		try
 		{
-			var (summary, warnings) = await Task.Run(() => this.ExportOne(file, kind, target, cancellation.Token), cancellation.Token);
+			var (summary, warnings) = await BackgroundWork.Shared.Run(() => this.ExportOne(file, kind, target, cancellation.Token), cancellation.Token);
 			var text = $"Exported {file.Name} to {target} · {summary} · {stopwatch.Elapsed.TotalSeconds:0.0} s";
 			if (warnings.Count > 0) this.Notify($"{text} · {warnings.Count} warning{(warnings.Count == 1 ? "" : "s")}", reveal: target, details: warnings);
 			else this.Notify(text, reveal: target);
@@ -1047,7 +1048,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 				try
 				{
-					var (_, warnings) = await Task.Run(() => this.ExportOne(file, kind, target, cancellation.Token), cancellation.Token);
+					var (_, warnings) = await BackgroundWork.Shared.Run(() => this.ExportOne(file, kind, target, cancellation.Token), cancellation.Token);
 					problems.AddRange(warnings.Select(w => $"{file.Name}: {w}"));
 					done++;
 				}
@@ -1099,12 +1100,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 				return ("1 file", Array.Empty<String>());
 
 			case ModelExportKind.Zip:
-				var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, token);
+				var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors);
 				using (var output = File.Create(target)) unp4k.archive.Models.ModelExport.WriteZip(files, output, token);
 				return ($"{files.Count:N0} files", Array.Empty<String>());
 
 			default:
-				var result = unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token);
+				var result = unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors);
 				return ($"{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}", result.Warnings);
 		}
 	}

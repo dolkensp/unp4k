@@ -44,9 +44,9 @@ namespace unp4k.archive.Models
 		/// materials and textures of the items its default loadout puts on it too
 		/// </summary>
 		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
-		public static IReadOnlyList<VfsFile> RelatedFiles(VfsFile model, ModelVariant? variant = null, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null)
+		public static IReadOnlyList<VfsFile> RelatedFiles(VfsFile model, ModelVariant? variant = null, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false)
 		{
-			var loaded = ModelLoader.Load(model, maxTextureSize: 0, cancellationToken, usePalette: false, variant: variant, includeLoadout: includeLoadout, records: records);
+			var loaded = ModelLoader.Load(model, maxTextureSize: 0, cancellationToken, usePalette: false, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors);
 			var root = ModelLoader.TopRoot(model);
 			var files = new List<VfsFile> { model };
 
@@ -101,8 +101,8 @@ namespace unp4k.archive.Models
 		/// <summary>
 		/// Writes a model and everything it uses (<see cref="RelatedFiles"/>) to a .zip
 		/// </summary>
-		public static void WriteZip(VfsFile model, Stream output, ModelVariant? variant = null, Boolean includeLoadout = false, CancellationToken cancellationToken = default) =>
-			WriteZip(RelatedFiles(model, variant, cancellationToken, includeLoadout), output, cancellationToken);
+		public static void WriteZip(VfsFile model, Stream output, ModelVariant? variant = null, Boolean includeLoadout = false, CancellationToken cancellationToken = default, Boolean includeInteriors = false) =>
+			WriteZip(RelatedFiles(model, variant, cancellationToken, includeLoadout, includeInteriors: includeInteriors), output, cancellationToken);
 
 		/// <summary>
 		/// Writes files to a .zip with their paths inside the archive (Data/Objects/...)
@@ -139,9 +139,9 @@ namespace unp4k.archive.Models
 		/// moved or hidden on their own.
 		/// </summary>
 		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
-		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null)
+		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false)
 		{
-			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant, includeLoadout: includeLoadout, records: records);
+			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors);
 			var root = ModelLoader.TopRoot(model);
 			var warnings = new List<String>(loaded.Warnings);
 			var binary = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);

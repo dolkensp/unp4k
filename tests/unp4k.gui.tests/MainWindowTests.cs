@@ -919,6 +919,40 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	/// <summary>
+	/// Include Default Loadout fits a ship's items in the preview (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[AvaloniaFact]
+	public void FitsAShipsDefaultLoadout()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.AddressText = "Data/Objects/Spaceships/Ships/AEGS/Gladius/AEGS_Gladius.cga";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Model && viewModel.Preview.Model != null, "the model", timeoutMs: 60000);
+			var bare = viewModel.Preview.Model!;
+			Assert.Empty(bare.Attachments);
+
+			viewModel.Preview.IncludeLoadout = true;
+			WaitFor(() => viewModel.Preview.Model is { Attachments.Count: > 40 }, "the loadout", timeoutMs: 120000);
+			Assert.Contains(viewModel.Preview.Model!.Attachments, a => a.Entry.Port.Equals("hardpoint_seat_pilot", StringComparison.OrdinalIgnoreCase));
+			Assert.True(viewModel.Preview.Model.TriangleCount > bare.TriangleCount);
+			Assert.False(viewModel.Preview.IsReloading);
+			Screenshot(window, "19-loadout");
+		}
+		finally
+		{
+			viewModel.Preview.IncludeLoadout = false;
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	/// <summary>
 	/// An animation plays on a character using its skeleton (UNP4K_LARGE_ARCHIVE: a Data.p4k)
 	/// </summary>
 	[AvaloniaFact]

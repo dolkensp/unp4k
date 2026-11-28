@@ -589,6 +589,16 @@ public partial class MainWindow : Window
 		loadout.Click += (_, _) => preview.IncludeLoadout = !preview.IncludeLoadout;
 		menu.Items.Add(loadout);
 
+		var interiors = new MenuItem
+		{
+			Header = "Include interiors",
+			ToggleType = MenuItemToggleType.CheckBox,
+			IsChecked = preview.IncludeInteriors,
+			[ToolTip.TipProperty] = "Put ships' interiors, hangars and bays in place (their object containers). Large ships make large files.",
+		};
+		interiors.Click += (_, _) => preview.IncludeInteriors = !preview.IncludeInteriors;
+		menu.Items.Add(interiors);
+
 		return menu;
 	}
 
