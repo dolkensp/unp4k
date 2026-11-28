@@ -39,6 +39,10 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 	public Thickness Indent => new(this.Depth * 16, 0, 0, 0);
 	public Geometry? Icon => Icons.Geometry((VfsNode?)this.File ?? (VfsNode?)this.Container ?? this.Folder!);
 	public IBrush? IconBrush => Icons.Brush((VfsNode?)this.File ?? (VfsNode?)this.Container ?? this.Folder!);
+	public Boolean IsDatabase => Icons.IsDatabase((VfsNode?)this.File ?? (VfsNode?)this.Container ?? this.Folder!);
+	public Boolean HasDatabase => Icons.HasDatabase((VfsNode?)this.File ?? (VfsNode?)this.Container ?? this.Folder!);
+	public Boolean HasBadge => this.IsDatabase || this.HasDatabase;
+	public String? BadgeTip => this.IsDatabase ? "From the game database (Game2.dcb)" : this.HasDatabase ? "Has records from the game database (Game2.dcb) as well as archive files" : null;
 
 	[ObservableProperty]
 	private Boolean _isExpanded;

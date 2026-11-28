@@ -46,6 +46,7 @@
           <SolidColorBrush x:Key="CheckerA" Color="#FFFFFF" />
           <SolidColorBrush x:Key="CheckerB" Color="#E6E6E6" />
           <SolidColorBrush x:Key="ErrorText" Color="#C0392B" />
+          <SolidColorBrush x:Key="DatabaseIcon" Color="#3B6FD9" />
           <SolidColorBrush x:Key="ErrorBackground" Color="#FBEAEA" />
           <SolidColorBrush x:Key="InfoBackground" Color="#E8F1FC" />
           <SolidColorBrush x:Key="WarningBackground" Color="#FFF4D6" />
@@ -64,6 +65,7 @@
           <SolidColorBrush x:Key="CheckerA" Color="#2A2A2E" />
           <SolidColorBrush x:Key="CheckerB" Color="#222226" />
           <SolidColorBrush x:Key="ErrorText" Color="#F28B82" />
+          <SolidColorBrush x:Key="DatabaseIcon" Color="#6FA0FF" />
           <SolidColorBrush x:Key="ErrorBackground" Color="#3A2224" />
           <SolidColorBrush x:Key="InfoBackground" Color="#1E2B3C" />
           <SolidColorBrush x:Key="WarningBackground" Color="#3A3320" />

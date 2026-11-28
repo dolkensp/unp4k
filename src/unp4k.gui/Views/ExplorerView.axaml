@@ -21,7 +21,11 @@
               <PathIcon Data="{StaticResource Icon.Chevron}" />
             </ToggleButton>
           </Panel>
-          <PathIcon Data="{Binding Icon}" Foreground="{Binding IconBrush}" Width="14" Height="14" />
+          <Panel Width="14" Height="14" ToolTip.Tip="{Binding BadgeTip}">
+            <PathIcon Data="{Binding Icon}" Foreground="{Binding IconBrush}" Width="14" Height="14" />
+            <Ellipse Width="7" Height="7" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-2" IsVisible="{Binding HasBadge}"
+                     Fill="{DynamicResource DatabaseIcon}" Stroke="{DynamicResource PaneBackground}" StrokeThickness="1.5" />
+          </Panel>
           <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
         </StackPanel>
       </DataTemplate>

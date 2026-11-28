@@ -129,6 +129,73 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[ObservableProperty] private String _filterText = String.Empty;
 
 	public Boolean HasRoot => this.Root != null;
+
+	/// <summary>
+	/// Blend the game database (Data/Game2.dcb) into the Data folder, as the game sees them: one
+	/// file system (View > Blend Game Database into Data)
+	/// </summary>
+	[ObservableProperty] private Boolean _blendDatabase;
+
+	/// <summary>
+	/// The blended view's root, while the game database is blended in
+	/// </summary>
+	public OverlayFolder? Overlay { get; private set; }
+
+	/// <summary>
+	/// The root shown: the blended view, or the archive itself
+	/// </summary>
+	public VfsFolder? ViewRoot => (VfsFolder?)this.Overlay ?? this.Root;
+
+	[RelayCommand]
+	private void ToggleBlendDatabase() => this.BlendDatabase = !this.BlendDatabase;
+
+	partial void OnBlendDatabaseChanged(Boolean value)
+	{
+		if (this.Settings is { } settings) { settings.BlendDatabase = value; settings.Save(); }
+		if (this.Root != null) _ = this.ApplyBlendAsync();
+	}
+
+	/// <summary>
+	/// Builds (or removes) the blended view, opening the game database if needed, and shows the
+	/// same folder in it
+	/// </summary>
+	private async Task ApplyBlendAsync()
+	{
+		var root = this.Root;
+		if (root == null) return;
+
+		VfsFolder? database = null;
+		if (this.BlendDatabase && this.DecodeContents && root is P4kFolder && root.FindFolder("Data") is { } data && data.FindFile("Game2.dcb") is { IsContainer: true } dcb)
+		{
+			database = await this.MountAsync(dcb);
+			if (database == null || this.Root != root) return;
+		}
+
+		var current = this.CurrentFolder;
+		var selected = this.SelectedItem?.Node;
+		this.Overlay = database == null ? null : OverlayFolder.Create(root, new Dictionary<String, VfsFolder> { ["Data"] = database });
+		this.OnPropertyChanged(nameof(this.ViewRoot));
+		this.Tree.SetRoot(this.ViewRoot!);
+
+		// The same place in the other view
+		var target = current switch
+		{
+			null => this.ViewRoot!,
+			OverlayFolder overlay when this.Overlay == null => overlay.Primary ?? overlay.Secondary ?? root,
+			_ => current,
+		};
+
+		this._back.Clear();
+		this._forward.Clear();
+		this.Navigate(target, record: false, select: selected);
+
+		if (this.Overlay != null) this.StatusText = "The game database is blended into Data: its records are shown with a database badge";
+	}
+
+	/// <summary>
+	/// The folder as shown in the current view (its blended counterpart while blending)
+	/// </summary>
+	private VfsFolder InView(VfsFolder folder) => this.Overlay is { } overlay && folder is not OverlayFolder ? overlay.Find(folder) ?? folder : folder;
 	public Boolean HasRecentFiles => this.RecentFiles.Count > 0;
 	public Boolean HasInstalls => this.Installs.Count > 0;
 
@@ -140,6 +207,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this.Settings = settings;
 		this.Columns.Load(settings);
 		this.DecodeContents = settings.DecodeContents;
+		this._blendDatabase = settings.BlendDatabase;
 		this.ShowMemory = settings.ShowMemory;
 		this._sortColumn = settings.SortColumn is "Name" or "Location" or "Size" or "Packed" or "Type" or "Modified" ? settings.SortColumn : "Name";
 		this._sortAscending = settings.SortAscending;
@@ -240,6 +308,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 			this.Navigate(root, record: false);
 			this.OpenError = null;
+			if (this.BlendDatabase) _ = this.ApplyBlendAsync();
 
 			if (this.Settings is { } settings)
 			{
@@ -267,6 +336,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	private void CloseRoot()
 	{
+		this.Overlay = null;
 		this._listing?.Cancel();
 		this._search?.Cancel();
 		this.Preview.Clear();
@@ -288,8 +358,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		if (this.Root == null || this.CurrentFolder == null) return;
 		if (VfsOpen.GetOptions(this.Root) is { } options) options.Decode = value;
 
+		// The database is a container: blended only while decoding
+		if (this.BlendDatabase)
+		{
+			if (value) { _ = this.ApplyBlendAsync(); return; }
+			if (this.CurrentFolder is OverlayFolder overlay) this.CurrentFolder = overlay.Primary ?? this.Root;
+			this.Overlay = null;
+			this.OnPropertyChanged(nameof(this.ViewRoot));
+		}
+
 		// Raw mode can't show the inside of a container, so step out to the outermost one
-		var folder = this.CurrentFolder;
+		var folder = this.CurrentFolder!;
 		var outermost = OutermostContainer(folder);
 		var selected = this.SelectedItem?.Node;
 
@@ -308,6 +387,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	public void Navigate(VfsFolder folder, Boolean record = true, VfsNode? select = null)
 	{
+		folder = this.InView(folder);
+
 		if (record && this.CurrentFolder != null && this.CurrentFolder != folder)
 		{
 			this._back.Push(this.CurrentFolder);
@@ -550,7 +631,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	public IEnumerable<String> CompleteAddress(String? text)
 	{
-		if (this.Root is not { } root || text == null) yield break;
+		if (this.ViewRoot is not { } root || text == null) yield break;
 
 		var path = text.Replace('\\', '/');
 		if (path.StartsWith(root.Name + "/", StringComparison.OrdinalIgnoreCase)) path = path.Substring(root.Name.Length + 1);
@@ -604,7 +685,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[RelayCommand(CanExecute = nameof(CanGoUp))]
 	private void GoToRoot()
 	{
-		if (this.Root != null) this.Navigate(this.Root);
+		if (this.ViewRoot != null) this.Navigate(this.ViewRoot);
 	}
 
 	/// <summary>
@@ -623,7 +704,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 		try
 		{
-			var node = await this.Root.ResolveAsync(path, cancellation.Token);
+			// The blended view first (database records under Data), then the archive itself
+			var node = await this.ViewRoot!.ResolveAsync(path, cancellation.Token) ?? await this.Root.ResolveAsync(path, cancellation.Token);
 
 			switch (node)
 			{
@@ -824,6 +906,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	private static Boolean IsInside(VfsNode node, VfsFolder folder)
 	{
+		// A blended folder holds what is in either of its folders
+		if (folder is OverlayFolder overlay) return (overlay.Primary != null && IsInside(node, overlay.Primary)) || (overlay.Secondary != null && IsInside(node, overlay.Secondary));
+
 		for (var f = node.Parent; f != null; f = f.Parent) if (f == folder) return true;
 		return false;
 	}

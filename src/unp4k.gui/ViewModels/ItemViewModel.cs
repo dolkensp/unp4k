@@ -65,6 +65,10 @@ public sealed partial class ItemViewModel : ObservableObject
 
 	public Geometry? Icon => Icons.Geometry(this.Node);
 	public IBrush? IconBrush => Icons.Brush(this.Node);
+	public Boolean IsDatabase => Icons.IsDatabase(this.Node);
+	public Boolean HasDatabase => Icons.HasDatabase(this.Node);
+	public Boolean HasBadge => this.IsDatabase || this.HasDatabase;
+	public String? BadgeTip => this.IsDatabase ? "From the game database (Game2.dcb)" : this.HasDatabase ? "Has records from the game database (Game2.dcb) as well as archive files" : null;
 
 	public ItemViewModel(VfsNode node)
 	{
@@ -176,8 +180,20 @@ public static class Icons
 		_ => "Icon.File",
 	});
 
+	/// <summary>
+	/// From the game database (shown with a database badge and tint when it is blended into Data)
+	/// </summary>
+	public static Boolean IsDatabase(VfsNode node) => node is DataForgeRecordFile or OverlayFolder { IsSecondaryOnly: true };
+
+	/// <summary>
+	/// A blended folder with records from the game database as well as archive files
+	/// </summary>
+	public static Boolean HasDatabase(VfsNode node) => node is OverlayFolder { IsMerged: true };
+
 	public static IBrush? Brush(VfsNode node) => Resource<IBrush>(node switch
 	{
+		OverlayFolder { IsSecondaryOnly: true } => "DatabaseIcon",
+		DataForgeRecordFile => "DatabaseIcon",
 		VfsFolder { MountedFrom: not null } => "ContainerIcon",
 		VfsFolder => "FolderIcon",
 		VfsFile { IsContainer: true } => "ContainerIcon",

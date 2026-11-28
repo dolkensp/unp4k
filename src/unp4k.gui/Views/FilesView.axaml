@@ -72,7 +72,11 @@
                     <PathIcon Data="{StaticResource Icon.Chevron}" />
                   </ToggleButton>
                 </Panel>
-                <PathIcon Grid.Column="1" Data="{Binding Icon}" Foreground="{Binding IconBrush}" Width="15" Height="15" Margin="0,0,4,0" />
+                <Panel Grid.Column="1" Width="15" Height="15" Margin="0,0,4,0" ToolTip.Tip="{Binding BadgeTip}">
+                  <PathIcon Data="{Binding Icon}" Foreground="{Binding IconBrush}" Width="15" Height="15" />
+                  <Ellipse Width="7" Height="7" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,-3,-2" IsVisible="{Binding HasBadge}"
+                           Fill="{DynamicResource DatabaseIcon}" Stroke="{DynamicResource PaneBackground}" StrokeThickness="1.5" />
+                </Panel>
                 <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
               </Grid>
               <TextBlock Text="{Binding Location}" IsVisible="{Binding ShowLocation}" Classes="muted cell" TextTrimming="LeadingCharacterEllipsis"

@@ -919,6 +919,48 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	/// <summary>
+	/// Blending the game database into Data shows its records in Data's folders, badged
+	/// (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[AvaloniaFact]
+	public void BlendsTheGameDatabaseIntoData()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.BlendDatabase = true;
+			WaitFor(() => viewModel.Overlay != null && !viewModel.IsBusy, "the database to blend in", timeoutMs: 120000);
+
+			viewModel.AddressText = "Data/Libs/Foundry/Records/entities/spaceships";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder?.Name == "spaceships" && viewModel.Items.Count > 10, "the blended folder", timeoutMs: 60000);
+
+			Assert.IsType<OverlayFolder>(viewModel.CurrentFolder);
+			Assert.Contains(viewModel.Items, i => i.Name == "anvl_arrow.xml" && i.IsDatabase);
+			Assert.Equal("Data.p4k/Data/Libs/Foundry/Records/entities/spaceships", viewModel.CurrentFolder!.FullPath);
+
+			// Libs holds archive folders and database folders together
+			var libs = viewModel.Overlay!.FindFolder("Data")!.FindFolder("Libs")!;
+			Assert.Contains(libs.Folders, f => f.Name.Equals("Config", StringComparison.OrdinalIgnoreCase));
+			Assert.Contains(libs.Folders, f => f.Name.Equals("Foundry", StringComparison.OrdinalIgnoreCase));
+			Screenshot(window, "17-blended-database");
+
+			// Off again: back to the archive's own folders
+			viewModel.BlendDatabase = false;
+			WaitFor(() => viewModel.Overlay == null && viewModel.CurrentFolder is not OverlayFolder, "the archive view");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	/// <summary>
 	/// Times the UI against a large archive given in UNP4K_LARGE_ARCHIVE (skipped otherwise)
 	/// </summary>
 	[AvaloniaFact]

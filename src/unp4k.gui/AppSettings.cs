@@ -24,6 +24,11 @@ public sealed class AppSettings
 	public Boolean DecodeContents { get; set; } = true;
 	public Boolean ShowMemory { get; set; }
 	public Boolean IncludeLoadout { get; set; }
+
+	/// <summary>
+	/// Blend the game database's records into Data (the game sees them as one file system)
+	/// </summary>
+	public Boolean BlendDatabase { get; set; }
 	public Boolean AutoPlayAudio { get; set; }
 	public Boolean LoopAudio { get; set; }
 	public Boolean WordWrap { get; set; }
