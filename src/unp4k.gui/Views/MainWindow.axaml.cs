@@ -145,7 +145,7 @@ public partial class MainWindow : Window
 				break;
 
 			case nameof(PreviewViewModel.IsXml):
-				this.TextPreview.SyntaxHighlighting = preview.IsXml ? HighlightingManager.Instance.GetDefinition("XML") : null;
+				this.ApplyHighlighting();
 				break;
 
 			case nameof(PreviewViewModel.Kind):
@@ -157,6 +157,23 @@ public partial class MainWindow : Window
 				rows[2].Height = new GridLength(material ? 2 : 1, GridUnitType.Star);
 				break;
 		}
+	}
+
+	/// <summary>
+	/// XML colours for the current theme (light or dark)
+	/// </summary>
+	private void ApplyHighlighting()
+	{
+		// The theme is first set while the window is still being built
+		if (this.TextPreview == null) return;
+
+		this.TextPreview.SyntaxHighlighting = this._viewModel?.Preview.IsXml == true ? XmlHighlighting.For(this.ActualThemeVariant) : null;
+	}
+
+	protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
+	{
+		base.OnPropertyChanged(change);
+		if (change.Property == ActualThemeVariantProperty) this.ApplyHighlighting();
 	}
 
 	protected override void OnKeyDown(KeyEventArgs e)

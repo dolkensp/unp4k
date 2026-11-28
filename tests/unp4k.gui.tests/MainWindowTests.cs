@@ -378,6 +378,23 @@ public sealed class MainWindowTests : IDisposable
 			var ball = cards[1].Ball;
 			Assert.Equal(PreviewViewModel.MaterialBallSize * 2, ball.PixelSize.Width);
 			Screenshot(window, "11-material-preview");
+
+			// Dark mode switches the XML colours to the dark palette
+			var editor = window.FindControl<AvaloniaEdit.TextEditor>("TextPreview")!;
+			Application.Current!.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
+			try
+			{
+				Dispatcher.UIThread.RunJobs();
+				Assert.Same(unp4k.gui.Views.XmlHighlighting.For(Avalonia.Styling.ThemeVariant.Dark), editor.SyntaxHighlighting);
+				Screenshot(window, "11b-material-preview-dark");
+			}
+			finally
+			{
+				Application.Current.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Light;
+				Dispatcher.UIThread.RunJobs();
+			}
+
+			Assert.Same(unp4k.gui.Views.XmlHighlighting.For(Avalonia.Styling.ThemeVariant.Light), editor.SyntaxHighlighting);
 		}
 		finally
 		{
