@@ -374,7 +374,8 @@ public sealed class ModelPreview : Border
 	{
 		// Zooming keeps the orbit going (only dragging or panning takes over the view)
 		base.OnPointerWheelChanged(e);
-		this._camera.Zoom(e.Delta.Y > 0 ? 0.9f : 1.1f);
+		// Trackpads send many small steps, wheels a few large ones
+		this._camera.Zoom((Single)Math.Pow(1.1, -Math.Clamp(e.Delta.Y, -4, 4)));
 		this.Refresh();
 		e.Handled = true;
 	}

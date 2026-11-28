@@ -27,6 +27,11 @@ public sealed class SearchQuery
 	public IReadOnlyList<String> Extensions { get; private init; } = Array.Empty<String>();
 
 	/// <summary>
+	/// type: names that are not known (ignored, and said so)
+	/// </summary>
+	public IReadOnlyList<String> UnknownTypes { get; private init; } = Array.Empty<String>();
+
+	/// <summary>
 	/// What is passed to the archive's own (substring) search: the longest word, or the extension
 	/// </summary>
 	public String ArchiveQuery { get; private init; } = String.Empty;
@@ -35,6 +40,7 @@ public sealed class SearchQuery
 	{
 		var words = new List<String>();
 		var extensions = new List<String>();
+		var unknown = new List<String>();
 
 		foreach (var token in text.Split(' ', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
 		{
@@ -46,9 +52,10 @@ public sealed class SearchQuery
 			{
 				extensions.Add(token.Substring(1));
 			}
-			else if (token.StartsWith("type:", StringComparison.OrdinalIgnoreCase) && Types.TryGetValue(token.Substring(5), out var type))
+			else if (token.StartsWith("type:", StringComparison.OrdinalIgnoreCase))
 			{
-				extensions.AddRange(type);
+				if (Types.TryGetValue(token.Substring(5), out var type)) extensions.AddRange(type);
+				else unknown.Add(token.Substring(5));
 			}
 			else
 			{
@@ -59,7 +66,7 @@ public sealed class SearchQuery
 		var archive = words.OrderByDescending(w => w.Length).FirstOrDefault()
 			?? (extensions.Count == 1 ? extensions[0] : ".");
 
-		return new SearchQuery { Words = words, Extensions = extensions, ArchiveQuery = archive };
+		return new SearchQuery { Words = words, Extensions = extensions, ArchiveQuery = archive, UnknownTypes = unknown };
 	}
 
 	public Boolean Matches(VfsFile file)

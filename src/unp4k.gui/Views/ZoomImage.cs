@@ -133,7 +133,8 @@ public sealed class ZoomImage : Control
 		base.OnPointerWheelChanged(e);
 		if (this.Source == null) return;
 
-		this.ZoomBy(e.Delta.Y > 0 ? 1.25 : 0.8, e.GetPosition(this));
+		// Trackpads send many small steps, wheels a few large ones
+		this.ZoomBy(Math.Pow(1.25, Math.Clamp(e.Delta.Y, -4, 4)), e.GetPosition(this));
 		e.Handled = true;
 	}
 

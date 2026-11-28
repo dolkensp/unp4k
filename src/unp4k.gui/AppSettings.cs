@@ -33,6 +33,8 @@ public sealed class AppSettings
 	public Boolean AutoPlayAudio { get; set; }
 	public Boolean LoopAudio { get; set; }
 	public Boolean WordWrap { get; set; }
+	public Boolean AnimationInPlace { get; set; } = true;
+	public Double AnimationSpeed { get; set; } = 1.0;
 	public String SortColumn { get; set; } = "Name";
 	public Boolean SortAscending { get; set; } = true;
 	public Boolean ShowExplorer { get; set; } = true;

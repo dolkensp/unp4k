@@ -10,8 +10,7 @@
     <StackPanel DockPanel.Dock="Top" Margin="12,10,12,6" Spacing="2">
       <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
       <TextBlock Text="{Binding Subtitle}" Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" />
-      <TextBlock Text="{Binding Message}" Classes="muted" FontSize="12" TextWrapping="Wrap"
-                 IsVisible="{Binding !IsError}">
+      <TextBlock Text="{Binding Message}" Classes="muted" FontSize="12" TextWrapping="Wrap">
         <TextBlock.IsVisible>
           <MultiBinding Converter="{x:Static BoolConverters.And}">
             <Binding Path="!IsError" />
@@ -104,6 +103,10 @@
 
         <GridSplitter Grid.Row="1" ResizeDirection="Rows" Background="{DynamicResource PaneBorder}"
                       IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Material}}" />
+        <Button Grid.Row="2" Name="FindTextButton" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,22,0" Padding="6,3" ZIndex="1"
+                ToolTip.Tip="Find in this text" AutomationProperties.Name="Find in text">
+          <PathIcon Data="{StaticResource Icon.Search}" Width="12" Height="12" />
+        </Button>
         <ae:TextEditor Grid.Row="2" Name="TextPreview" IsReadOnly="True" ShowLineNumbers="True" WordWrap="{Binding WordWrap}"
                        FontFamily="{StaticResource MonoFont}" FontSize="12"
                        HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
@@ -147,11 +150,16 @@
             <Rectangle Width="1" Margin="3,2" Fill="{DynamicResource PaneBorder}" />
             <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" IsVisible="{Binding !HasAnimation}" />
             <ToggleButton IsChecked="{Binding IncludeInteriors}" ToolTip.Tip="Put the interior, hangars and bays in place (ships' object containers); large ships take a while" Content="Interior" IsVisible="{Binding !HasAnimation}" />
-            <ToggleButton IsChecked="{Binding AutoOrbit}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning" Content="⟳ Orbit" />
+            <ToggleButton IsChecked="{Binding AutoOrbit}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <PathIcon Data="{StaticResource Icon.Loop}" Width="10" Height="10" />
+                <TextBlock Text="Orbit" />
+              </StackPanel>
+            </ToggleButton>
             <Button Name="ResetCameraButton" ToolTip.Tip="Reset the view (F, or double-click)" AutomationProperties.Name="Reset view">
               <PathIcon Data="{StaticResource Icon.Reset}" Width="12" Height="12" />
             </Button>
-            <Button Name="ExportModelButton" ToolTip.Tip="Export this model" Content="Export…" />
+            <Button Name="ExportModelButton" ToolTip.Tip="Export this model" Content="Export…" IsVisible="{Binding !HasAnimation}" />
           </StackPanel>
         </Border>
 

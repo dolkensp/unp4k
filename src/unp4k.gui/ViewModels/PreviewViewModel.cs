@@ -141,7 +141,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	partial void OnIncludeInteriorsChanged(Boolean value)
 	{
 		this.SaveSettings();
-		if (this.Kind == PreviewKind.Model && this.Animation == null) this.ReloadModel();
+		this.ApplyModelOptions();
 	}
 
 	/// <summary>
@@ -181,6 +181,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.AutoPlayAudio = settings.AutoPlayAudio;
 		this.LoopAudio = settings.LoopAudio;
 		this.WordWrap = settings.WordWrap;
+		this.LockRoot = settings.AnimationInPlace;
+		this.AnimationSpeed = Speeds.Contains(settings.AnimationSpeed) ? settings.AnimationSpeed : 1.0;
 		this._settings = settings;
 	}
 
@@ -209,7 +211,17 @@ public sealed partial class PreviewViewModel : ObservableObject
 	partial void OnIncludeLoadoutChanged(Boolean value)
 	{
 		this.SaveSettings();
+		this.ApplyModelOptions();
+	}
+
+	/// <summary>
+	/// After Loadout or Interior changes: a shown model is loaded again; one still loading is
+	/// started again with the new choice
+	/// </summary>
+	private void ApplyModelOptions()
+	{
 		if (this.Kind == PreviewKind.Model && this.Animation == null) this.ReloadModel();
+		else if (this.Kind == PreviewKind.Loading && this._node is VfsFile file && unp4k.gui.ViewModels.MainWindowViewModel.IsModel(file)) _ = this.ShowAsync(file);
 	}
 
 	/// <summary>
@@ -443,10 +455,15 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.PoseAt(value);
 	}
 
-	partial void OnLockRootChanged(Boolean value) => this.PoseAt(this.AnimationFrame);
+	partial void OnLockRootChanged(Boolean value)
+	{
+		if (this._settings is { } settings) { settings.AnimationInPlace = value; settings.Save(); }
+		this.PoseAt(this.AnimationFrame);
+	}
 
 	partial void OnAnimationSpeedChanged(Double value)
 	{
+		if (this._settings is { } settings) { settings.AnimationSpeed = value; settings.Save(); }
 		// Carry on from where it is at the new speed
 		if (this.IsAnimating) { this._animationClockFrom = this.AnimationFrame - this.AnimationStart; this._animationClock?.Restart(); }
 	}
@@ -985,7 +1002,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	{
 		var textured = model.Materials.Count(m => m?.Texture != null);
 		var parts = model.PartCount > 1 ? $"{model.PartCount} parts put together, " : String.Empty;
-		var summary = $"{parts}{model.TriangleCount:N0} triangles, {model.Mesh.Submeshes.Length} submeshes, {model.Materials.Count} materials ({textured} textured). Drag to orbit, right-drag to pan, scroll to zoom, double-click to reset.";
+		var summary = $"{parts}{model.TriangleCount:N0} triangles, {model.Mesh.Submeshes.Length} submeshes, {model.Materials.Count} materials ({textured} textured).";
 		return model.Warnings.Count > 0 ? summary + " " + String.Join(" ", model.Warnings) : summary;
 	}
 

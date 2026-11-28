@@ -253,6 +253,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		if (!File.Exists(path))
 		{
 			this.OpenError = $"{path} is no longer there";
+			this.Notify(this.OpenError, isError: true);
 			this.RecentFiles.Remove(path);
 			this.Settings?.RecentFiles.Remove(path);
 			this.Settings?.Save();
@@ -322,7 +323,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		catch (Exception ex) when (ex is not OperationCanceledException)
 		{
 			this.OpenError = $"Could not open {Path.GetFileName(path)}: {ex.Message}";
-			this.StatusText = this.OpenError;
+			this.Notify(this.OpenError, isError: true);
 		}
 		catch (OperationCanceledException)
 		{
@@ -668,15 +669,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// <summary>
 	/// The folders from the root to the current one, for the breadcrumb bar
 	/// </summary>
-	public IReadOnlyList<VfsFolder> Breadcrumbs
+	public IReadOnlyList<Crumb> Breadcrumbs
 	{
 		get
 		{
-			var list = new List<VfsFolder>();
-			for (var f = this.CurrentFolder; f != null; f = f.Parent) list.Insert(0, f);
+			var list = new List<Crumb>();
+			for (var f = this.CurrentFolder; f != null; f = f.Parent) list.Insert(0, new Crumb(f, f.Parent != null));
 			return list;
 		}
 	}
+
+	[RelayCommand]
+	private void ToggleDecodeContents() => this.DecodeContents = !this.DecodeContents;
 
 	partial void OnCurrentFolderChanged(VfsFolder? value) => this.OnPropertyChanged(nameof(this.Breadcrumbs));
 
@@ -951,7 +955,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			this.ShowItems(this.Sorted(FileNesting.Nest(results)));
 			this.SelectedItem = null;
 			this.Preview.Clear();
-			this.StatusText = $"{(more ? "First " : String.Empty)}{results.Count:N0} results for \"{text.Trim()}\"{(scope != null ? $" in {scope.Name}" : String.Empty)} in {stopwatch.Elapsed.TotalMilliseconds:0} ms";
+			this.StatusText = $"{(more ? "First " : String.Empty)}{results.Count:N0} results for \"{text.Trim()}\"{(scope != null ? $" in {scope.Name}" : String.Empty)} in {stopwatch.Elapsed.TotalMilliseconds:0} ms"
+				+ (query.UnknownTypes.Count > 0 ? $" · unknown type {String.Join(", ", query.UnknownTypes)} ignored (known: {String.Join(", ", SearchQuery.Types.Keys)})" : String.Empty);
 		}
 		catch (OperationCanceledException)
 		{
@@ -1001,7 +1006,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		var nodes = request.Items.Count > 0
 			? request.Items.SelectMany(i => i.Companions is { } companions ? companions.Prepend(i) : new[] { i }).Select(i => i.Node).Distinct().ToList()
 			: new List<VfsNode> { this.CurrentFolder! };
-		var cancellation = this.BeginBusy("Preparing to export…");
+		if (this.BeginExport("Preparing to export…") is not { } cancellation) return;
 		var stopwatch = Stopwatch.StartNew();
 		var lastReport = 0L;
 
@@ -1039,7 +1044,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		}
 	}
 
-	private Boolean CanExtract(ExtractRequest? request) => this.CurrentFolder != null && !this.IsBusy;
+	private Boolean CanExtract(ExtractRequest? request) => this.CurrentFolder != null && this._export == null;
 
 	#endregion
 
@@ -1058,7 +1063,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	public async Task ExportModelAsync(VfsFile file, ModelExportKind kind, String target)
 	{
-		var cancellation = this.BeginBusy($"Exporting {file.Name}…");
+		if (this.BeginExport($"Exporting {file.Name}…") is not { } cancellation) return;
 		var stopwatch = Stopwatch.StartNew();
 
 		try
@@ -1087,7 +1092,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	public async Task ExportModelsAsync(IReadOnlyList<VfsFile> files, ModelExportKind kind, String folder)
 	{
-		var cancellation = this.BeginBusy($"Exporting {files.Count:N0} models…");
+		if (this.BeginExport($"Exporting {files.Count:N0} models…") is not { } cancellation) return;
 		var stopwatch = Stopwatch.StartNew();
 		var problems = new List<String>();
 		var done = 0;
@@ -1169,31 +1174,67 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	#endregion
 
+	/// <summary>
+	/// The running export: kept apart from short tasks (opening a container, finding a path), which
+	/// cancel each other but never an export
+	/// </summary>
+	private CancellationTokenSource? _export;
+
 	private CancellationTokenSource BeginBusy(String text)
 	{
 		this._busy?.Cancel();
 		var cancellation = this._busy = new CancellationTokenSource();
 
+		if (this._export == null)
+		{
+			this.BusyText = text;
+			this.BusyIsIndeterminate = true;
+			this.BusyProgress = 0;
+		}
+
+		this.UpdateBusy();
+		return cancellation;
+	}
+
+	/// <summary>
+	/// Starts an export, or says one is already running (null)
+	/// </summary>
+	private CancellationTokenSource? BeginExport(String text)
+	{
+		if (this._export != null)
+		{
+			this.Notify("An export is already running: wait for it to finish, or cancel it first", isError: true);
+			return null;
+		}
+
+		var cancellation = this._export = new CancellationTokenSource();
 		this.BusyText = text;
 		this.BusyIsIndeterminate = true;
 		this.BusyProgress = 0;
-		this.IsBusy = true;
-		this.ExtractCommand.NotifyCanExecuteChanged();
-
+		this.UpdateBusy();
 		return cancellation;
 	}
 
 	private void EndBusy(CancellationTokenSource cancellation)
 	{
-		if (this._busy != cancellation) return;
+		if (this._export == cancellation) this._export = null;
+		else if (this._busy == cancellation) this._busy = null;
+		else return;
 
-		this._busy = null;
-		this.IsBusy = false;
+		this.UpdateBusy();
+	}
+
+	private void UpdateBusy()
+	{
+		this.IsBusy = this._busy != null || this._export != null;
 		this.ExtractCommand.NotifyCanExecuteChanged();
 	}
 
+	/// <summary>
+	/// Cancel (the status bar's button): the export if one is running, else the current task
+	/// </summary>
 	[RelayCommand]
-	private void CancelBusy() => this._busy?.Cancel();
+	private void CancelBusy() => (this._export ?? this._busy)?.Cancel();
 
 	#endregion
 
@@ -1218,6 +1259,11 @@ public sealed record Notification(String Text, Boolean IsError, String? Reveal, 
 	public Boolean HasReveal => this.Reveal != null;
 	public Boolean HasDetails => this.Details.Count > 0;
 }
+
+/// <summary>
+/// A breadcrumb: a folder, with a separator before it unless it is the first
+/// </summary>
+public sealed record Crumb(VfsFolder Folder, Boolean HasSeparator);
 
 public sealed record ExtractRequest(IReadOnlyList<ItemViewModel> Items, String TargetDirectory);
 

@@ -28,7 +28,8 @@ public partial class PreviewView : UserControl
 		this.ImageView.Checker = this.CreateCheckerBrush();
 
 		// Find (Cmd/Ctrl+F) inside the text
-		AvaloniaEdit.Search.SearchPanel.Install(this.TextPreview);
+		var search = AvaloniaEdit.Search.SearchPanel.Install(this.TextPreview);
+		this.FindTextButton.Click += (_, _) => search.Open();
 
 		// Cmd/Ctrl+click a path in the text to go to that file
 		this.TextPreview.TextArea.AddHandler(PointerPressedEvent, async (_, e) =>
@@ -116,6 +117,11 @@ public partial class PreviewView : UserControl
 			case nameof(PreviewViewModel.Kind):
 				this.LayOutText();
 				break;
+
+			// Another file: its image starts fitted (another channel of the same one keeps the view)
+			case nameof(PreviewViewModel.Title):
+				this.ImageView.Fit();
+				break;
 		}
 	}
 
@@ -192,6 +198,11 @@ public partial class PreviewView : UserControl
 				preview.PlayPauseAnimation();
 				break;
 
+			// , and . step a frame back or forward
+			case PreviewKind.Model when preview.HasAnimation && e.Key is Avalonia.Input.Key.OemComma or Avalonia.Input.Key.OemPeriod:
+				preview.AnimationFrame = Math.Clamp(Math.Round(preview.AnimationFrame) + (e.Key == Avalonia.Input.Key.OemComma ? -1 : 1), preview.AnimationStart, preview.AnimationEnd);
+				break;
+
 			case PreviewKind.Model when e.Key is Avalonia.Input.Key.D1 or Avalonia.Input.Key.NumPad1:
 				preview.ViewMode = unp4k.archive.Models.ModelViewMode.Textured;
 				break;
@@ -243,9 +254,8 @@ public partial class PreviewView : UserControl
 		{
 			if (pixels != null)
 			{
-				var shown = preview.Image is WriteableBitmap ? pixels : pixels;
-				var rgba = preview.SelectedChannel == "RGBA" ? shown.Rgba : ChannelPixels(preview);
-				await File.WriteAllBytesAsync(path, unp4k.archive.Models.PngWriter.Encode(rgba, shown.Width, shown.Height));
+				var rgba = preview.SelectedChannel == "RGBA" ? pixels.Rgba : ChannelPixels(preview);
+				await File.WriteAllBytesAsync(path, unp4k.archive.Models.PngWriter.Encode(rgba, pixels.Width, pixels.Height));
 			}
 			else if (keep)
 			{
@@ -258,9 +268,9 @@ public partial class PreviewView : UserControl
 
 			MainWindow.Current?.Notify($"Saved {Path.GetFileName(path)}", path);
 		}
-		catch (IOException ex)
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
 		{
-			MainWindow.Current?.Notify($"Could not save the image: {ex.Message}", path, isError: true);
+			MainWindow.Current?.Notify($"Could not save the image: {ex.Message}", null, isError: true);
 		}
 	}
 
@@ -302,7 +312,7 @@ public partial class PreviewView : UserControl
 					else File.WriteAllBytes(Path.Combine(folder, $"{id}.wav"), unp4k.archive.Audio.WwiseAudio.Decode(wem).ToWav());
 					count++;
 				}
-				catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
+				catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
 				{
 					errors.Add($"{id}: {ex.Message}");
 				}
@@ -331,10 +341,18 @@ public partial class PreviewView : UserControl
 		text = text.Trim();
 		var parsed = text.StartsWith("0x", StringComparison.OrdinalIgnoreCase)
 			? Int64.TryParse(text.AsSpan(2), System.Globalization.NumberStyles.HexNumber, null, out var value)
-			: Int64.TryParse(text, out value) || Int64.TryParse(text, System.Globalization.NumberStyles.HexNumber, null, out value);
-		if (!parsed) return;
+			: Int64.TryParse(text, out value);
+		var size = (Int64)hex.Count * HexLines.BytesPerLine;
+		if (!parsed || value < 0 || value >= size)
+		{
+			this._preview.Message = parsed ? $"Offset {value:N0} (0x{value:X}) is past the end (0x{size:X})" : $"Not an offset: {text} (decimal, or hex with 0x)";
+			this.HexOffsetBox.Classes.Set("invalid", true);
+			return;
+		}
 
-		var line = (Int32)Math.Clamp(value / HexLines.BytesPerLine, 0, Math.Max(0, hex.Count - 1));
+		this.HexOffsetBox.Classes.Set("invalid", false);
+		this._preview.Message = $"Offset {value:N0} = 0x{value:X}";
+		var line = (Int32)(value / HexLines.BytesPerLine);
 		this.HexList.SelectedIndex = line;
 		this.HexList.ScrollIntoView(line);
 	}
@@ -358,10 +376,17 @@ public partial class PreviewView : UserControl
 
 		if (target?.TryGetLocalPath() is not { } path) return;
 
-		var source = preview.AudioSource!;
-		var bytes = ogg ? (source.AsSpan().StartsWith("OggS"u8) ? source : unp4k.archive.Audio.WwiseVorbis.ToOgg(source)) : clip.ToWav();
-		await File.WriteAllBytesAsync(path, bytes);
-		MainWindow.Current?.Notify($"Saved {Path.GetFileName(path)}", path);
+		try
+		{
+			var source = preview.AudioSource!;
+			var bytes = ogg ? (source.AsSpan().StartsWith("OggS"u8) ? source : unp4k.archive.Audio.WwiseVorbis.ToOgg(source)) : clip.ToWav();
+			await File.WriteAllBytesAsync(path, bytes);
+			MainWindow.Current?.Notify($"Saved {Path.GetFileName(path)}", path);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidDataException or NotSupportedException)
+		{
+			MainWindow.Current?.Notify($"Could not save the sound: {ex.Message}", null, isError: true);
+		}
 	}
 
 	/// <summary>
@@ -417,7 +442,7 @@ public partial class PreviewView : UserControl
 			return (count, notFound);
 		});
 
-		MainWindow.Current?.Notify($"Exported {written} image(s) to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}", folder);
+		MainWindow.Current?.Notify($"Exported {written} image(s) to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}", folder, isError: missing > 0 && written == 0);
 	}
 
 	/// <summary>

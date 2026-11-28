@@ -47,6 +47,7 @@ public partial class MainWindow : Window
 
 		this.StartOpenButton.Click += async (_, _) => await this.PickAndOpenAsync();
 		this.ExportButton.Click += async (_, _) => await this.ExportAsync(this.ExportButton);
+		this.NotificationReveal.Content = OperatingSystem.IsMacOS() ? "Show in Finder" : OperatingSystem.IsWindows() ? "Show in Explorer" : "Show in Folder";
 		this.NotificationReveal.Click += (_, _) => { if (this._viewModel?.Notification?.Reveal is { } path) Reveal(path); };
 		this.NotificationDetails.Click += async (_, _) =>
 		{
@@ -156,7 +157,8 @@ public partial class MainWindow : Window
 
 		if (settings.WindowWidth is > 300 and < 20000) this.Width = settings.WindowWidth.Value;
 		if (settings.WindowHeight is > 200 and < 20000) this.Height = settings.WindowHeight.Value;
-		if (settings.WindowX is { } x && settings.WindowY is { } y)
+		// Only where a screen still is (a monitor may have gone since)
+		if (settings.WindowX is { } x && settings.WindowY is { } y && this.Screens.All.Any(s => s.WorkingArea.Contains(new PixelPoint(x + 40, y + 20))))
 		{
 			this.WindowStartupLocation = WindowStartupLocation.Manual;
 			this.Position = new PixelPoint(x, y);
@@ -237,7 +239,7 @@ public partial class MainWindow : Window
 		Add("Export…", Key.E, cmd, () => _ = this.ExportAsync(this.ExportButton), "Export the selection (models offer formats)");
 		if (mac) Add("Quit", Key.Q, cmd, this.Close, "Quit");
 		Add("Copy Path", Key.C, cmd | (mac ? KeyModifiers.Alt : KeyModifiers.Shift), () => _ = this.CopyAsync(path: true), "Copy the selected file's archive path");
-		Add("Find…", Key.F, cmd, this.FocusSearch, "Search the archive");
+		Add("Find…", Key.F, cmd, () => { if (this._viewModel != null) this._viewModel.SearchThisFolder = false; this.FocusSearch(); }, "Search the archive");
 		Add("Find in This Folder…", Key.F, cmd | KeyModifiers.Shift, () => { if (this._viewModel != null) this._viewModel.SearchThisFolder = true; this.FocusSearch(); }, "Search this folder and below");
 		Add("Filter This Folder…", Key.F, cmd | KeyModifiers.Alt, () => FilesView.Current?.FocusFilter(), "Filter the list by name");
 		Add("Go to Path…", Key.L, cmd, this.EditAddress, "Type a path");
@@ -288,8 +290,8 @@ public partial class MainWindow : Window
 		{
 			if (!gesture.Matches(e)) continue;
 
-			// Text boxes keep their own editing keys
-			if (e.Source is TextBox && gesture.KeyModifiers is KeyModifiers.Alt or KeyModifiers.None) continue;
+			// Text boxes keep their own editing keys (Ctrl+Alt is AltGr on Windows keyboards)
+			if (e.Source is TextBox && (gesture.KeyModifiers is KeyModifiers.Alt or KeyModifiers.None || gesture.KeyModifiers.HasFlag(KeyModifiers.Control | KeyModifiers.Alt))) continue;
 
 			e.Handled = true;
 			run();
@@ -303,7 +305,11 @@ public partial class MainWindow : Window
 	private void OnResetLayoutMenu(Object? sender, EventArgs e) => this.ResetLayout();
 	private void OnCopyPathMenu(Object? sender, EventArgs e) => _ = this.CopyAsync(path: true);
 	private void OnCopyNameMenu(Object? sender, EventArgs e) => _ = this.CopyAsync(path: false);
-	private void OnFindMenu(Object? sender, EventArgs e) => this.FocusSearch();
+	private void OnFindMenu(Object? sender, EventArgs e)
+	{
+		if (this._viewModel != null) this._viewModel.SearchThisFolder = false;
+		this.FocusSearch();
+	}
 	private void OnFindInFolderMenu(Object? sender, EventArgs e)
 	{
 		if (this._viewModel != null) this._viewModel.SearchThisFolder = true;
@@ -497,9 +503,10 @@ public partial class MainWindow : Window
 					FilesView.Current?.FocusList();
 					break;
 
-				// Down moves into the results
-				case Key.Down:
+				// Down or Enter moves into the results, on the first
+				case Key.Down or Key.Enter when this._viewModel is { Items.Count: > 0 } vm:
 					e.Handled = true;
+					vm.SelectedItem ??= vm.Items[0];
 					FilesView.Current?.FocusList();
 					break;
 			}
@@ -584,6 +591,7 @@ public partial class MainWindow : Window
 			Header = "Include default loadout",
 			ToggleType = MenuItemToggleType.CheckBox,
 			IsChecked = preview.IncludeLoadout,
+			StaysOpenOnClick = true,
 			[ToolTip.TipProperty] = "Fit ships and vehicles with their default thrusters, seats, weapons and other parts (also View > Include Default Loadout)",
 		};
 		loadout.Click += (_, _) => preview.IncludeLoadout = !preview.IncludeLoadout;
@@ -594,6 +602,7 @@ public partial class MainWindow : Window
 			Header = "Include interiors",
 			ToggleType = MenuItemToggleType.CheckBox,
 			IsChecked = preview.IncludeInteriors,
+			StaysOpenOnClick = true,
 			[ToolTip.TipProperty] = "Put ships' interiors, hangars and bays in place (their object containers). Large ships make large files.",
 		};
 		interiors.Click += (_, _) => preview.IncludeInteriors = !preview.IncludeInteriors;

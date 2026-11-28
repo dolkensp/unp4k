@@ -28,10 +28,10 @@
         <StackPanel Orientation="Horizontal" Height="28" Margin="4,0,16,0">
           <Button Classes="header" Command="{Binding SortCommand}" CommandParameter="Name" Content="{Binding Headers.Name}" Padding="47,0,0,0" Width="{Binding Columns.Name}" />
           <Thumb Classes="grip" Tag="Name" />
-          <StackPanel Orientation="Horizontal" IsVisible="{Binding IsSearchMode}">
+          <StackPanel Orientation="Horizontal">
             <Button Classes="header" Command="{Binding SortCommand}" CommandParameter="Location" Content="{Binding Headers.Location}" Width="{Binding Columns.Location}"
                     Name="LocationHeader" IsVisible="{Binding IsSearchMode}" />
-            <Thumb Classes="grip" Tag="Location" />
+            <Thumb Classes="grip" Tag="Location" IsVisible="{Binding IsSearchMode}" />
           </StackPanel>
           <Button Classes="header right" Command="{Binding SortCommand}" CommandParameter="Size" Content="{Binding Headers.Size}" Width="{Binding Columns.Size}" />
           <Thumb Classes="grip" Tag="Size" />
@@ -63,10 +63,10 @@
           <DataTemplate DataType="vm:ItemViewModel">
             <StackPanel Orientation="Horizontal" Height="26" Background="Transparent" ToolTip.Tip="{Binding Node.FullPath}" ToolTip.ShowDelay="700">
               <!-- Name: indented when nested under another file -->
-              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4" Margin="{Binding NameIndent}" VerticalAlignment="Center"
+              <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4" VerticalAlignment="Center"
                     Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Name}">
                 <!-- Expander for nested companion files (.cgfm, .dds.N, ...) -->
-                <Panel Width="20">
+                <Panel Width="20" Margin="{Binding NameIndent}">
                   <ToggleButton Classes="expander" IsChecked="{Binding IsExpanded}" IsVisible="{Binding HasCompanions}" Focusable="False"
                                 ToolTip.Tip="Show related files (Right / Left)" AutomationProperties.Name="Show related files">
                     <PathIcon Data="{StaticResource Icon.Chevron}" />

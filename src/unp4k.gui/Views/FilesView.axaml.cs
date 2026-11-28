@@ -60,6 +60,17 @@ public partial class FilesView : UserControl
 					else selected.NestedUnder!.IsExpanded = false;
 					break;
 
+				// Space plays or pauses what the preview shows (a sound, an animation)
+				case Key.Space when this._viewModel.Preview is { Kind: PreviewKind.Audio } audio:
+					e.Handled = true;
+					audio.PlayPause();
+					break;
+
+				case Key.Space when this._viewModel.Preview is { HasAnimation: true } animation:
+					e.Handled = true;
+					animation.PlayPauseAnimation();
+					break;
+
 				case Key.Back:
 					e.Handled = true;
 					if (this._viewModel.UpCommand.CanExecute(null)) this._viewModel.UpCommand.Execute(null);
@@ -171,9 +182,12 @@ public partial class FilesView : UserControl
 		}).Where(t => t != null).ToList();
 		if (texts.Count == 0) return;
 
-		var longest = texts.Max(t => t!.Length);
-		var extra = column == "Name" ? 80 : 20;
-		this._viewModel.Columns.Resize(column, longest * 7.4 + extra);
+		// Measured in the list's font (the longest few by length, to keep it quick)
+		var typeface = new Avalonia.Media.Typeface(this.FontFamily);
+		var widest = texts.OrderByDescending(t => t!.Length).Take(40)
+			.Max(t => new Avalonia.Media.FormattedText(t!, System.Globalization.CultureInfo.CurrentCulture, Avalonia.Media.FlowDirection.LeftToRight, typeface, 13, null).Width);
+		var extra = column == "Name" ? 80 : 24;
+		this._viewModel.Columns.Resize(column, widest + extra);
 		this._viewModel.Columns.Save();
 	}
 

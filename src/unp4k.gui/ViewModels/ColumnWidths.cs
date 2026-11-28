@@ -30,7 +30,7 @@ public sealed partial class ColumnWidths : ObservableObject
 	{
 		if (!this.NameIsAuto || listWidth <= 0) return;
 
-		var others = this.Size + this.Type + (searchMode ? this.Location : this.Packed + this.Modified) + 5 * 7 + 60;
+		var others = this.Size + this.Type + (searchMode ? this.Location : this.Packed + this.Modified) + 5 * 7 + 84;
 		this.Name = Math.Max(220, listWidth - others);
 	}
 

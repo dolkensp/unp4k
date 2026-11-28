@@ -37,7 +37,7 @@
       </NativeMenuItem>
       <NativeMenuItem Header="View">
         <NativeMenu>
-          <NativeMenuItem Header="Decode Contents" ToggleType="CheckBox" IsChecked="{Binding DecodeContents}"
+          <NativeMenuItem Header="Decode Contents" ToggleType="CheckBox" IsChecked="{Binding DecodeContents}" Command="{Binding ToggleDecodeContentsCommand}"
                           ToolTip="Convert CryXML to XML and open .dcb/.socpak/.pak files as folders. Off shows and exports files exactly as stored." />
           <NativeMenuItem Header="Blend Game Database into Data" ToggleType="CheckBox" IsChecked="{Binding BlendDatabase}" Command="{Binding ToggleBlendDatabaseCommand}"
                           ToolTip="The game reads Data and the game database (Game2.dcb) as one file system: show its records in Data's folders, marked with a database badge" />
@@ -130,13 +130,13 @@
                     </ItemsPanelTemplate>
                   </ItemsControl.ItemsPanel>
                   <ItemsControl.ItemTemplate>
-                    <DataTemplate DataType="vfs:VfsFolder">
+                    <DataTemplate DataType="vm:Crumb">
                       <StackPanel Orientation="Horizontal">
+                        <TextBlock Text="›" Classes="muted" VerticalAlignment="Center" Margin="1,0" IsVisible="{Binding HasSeparator}" />
                         <Button Classes="crumb" Cursor="Hand"
-                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).GoToFolderCommand}" CommandParameter="{Binding}">
-                          <TextBlock Text="{Binding Name}" />
+                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).GoToFolderCommand}" CommandParameter="{Binding Folder}">
+                          <TextBlock Text="{Binding Folder.Name}" />
                         </Button>
-                        <TextBlock Text="›" Classes="muted" VerticalAlignment="Center" Margin="1,0" />
                       </StackPanel>
                     </DataTemplate>
                   </ItemsControl.ItemTemplate>
@@ -195,10 +195,13 @@
       <Border DockPanel.Dock="Bottom" Name="NotificationBar" IsVisible="{Binding Notification, Converter={x:Static ObjectConverters.IsNotNull}}"
               Classes.error="{Binding Notification.IsError, FallbackValue=False}" Classes="notification" Padding="10,6">
         <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto" ColumnSpacing="10">
-          <PathIcon Data="{StaticResource Icon.Info}" Classes="notification" />
+          <Panel>
+            <PathIcon Data="{StaticResource Icon.Info}" Classes="notification" IsVisible="{Binding !Notification.IsError, FallbackValue=True}" />
+            <PathIcon Data="{StaticResource Icon.Warning}" Classes="notification" IsVisible="{Binding Notification.IsError, FallbackValue=False}" />
+          </Panel>
           <SelectableTextBlock Grid.Column="1" Text="{Binding Notification.Text, FallbackValue=''}" TextWrapping="Wrap" VerticalAlignment="Center" FontSize="12" MaxHeight="54" />
           <Button Grid.Column="2" Content="Show details" Name="NotificationDetails" IsVisible="{Binding Notification.HasDetails, FallbackValue=False}" Padding="10,2" FontSize="12" />
-          <Button Grid.Column="3" Name="NotificationReveal" IsVisible="{Binding Notification.HasReveal, FallbackValue=False}" Padding="10,2" FontSize="12" />
+          <Button Grid.Column="3" Name="NotificationReveal" IsVisible="{Binding Notification.HasReveal, FallbackValue=False}" Padding="10,2" FontSize="12" Content="Show in Folder" />
           <Button Grid.Column="4" Classes="tool small" Command="{Binding DismissNotificationCommand}" ToolTip.Tip="Dismiss" AutomationProperties.Name="Dismiss">
             <PathIcon Data="{StaticResource Icon.Close}" Width="10" Height="10" />
           </Button>

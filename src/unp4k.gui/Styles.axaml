@@ -189,4 +189,7 @@
   <Style Selector="RadioButton.segment:pointerover /template/ Border#Back">
     <Setter Property="Opacity" Value="0.85" />
   </Style>
+  <Style Selector="TextBox.invalid">
+    <Setter Property="BorderBrush" Value="{DynamicResource ErrorText}" />
+  </Style>
 </Styles>
