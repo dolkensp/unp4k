@@ -103,7 +103,23 @@
                    HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False" />
       </Panel>
 
-      <ListBox ItemsSource="{Binding Hex}" FontFamily="{StaticResource MonoFont}" FontSize="11" Background="Transparent"
+      <!-- Audio: waveform with a playhead, play/stop, save -->
+    <StackPanel Margin="12,4,12,12" Spacing="8" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Audio}}">
+      <TextBlock Text="{Binding AudioDescription}" FontSize="12" TextWrapping="Wrap" />
+      <ComboBox ItemsSource="{Binding BankMedia}" SelectedItem="{Binding SelectedMedia}" IsVisible="{Binding HasBankMedia}"
+                HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" ToolTip.Tip="The sounds embedded in this soundbank" />
+      <Border BorderBrush="{DynamicResource PaneBorder}" BorderThickness="1" CornerRadius="4" Height="160" ClipToBounds="True">
+        <views:WaveformView Clip="{Binding AudioClip}" Position="{Binding PlayPosition}" Name="Waveform" />
+      </Border>
+      <StackPanel Orientation="Horizontal" Spacing="6">
+        <Button Content="▶ Play" Command="{Binding PlayAudioCommand}" IsEnabled="{Binding AudioClip, Converter={x:Static ObjectConverters.IsNotNull}}" Name="PlayButton" />
+        <Button Content="■ Stop" Command="{Binding StopAudioCommand}" IsEnabled="{Binding IsPlaying}" />
+        <Button Content="Save as WAV…" Name="SaveWavButton" IsEnabled="{Binding AudioClip, Converter={x:Static ObjectConverters.IsNotNull}}" />
+        <Button Content="Save as Ogg…" Name="SaveOggButton" IsEnabled="{Binding CanSaveOgg}" ToolTip.Tip="Ogg Vorbis, rebuilt from the Wwise file without re-encoding" />
+      </StackPanel>
+    </StackPanel>
+
+    <ListBox ItemsSource="{Binding Hex}" FontFamily="{StaticResource MonoFont}" FontSize="11" Background="Transparent"
                ScrollViewer.HorizontalScrollBarVisibility="Auto"
                IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Hex}}">
         <ListBox.Styles>

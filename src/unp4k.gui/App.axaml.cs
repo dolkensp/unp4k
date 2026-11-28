@@ -16,7 +16,11 @@ public partial class App : Application
 		{
 			var viewModel = new MainWindowViewModel();
 			desktop.MainWindow = new MainWindow { DataContext = viewModel };
-			desktop.Exit += (_, _) => viewModel.Dispose();
+			desktop.Exit += (_, _) =>
+			{
+				viewModel.Dispose();
+				Views.AudioPlayer.Cleanup();
+			};
 
 			// Open a file passed on the command line (or dropped on the executable); a path inside it
 			// after that is opened too ("Data.p4k Data/Objects/.../ship.cga")

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.Platform.Storage;
 using AvaloniaEdit.Document;
 using unp4k.gui.ViewModels;
 
@@ -18,6 +19,8 @@ public partial class PreviewView : UserControl
 	{
 		this.InitializeComponent();
 		this.Checker.Background = this.CreateCheckerBrush();
+		this.SaveWavButton.Click += async (_, _) => await this.SaveAudioAsync(ogg: false);
+		this.SaveOggButton.Click += async (_, _) => await this.SaveAudioAsync(ogg: true);
 		this.ActualThemeVariantChanged += (_, _) =>
 		{
 			this.Checker.Background = this.CreateCheckerBrush();
@@ -87,6 +90,30 @@ public partial class PreviewView : UserControl
 	/// </summary>
 	private void ApplyHighlighting() =>
 		this.TextPreview.SyntaxHighlighting = this._preview?.IsXml == true ? XmlHighlighting.For(this.ActualThemeVariant) : null;
+
+	/// <summary>
+	/// Saves the sound as WAV (decoded) or Ogg Vorbis (rebuilt from the Wwise file, not re-encoded)
+	/// </summary>
+	private async Task SaveAudioAsync(Boolean ogg)
+	{
+		if (this._preview is not { AudioClip: { } clip } preview || TopLevel.GetTopLevel(this) is not { } top) return;
+
+		var name = Path.GetFileNameWithoutExtension(preview.SelectedMedia?.Media.Id.ToString() ?? preview.Title);
+		var extension = ogg ? ".ogg" : ".wav";
+		var target = await top.StorageProvider.SaveFilePickerAsync(new Avalonia.Platform.Storage.FilePickerSaveOptions
+		{
+			Title = "Save sound",
+			SuggestedFileName = name + extension,
+			DefaultExtension = extension.TrimStart('.'),
+			FileTypeChoices = new[] { new Avalonia.Platform.Storage.FilePickerFileType(ogg ? "Ogg Vorbis" : "WAV audio") { Patterns = new[] { "*" + extension } } },
+		});
+
+		if (target?.TryGetLocalPath() is not { } path) return;
+
+		var bytes = ogg ? unp4k.archive.Audio.WwiseVorbis.ToOgg(preview.AudioSource!) : clip.ToWav();
+		await File.WriteAllBytesAsync(path, bytes);
+		preview.Message = $"Saved {Path.GetFileName(path)}";
+	}
 
 	/// <summary>
 	/// Checkerboard shown behind textures so transparency is visible

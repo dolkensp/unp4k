@@ -18,6 +18,9 @@ namespace unp4k.archive.Content
 		DataForge,
 		Archive,
 		Model,
+
+		/// <summary>Wwise audio: .wem media and .bnk soundbanks</summary>
+		Audio,
 	}
 
 	public static class ContentInspector
@@ -86,6 +89,10 @@ namespace unp4k.archive.Content
 			// Object container scenes (.soc): a chunk file whose entities are CryXML; read as XML
 			if (SocFile.IsSoc(head)) return ContentKind.CryXml;
 			if (head.StartsWith("DDS "u8)) return ContentKind.Dds;
+
+			// Wwise media (RIFF/RIFX WAVE) and soundbanks (BKHD first)
+			if ((head.StartsWith("RIFF"u8) || head.StartsWith("RIFX"u8)) && head.Length >= 12 && head.Slice(8).StartsWith("WAVE"u8)) return ContentKind.Audio;
+			if (head.StartsWith("BKHD"u8)) return ContentKind.Audio;
 			if (head.StartsWith("#ivo"u8) && Models.IvoModel.IsModelFile(name)) return ContentKind.Model;
 			if (IsSplitDdsPart(name)) return ContentKind.Binary;
 

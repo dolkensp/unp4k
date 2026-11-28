@@ -524,6 +524,47 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void PreviewsSoundsAndSoundbanks()
+	{
+		var path = Path.Combine(this._directory, "Sounds.p4k");
+		var media = AudioBuilder.PcmWem(frames: 4800, channels: 1);
+		new P4kBuilder()
+			.Add("Data/Sounds/wwise/Media/111.wem", AudioBuilder.PcmWem())
+			.Add("Data/Sounds/wwise/Bank.bnk", AudioBuilder.Bank(media, id: 222))
+			.Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			// A sound: described, its waveform drawn (no playing in tests)
+			viewModel.AddressText = "Data/Sounds/wwise/Media/111.wem";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Audio, "the audio preview");
+
+			Assert.Contains("PCM · 2 channels · 48,000 Hz", viewModel.Preview.AudioDescription);
+			Assert.Equal(4800, viewModel.Preview.AudioClip!.Frames);
+			Assert.False(viewModel.Preview.CanSaveOgg);
+			Assert.False(viewModel.Preview.HasBankMedia);
+			Assert.True(Find<unp4k.gui.Views.WaveformView>(window, "Waveform")!.IsEffectivelyVisible);
+			Screenshot(window, "14-audio");
+
+			// A soundbank: its embedded sounds to pick from
+			viewModel.AddressText = "Data/Sounds/wwise/Bank.bnk";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.HasBankMedia, "the soundbank");
+
+			Assert.Equal(222u, Assert.Single(viewModel.Preview.BankMedia).Media.Id);
+			Assert.Contains("1 embedded sound", viewModel.Preview.AudioDescription);
+			Assert.Equal(1, viewModel.Preview.AudioClip!.Channels);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void PreviewsA3DModelWithItsTexture()
 	{
 		var path = Path.Combine(this._directory, "Models.p4k");

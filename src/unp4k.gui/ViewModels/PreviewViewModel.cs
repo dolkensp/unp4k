@@ -17,6 +17,7 @@ public enum PreviewKind
 	Image,
 	Model,
 	Material,
+	Audio,
 	Hex,
 	Error,
 }
@@ -149,7 +150,152 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
-	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null);
+	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null, LoadedAudio? Audio = null);
+
+	/// <summary>
+	/// A sound ready to play: the decoded clip, the .wem it came from (for saving as Ogg), and for a
+	/// soundbank, the media inside it
+	/// </summary>
+	public sealed record LoadedAudio(unp4k.archive.Audio.AudioClip? Clip, Byte[]? Source, String Description, Byte[]? Bank, IReadOnlyList<BankMediaItem> Media);
+
+	public sealed record BankMediaItem(unp4k.archive.Audio.WwiseAudio.BankMedia Media)
+	{
+		public override String ToString() => $"{this.Media.Id}.wem · {ItemViewModel.FormatSize(this.Media.Size)}";
+	}
+
+	#region Audio
+
+	[ObservableProperty] private unp4k.archive.Audio.AudioClip? _audioClip;
+	[ObservableProperty] private String _audioDescription = String.Empty;
+	[ObservableProperty] private IReadOnlyList<BankMediaItem> _bankMedia = Array.Empty<BankMediaItem>();
+	[ObservableProperty] private BankMediaItem? _selectedMedia;
+	[ObservableProperty] private Boolean _isPlaying;
+	[ObservableProperty] private Double _playPosition = -1;
+
+	public Boolean HasBankMedia => this.BankMedia.Count > 0;
+
+	/// <summary>
+	/// The .wem the clip came from: saved as Ogg when it is Wwise Vorbis
+	/// </summary>
+	public Byte[]? AudioSource { get; private set; }
+	public Boolean CanSaveOgg => this.AudioSource != null && unp4k.archive.Audio.WwiseVorbis.IsWwiseVorbis(this.AudioSource);
+
+	private Byte[]? _bank;
+	private Avalonia.Threading.DispatcherTimer? _playTimer;
+	private System.Diagnostics.Stopwatch? _playClock;
+	private Boolean _settingMedia;
+
+	partial void OnBankMediaChanged(IReadOnlyList<BankMediaItem> value) => this.OnPropertyChanged(nameof(HasBankMedia));
+
+	private static LoadedAudio LoadAudio(VfsFile file, CancellationToken token)
+	{
+		var bytes = file.ReadAllBytes();
+
+		if (bytes.AsSpan().StartsWith("BKHD"u8))
+		{
+			var bank = unp4k.archive.Audio.WwiseAudio.ReadBank(bytes);
+			var media = bank.Media.Select(m => new BankMediaItem(m)).ToList();
+			var about = $"Wwise soundbank (version {bank.Version}): {bank.Media.Count} embedded sound{(bank.Media.Count == 1 ? "" : "s")}, {bank.HierarchyObjects:N0} events/objects. Sections: {String.Join(", ", bank.Sections.Select(s => $"{s.Key} {ItemViewModel.FormatSize(s.Value)}"))}";
+			if (media.Count == 0) return new LoadedAudio(null, null, about + ". The sounds it plays are separate .wem files (named by id).", bytes, media);
+
+			var first = bank.Media[0];
+			var source = bytes.AsSpan(first.Offset, first.Size).ToArray();
+			token.ThrowIfCancellationRequested();
+			return new LoadedAudio(unp4k.archive.Audio.WwiseAudio.Decode(source), source, about, bytes, media);
+		}
+
+		var clip = unp4k.archive.Audio.WwiseAudio.Decode(bytes);
+		return new LoadedAudio(clip, bytes, Describe(clip, bytes), null, Array.Empty<BankMediaItem>());
+	}
+
+	private static String Describe(unp4k.archive.Audio.AudioClip clip, Byte[] source) =>
+		$"{(unp4k.archive.Audio.WwiseVorbis.IsWwiseVorbis(source) ? "Wwise Vorbis" : "PCM")} · {clip.Channels} channel{(clip.Channels == 1 ? "" : "s")} · {clip.SampleRate:N0} Hz · {clip.Duration.ToString(@"m\:ss\.f")}";
+
+	private void ShowAudio(LoadedAudio audio)
+	{
+		this.StopAudio();
+		this._bank = audio.Bank;
+		this.AudioSource = audio.Source;
+		this.AudioClip = audio.Clip;
+		this.AudioDescription = audio.Clip != null && audio.Source != null ? $"{audio.Description}{(audio.Bank != null ? "\n" : String.Empty)}{(audio.Bank != null ? Describe(audio.Clip, audio.Source) : String.Empty)}" : audio.Description;
+		this.OnPropertyChanged(nameof(CanSaveOgg));
+
+		this._settingMedia = true;
+		this.BankMedia = audio.Media;
+		this.SelectedMedia = audio.Media.FirstOrDefault();
+		this._settingMedia = false;
+	}
+
+	partial void OnSelectedMediaChanged(BankMediaItem? value)
+	{
+		if (this._settingMedia || value == null || this._bank is not { } bank) return;
+
+		// Another sound in the bank
+		this.StopAudio();
+		var source = bank.AsSpan(value.Media.Offset, value.Media.Size).ToArray();
+
+		try
+		{
+			this.AudioSource = source;
+			this.AudioClip = unp4k.archive.Audio.WwiseAudio.Decode(source);
+			var about = this.AudioDescription.Split('\n')[0];
+			this.AudioDescription = $"{about}\n{Describe(this.AudioClip, source)}";
+		}
+		catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
+		{
+			this.AudioClip = null;
+			this.AudioDescription = $"{this.AudioDescription.Split('\n')[0]}\nThis sound could not be decoded: {ex.Message}";
+		}
+
+		this.OnPropertyChanged(nameof(CanSaveOgg));
+	}
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void PlayAudio()
+	{
+		if (this.AudioClip is not { } clip) return;
+
+		try
+		{
+			unp4k.gui.Views.AudioPlayer.Play(clip.ToWav(), clip.Duration);
+		}
+		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+		{
+			this.Message = $"Could not play: {ex.Message}";
+			return;
+		}
+
+		this.IsPlaying = true;
+		this._playClock = System.Diagnostics.Stopwatch.StartNew();
+		this._playTimer ??= new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(40), Avalonia.Threading.DispatcherPriority.Background, (_, _) => this.TickAudio());
+		this._playTimer.Start();
+	}
+
+	private void TickAudio()
+	{
+		var duration = this.AudioClip?.Duration.TotalSeconds ?? 0;
+		var elapsed = this._playClock?.Elapsed.TotalSeconds ?? 0;
+
+		// Stop when the player ends (or the sound's length has passed)
+		if (duration <= 0 || elapsed >= duration + 0.25 || (!unp4k.gui.Views.AudioPlayer.IsPlaying && elapsed > 0.5))
+		{
+			this.StopAudio();
+			return;
+		}
+
+		this.PlayPosition = Math.Min(1, elapsed / duration);
+	}
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	public void StopAudio()
+	{
+		unp4k.gui.Views.AudioPlayer.Stop();
+		this._playTimer?.Stop();
+		this.IsPlaying = false;
+		this.PlayPosition = -1;
+	}
+
+	#endregion
 
 	private static String Summarise(unp4k.archive.Models.LoadedModel model)
 	{
@@ -249,6 +395,9 @@ public sealed partial class PreviewViewModel : ObservableObject
 				{
 					case ContentKind.Dds:
 						return new Result(PreviewKind.Image, Image: DdsDecoder.Decode(file));
+
+					case ContentKind.Audio:
+						return new Result(PreviewKind.Audio, Audio: LoadAudio(file, token));
 
 					case ContentKind.Model:
 					case ContentKind.Xml or ContentKind.CryXml when file.Extension.Equals(".cdf", StringComparison.OrdinalIgnoreCase):
@@ -374,6 +523,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 				if (result.File != null) this.FindVariants(result.File);
 				break;
 
+			case PreviewKind.Audio:
+				this.ShowAudio(result.Audio!);
+				break;
+
 			case PreviewKind.Material:
 				this.Materials = result.Materials!.Select(m => new MaterialCardViewModel(m.Material, ToBitmap(m.Ball, MaterialBallSize * 2))).ToList();
 				this.IsXml = result.Text!.Length <= MaxHighlightedChars;
@@ -390,6 +543,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.Hex = null;
 		this.Model = null;
 		this._modelFile = null;
+		this.StopAudio();
+		this.AudioClip = null;
+		this.AudioSource = null;
+		this._bank = null;
+		this.BankMedia = Array.Empty<BankMediaItem>();
 		this._variantCancellation?.Cancel();
 		this._settingVariants = true;
 		this.Variants = Array.Empty<unp4k.archive.Models.ModelVariant>();

@@ -15,6 +15,7 @@
   </PropertyGroup>
 
   <ItemGroup>
+    <PackageReference Include="NVorbis" Version="0.10.5" />
     <PackageReference Include="ZstdSharp.Port" Version="0.9.0" />
     <PackageReference Include="BCnEncoder.Net" Version="2.2.1" />
     <PackageReference Include="System.IO.Hashing" Version="9.0.0" />
@@ -28,4 +29,9 @@
     <InternalsVisibleTo Include="unp4k.archive.tests" />
   </ItemGroup>
 
+  <!-- ww2ogg's codebook library (BSD, see Audio/ww2ogg-LICENSE.txt): Wwise Vorbis refers to these by index -->
+  <ItemGroup>
+    <EmbeddedResource Include="Audio/packed_codebooks_aoTuV_603.bin" LogicalName="unp4k.archive.Audio.packed_codebooks_aoTuV_603.bin" />
+    <None Include="Audio/ww2ogg-LICENSE.txt" CopyToOutputDirectory="PreserveNewest" />
+  </ItemGroup>
 </Project>

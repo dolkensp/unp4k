@@ -122,3 +122,26 @@ apart: body, head, eyes, hair, eyebrows, eyelashes, facial hair, stubble, pierci
 (the first reference, at 8, is the tag database). Between them are counts, pairs of 16-bit
 values (most likely face blend weights) and floats. The preview lists the items by name from
 the game database, then shows the data in hex.
+
+## Audio (Wwise)
+
+`Data/Sounds/wwise`: 119,645 `.wem` media files (`Media/`, with language folders such as
+`English(US)`) and 2,442 `.bnk` soundbanks.
+
+**`.wem`** is a RIFF WAVE. Every sampled file is **Wwise Vorbis** (codec `0xFFFF`, a 66-byte
+`fmt` with the Vorbis settings inside, 1 to 6 channels). Wwise strips the Vorbis identification
+and comment headers, packs the setup header and replaces its codebooks with indexes into a
+shared library (aoTuV 6.03), and drops each audio packet's type and window bits. unp4k rebuilds
+a standard Ogg Vorbis stream from it with a port of ww2ogg (BSD; `Audio/ww2ogg-LICENSE.txt`),
+setting the Ogg granule positions as revorb would (Wwise packets carry none), and decodes it
+with NVorbis. Of 150 random files, every one decodes to exactly the sample count its header
+gives. PCM `.wem` files (codec 1) are read directly.
+
+**`.bnk`** sections: `BKHD` (version, bank id), `DIDX` (embedded media: id, offset into DATA,
+size), `DATA`, `HIRC` (the event and mixing hierarchy; its object count is shown). Banks that do
+not embed their sounds play separate `.wem` files named by id.
+
+The preview shows the format, channels, rate and length, the waveform, and plays the sound with
+the system's player (afplay, PlaySound, paplay/aplay). It saves WAV (decoded) or Ogg (rebuilt,
+not re-encoded). A soundbank's embedded sounds can be picked one by one.
+
