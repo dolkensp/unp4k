@@ -85,13 +85,23 @@ public sealed class SeekableZstdTests : IDisposable
 		Assert.NotNull(ok);
 	}
 
-	[Fact]
-	public void ContainerCacheIsBuiltOnceAndReused()
+	[Theory]
+	[InlineData(DecodedCacheMode.Mapped)]
+	[InlineData(DecodedCacheMode.Compact)]
+	public void ContainerCacheIsBuiltOnceAndReused(DecodedCacheMode mode)
+	{
+		var previous = DecodedCache.Mode;
+		DecodedCache.Mode = mode;
+		try { this.BuildAndReuse(); } finally { DecodedCache.Mode = previous; }
+	}
+
+	private void BuildAndReuse()
 	{
 		// A DataForge-sized stand-in is not needed: any compressed entry exercises the cache
 		var data = Data(3_000_000);
 		var archivePath = Path.Combine(this._directory, "Data.p4k");
 		new P4kBuilder().Add("Data/big.bin", data, P4kArchive.MethodZstd).Write(archivePath);
+		DecodedCache.Clear();
 
 		using (var archive = P4kArchive.Open(archivePath))
 		{

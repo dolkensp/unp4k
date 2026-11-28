@@ -74,7 +74,7 @@ You can also drag a file onto the window, or use **Open**.
 
 Everything is read through memory-mapped files. The index stores one 8-byte offset per entry and the folder tree is built in a single pass, so a million-entry archive takes about 70 MB of managed memory. File contents are only read when you preview or extract them. A compressed `.dcb` inside a `.p4k` is unpacked to a temporary file and memory-mapped, rather than held in RAM.
 
-Opening a compressed `.dcb` (such as `Data/Game2.dcb`) decodes it once and saves it as a small seekable cache (about 33 MB for a 354 MB `Game2.dcb`), which later opens reuse. Caches are named after the file's SHA-256, so a patched `Data.p4k` builds a fresh one. They live in `~/Library/Caches/unp4k/decoded` (macOS), `~/.cache/unp4k/decoded` (Linux) or `%LOCALAPPDATA%\unp4k\cache\decoded` (Windows), and can be deleted at any time. unp4k.fs uses the same cache.
+Opening a compressed `.dcb` (such as `Data/Game2.dcb`) decodes it once into a memory-mapped cache file, which later opens reuse (about 0.7 s instead of 1.8 s). Mapped pages are file-backed, so the OS can drop them under memory pressure. A compact mode (`DecodedCacheMode.Compact`, about a tenth of the disk space, but slower) is available in the library. Caches are named after the file's SHA-256, so a patched `Data.p4k` builds a fresh one. They live in `~/Library/Caches/unp4k/decoded` (macOS), `~/.cache/unp4k/decoded` (Linux) or `%LOCALAPPDATA%\unp4k\cache\decoded` (Windows), and can be deleted at any time. unp4k.fs uses the same cache.
 
 The reading code lives in the `unp4k.archive` library, so it can be used without the GUI. `docs/p4k-format.md` describes the `.p4k` format byte by byte.
 

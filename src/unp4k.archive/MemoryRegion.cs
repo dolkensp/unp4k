@@ -64,6 +64,33 @@ namespace unp4k.archive
 		}
 
 		/// <summary>
+		/// Creates a file of <paramref name="length"/> bytes by filling a writable mapping of it (no
+		/// intermediate buffer). The caller renames or deletes the file afterwards.
+		/// </summary>
+		public static void WriteFile(String path, Int64 length, Action<IntPtr, Int64> fill)
+		{
+			using var stream = new FileStream(path, FileMode.CreateNew, FileAccess.ReadWrite, FileShare.None);
+			stream.SetLength(length);
+			if (length == 0) return;
+
+			using var file = MemoryMappedFile.CreateFromFile(stream, null, length, MemoryMappedFileAccess.ReadWrite, HandleInheritability.None, leaveOpen: true);
+			using var view = file.CreateViewAccessor(0, length, MemoryMappedFileAccess.ReadWrite);
+
+			Byte* pointer = null;
+			view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+
+			try
+			{
+				fill((IntPtr)(pointer + view.PointerOffset), length);
+				view.Flush();
+			}
+			finally
+			{
+				view.SafeMemoryMappedViewHandle.ReleasePointer();
+			}
+		}
+
+		/// <summary>
 		/// Maps a file read-only. The view uses the exact file length: a whole-file (0) view is
 		/// rounded up to the page size on some platforms.
 		/// </summary>

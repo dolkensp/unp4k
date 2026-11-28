@@ -15,7 +15,7 @@ namespace unp4k.archive
 	/// <remarks>
 	/// Layout: [header][chunk 0][chunk 1]...[chunk N-1][index: N × ChunkIndexEntry][trailer magic]
 	/// </remarks>
-	public sealed class SeekableZstdFile : IDisposable
+	public sealed class SeekableZstdFile : IDecodedContent
 	{
 		/// <summary>
 		/// Decoded chunk size. 64 KB keeps decoded chunks below the 85 KB large-object threshold, so
