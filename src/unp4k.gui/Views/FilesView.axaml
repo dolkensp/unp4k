@@ -25,7 +25,7 @@
     <!-- Column headers: click to sort, drag the grips to resize; scrolled with the list -->
     <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}">
       <ScrollViewer Name="HeaderScroll" HorizontalScrollBarVisibility="Hidden" VerticalScrollBarVisibility="Disabled">
-        <StackPanel Orientation="Horizontal" Height="28" Margin="4,0,16,0">
+        <StackPanel Orientation="Horizontal" Height="28" Margin="4,0,16,0" Name="HeaderRow" Background="Transparent">
           <Button Classes="header" Command="{Binding SortCommand}" CommandParameter="Name" Content="{Binding Headers.Name}" Padding="47,0,0,0" Width="{Binding Columns.Name}" />
           <Thumb Classes="grip" Tag="Name" />
           <StackPanel Orientation="Horizontal">
@@ -33,15 +33,31 @@
                     Name="LocationHeader" IsVisible="{Binding IsSearchMode}" />
             <Thumb Classes="grip" Tag="Location" IsVisible="{Binding IsSearchMode}" />
           </StackPanel>
-          <Button Classes="header right" Command="{Binding SortCommand}" CommandParameter="Size" Content="{Binding Headers.Size}" Width="{Binding Columns.Size}" />
-          <Thumb Classes="grip" Tag="Size" />
-          <StackPanel Orientation="Horizontal" IsVisible="{Binding !IsSearchMode}">
+          <StackPanel Orientation="Horizontal" IsVisible="{Binding Columns.ShowSize}">
+            <Button Classes="header right" Command="{Binding SortCommand}" CommandParameter="Size" Content="{Binding Headers.Size}" Width="{Binding Columns.Size}" />
+            <Thumb Classes="grip" Tag="Size" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <StackPanel.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="!IsSearchMode" />
+                <Binding Path="Columns.ShowPacked" />
+              </MultiBinding>
+            </StackPanel.IsVisible>
             <Button Classes="header right" Command="{Binding SortCommand}" CommandParameter="Packed" Content="{Binding Headers.Packed}" Width="{Binding Columns.Packed}" />
             <Thumb Classes="grip" Tag="Packed" />
           </StackPanel>
-          <Button Classes="header" Command="{Binding SortCommand}" CommandParameter="Type" Content="{Binding Headers.Type}" Width="{Binding Columns.Type}" />
-          <Thumb Classes="grip" Tag="Type" />
-          <StackPanel Orientation="Horizontal" IsVisible="{Binding !IsSearchMode}">
+          <StackPanel Orientation="Horizontal" IsVisible="{Binding Columns.ShowType}">
+            <Button Classes="header" Command="{Binding SortCommand}" CommandParameter="Type" Content="{Binding Headers.Type}" Width="{Binding Columns.Type}" />
+            <Thumb Classes="grip" Tag="Type" />
+          </StackPanel>
+          <StackPanel Orientation="Horizontal">
+            <StackPanel.IsVisible>
+              <MultiBinding Converter="{x:Static BoolConverters.And}">
+                <Binding Path="!IsSearchMode" />
+                <Binding Path="Columns.ShowModified" />
+              </MultiBinding>
+            </StackPanel.IsVisible>
             <Button Classes="header" Command="{Binding SortCommand}" CommandParameter="Modified" Content="{Binding Headers.Modified}" Width="{Binding Columns.Modified}" />
             <Thumb Classes="grip" Tag="Modified" />
           </StackPanel>
@@ -81,14 +97,26 @@
               </Grid>
               <TextBlock Text="{Binding Location}" IsVisible="{Binding ShowLocation}" Classes="muted cell" TextTrimming="LeadingCharacterEllipsis"
                          Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Location}" Padding="0,0,7,0" />
-              <TextBlock Text="{Binding SizeText}" Classes="cell" TextAlignment="Right"
+              <TextBlock Text="{Binding SizeText}" Classes="cell" TextAlignment="Right" IsVisible="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.ShowSize}"
                          Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Size}" Padding="0,0,7,0" />
-              <TextBlock Text="{Binding PackedText}" Classes="muted cell" TextAlignment="Right" IsVisible="{Binding !ShowLocation}"
-                         Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Packed}" Padding="0,0,7,0" />
-              <TextBlock Text="{Binding TypeText}" Classes="cell" TextTrimming="CharacterEllipsis"
+              <TextBlock Text="{Binding PackedText}" Classes="muted cell" TextAlignment="Right" Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Packed}" Padding="0,0,7,0">
+                <TextBlock.IsVisible>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="!ShowLocation" />
+                    <Binding Path="$parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.ShowPacked" />
+                  </MultiBinding>
+                </TextBlock.IsVisible>
+              </TextBlock>
+              <TextBlock Text="{Binding TypeText}" Classes="cell" TextTrimming="CharacterEllipsis" IsVisible="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.ShowType}"
                          Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Type}" Padding="0,0,7,0" />
-              <TextBlock Text="{Binding ModifiedText}" Classes="cell" TextTrimming="CharacterEllipsis" IsVisible="{Binding !ShowLocation}"
-                         Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Modified}" Padding="0,0,7,0" />
+              <TextBlock Text="{Binding ModifiedText}" Classes="cell" TextTrimming="CharacterEllipsis" Width="{Binding $parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.Modified}" Padding="0,0,7,0">
+                <TextBlock.IsVisible>
+                  <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="!ShowLocation" />
+                    <Binding Path="$parent[ListBox].((vm:MainWindowViewModel)DataContext).Columns.ShowModified" />
+                  </MultiBinding>
+                </TextBlock.IsVisible>
+              </TextBlock>
             </StackPanel>
           </DataTemplate>
         </ListBox.ItemTemplate>

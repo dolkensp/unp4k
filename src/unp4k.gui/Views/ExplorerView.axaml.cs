@@ -20,6 +20,21 @@ public partial class ExplorerView : UserControl
 		this.InitializeComponent();
 		this.FolderTree.ContextRequested += this.OnContextRequested;
 
+		// Typing a name selects it (among the rows shown)
+		var typeAhead = new TypeAhead();
+		this.FolderTree.TextInput += (_, e) =>
+		{
+			if (this._viewModel == null || String.IsNullOrWhiteSpace(e.Text) || e.Text.Any(Char.IsControl)) return;
+
+			var rows = this._viewModel.Tree.Rows;
+			var current = this._viewModel.SelectedNode is { } node ? rows.IndexOf(node) : -1;
+			var index = typeAhead.Find(e.Text, rows.Select(r => r.Name).ToList(), current);
+			if (index < 0) return;
+
+			e.Handled = true;
+			this._viewModel.SelectedNode = rows[index];
+		};
+
 		// Left/Right collapse and expand the selected folder, as in a tree view
 		this.FolderTree.KeyDown += (_, e) =>
 		{

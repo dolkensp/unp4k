@@ -262,6 +262,7 @@ public partial class MainWindow : Window
 		}
 
 		Add("Reset Camera", Key.D0, cmd, this.ResetCamera, "Reset the 3D view");
+		Add("Show as Hex", Key.H, cmd | KeyModifiers.Shift, () => this._viewModel?.Preview.ToggleHexCommand.Execute(null), "Show the selected file's bytes, or its preview again");
 		Add("Show Explorer", Key.D1, cmd | KeyModifiers.Alt, () => this.TogglePane(explorer: true), "Show or hide the explorer");
 		Add("Show Preview", Key.D2, cmd | KeyModifiers.Alt, () => this.TogglePane(explorer: false), "Show or hide the preview");
 
@@ -285,6 +286,16 @@ public partial class MainWindow : Window
 
 		// The macOS menu bar handles its own key equivalents
 		if (OperatingSystem.IsMacOS() && NativeMenu.GetIsNativeMenuExported(this)) return;
+		this.HandleShortcut(e);
+	}
+
+	/// <summary>
+	/// Runs the window's shortcut for a key, if it has one (also for keys pressed in floating panes,
+	/// which have no menu of their own)
+	/// </summary>
+	public void HandleShortcut(KeyEventArgs e)
+	{
+		if (e.Handled) return;
 
 		foreach (var (gesture, run, _, _) in this._shortcuts)
 		{
@@ -708,6 +719,14 @@ public partial class MainWindow : Window
 		}
 
 		menu.Items.Add(Item(items.Count == 1 ? "Export…" : $"Export {items.Count:N0} Items…", () => _ = this.PickAndExportAsync(items)));
+		if (items.Count == 1 && first.Node is VfsFile)
+		{
+			menu.Items.Add(Item("Show as Hex", () =>
+			{
+				if (vm.SelectedItem != first) vm.SelectedItem = first;
+				Dispatcher.UIThread.Post(() => _ = vm.Preview.ShowAsHexAsync(), DispatcherPriority.Background);
+			}));
+		}
 		menu.Items.Add(new Separator());
 		menu.Items.Add(Item(items.Count == 1 ? "Copy Path" : "Copy Paths", () => _ = this.SetClipboardAsync(String.Join("\n", items.Select(i => i.Node.FullPath)))));
 		menu.Items.Add(Item(items.Count == 1 ? "Copy Name" : "Copy Names", () => _ = this.SetClipboardAsync(String.Join("\n", items.Select(i => i.Name)))));

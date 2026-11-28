@@ -15,8 +15,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	public const Int32 MaxSearchResults = 5000;
 
-	private readonly Stack<VfsFolder> _back = new();
-	private readonly Stack<VfsFolder> _forward = new();
+	/// <summary>
+	/// A place in the history: the folder, what was selected in it, and the search shown (if any)
+	/// </summary>
+	private sealed record Place(VfsFolder Folder, VfsNode? Selected, String? Search);
+
+	private readonly Stack<Place> _back = new();
+	private readonly Stack<Place> _forward = new();
+
+	private Place? Here() => this.CurrentFolder == null ? null : new Place(this.CurrentFolder, this.SelectedItem?.Node, this.IsSearchMode ? this.SearchText : null);
 	private readonly DispatcherTimer _memoryTimer;
 	private CancellationTokenSource? _listing;
 	private CancellationTokenSource? _search;
@@ -391,9 +398,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	{
 		folder = this.InView(folder);
 
-		if (record && this.CurrentFolder != null && this.CurrentFolder != folder)
+		// Leaving search results counts as a move, even to the same folder (Back returns to them)
+		if (record && this.Here() is { } here && (this.CurrentFolder != folder || this.IsSearchMode))
 		{
-			this._back.Push(this.CurrentFolder);
+			this._back.Push(here);
 			this._forward.Clear();
 		}
 
@@ -529,8 +537,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[RelayCommand(CanExecute = nameof(CanGoBack))]
 	private void Back()
 	{
-		this._forward.Push(this.CurrentFolder!);
-		this.Navigate(this._back.Pop(), record: false);
+		if (this.Here() is { } here) this._forward.Push(here);
+		this.GoTo(this._back.Pop());
+	}
+
+	/// <summary>
+	/// Returns to a place in the history: its folder with its selection, or its search
+	/// </summary>
+	private void GoTo(Place place)
+	{
+		this.Navigate(place.Folder, record: false, select: place.Selected);
+		if (place.Search != null) this.SearchText = place.Search;
+		this.UpdateCommands();
 	}
 
 	private Boolean CanGoBack() => this._back.Count > 0;
@@ -538,8 +556,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[RelayCommand(CanExecute = nameof(CanGoForward))]
 	private void Forward()
 	{
-		this._back.Push(this.CurrentFolder!);
-		this.Navigate(this._forward.Pop(), record: false);
+		if (this.Here() is { } here) this._back.Push(here);
+		this.GoTo(this._forward.Pop());
 	}
 
 	private Boolean CanGoForward() => this._forward.Count > 0;

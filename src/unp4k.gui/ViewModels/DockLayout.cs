@@ -253,7 +253,14 @@ public sealed class DockFactory : Factory
 		// Floating panes get a window of their own
 		this.HostWindowLocator = new Dictionary<String, Func<IHostWindow?>>
 		{
-			[nameof(IDockWindow)] = () => new HostWindow { Title = "unp4k" },
+			[nameof(IDockWindow)] = () =>
+			{
+				var window = new HostWindow { Title = "unp4k" };
+
+				// The main window's shortcuts work here too (a floating pane has no menu bar)
+				window.KeyDown += (_, e) => unp4k.gui.Views.MainWindow.Current?.HandleShortcut(e);
+				return window;
+			},
 		};
 
 		base.InitLayout(layout);

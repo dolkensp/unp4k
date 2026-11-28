@@ -52,21 +52,48 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// Shows the file's bytes, when its preview failed or is not what is wanted
 	/// </summary>
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
-	private void ShowAsHex()
+	public async Task ShowAsHexAsync()
 	{
 		if (this._node is not VfsFile file) return;
 
+		this._cancellation?.Cancel();
+		var token = (this._cancellation = new CancellationTokenSource()).Token;
+
 		try
 		{
-			var bytes = file.ReadAllBytes(MaxHexBytes);
-			this.Reset(PreviewKind.Hex, file.Size > MaxHexBytes ? $"Showing the first {ItemViewModel.FormatSize(MaxHexBytes)}" : "Raw bytes");
+			var bytes = await BackgroundWork.Shared.Run(() => file.ReadAllBytes(MaxHexBytes), token);
+			if (token.IsCancellationRequested || this._node != file) return;
+
+			this.Reset(PreviewKind.Hex, file.Size > MaxHexBytes ? $"Raw bytes: showing the first {ItemViewModel.FormatSize(MaxHexBytes)}" : "Raw bytes");
 			this.Hex = new HexLines(bytes);
+			this.IsForcedHex = true;
+		}
+		catch (OperationCanceledException)
+		{
 		}
 		catch (Exception ex) when (ex is IOException or InvalidDataException)
 		{
 			this.Message = $"Could not read the file: {ex.Message}";
 		}
 	}
+
+	/// <summary>
+	/// The bytes are shown because they were asked for (View > Show as Hex), not because the file
+	/// has no other preview: offer the way back
+	/// </summary>
+	[ObservableProperty] private Boolean _isForcedHex;
+
+	/// <summary>
+	/// The preview again, after Show as Hex
+	/// </summary>
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private Task ShowPreviewAgain() => this._node is { } node ? this.ShowAsync(node) : Task.CompletedTask;
+
+	/// <summary>
+	/// Hex, or back to the preview (View > Show as Hex)
+	/// </summary>
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private Task ToggleHex() => this.IsForcedHex ? this.ShowPreviewAgain() : this.ShowAsHexAsync();
 
 	[ObservableProperty]
 	[NotifyPropertyChangedFor(nameof(IsModel), nameof(IsLoading), nameof(IsEmpty), nameof(IsError))]
@@ -1334,6 +1361,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	private void Reset(PreviewKind kind, String message = "")
 	{
+		this.IsForcedHex = false;
 		this.StopAnimation();
 		this.Animation = null;
 		this.Banner = null;

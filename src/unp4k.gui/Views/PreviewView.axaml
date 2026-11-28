@@ -250,6 +250,7 @@
           <StackPanel Orientation="Horizontal" Spacing="8">
             <TextBlock Text="Go to offset" VerticalAlignment="Center" FontSize="12" />
             <TextBox Name="HexOffsetBox" Width="120" FontFamily="{StaticResource MonoFont}" FontSize="12" PlaceholderText="0x1A0" AutomationProperties.Name="Go to offset" />
+            <Button Content="Back to preview" Command="{Binding ShowPreviewAgainCommand}" IsVisible="{Binding IsForcedHex}" FontSize="12" />
             <Button Content="Copy selected lines" Name="CopyHexButton" FontSize="12" ToolTip.Tip="Copies the selected lines (or all, up to 64 KB of data, if none are selected)" />
           </StackPanel>
         </Border>

@@ -62,6 +62,7 @@
             </NativeMenu>
           </NativeMenuItem>
           <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Show as Hex" ToggleType="CheckBox" IsChecked="{Binding Preview.IsForcedHex}" Command="{Binding Preview.ToggleHexCommand}" IsEnabled="{Binding HasRoot}" />
           <NativeMenuItem Header="Word Wrap" ToggleType="CheckBox" IsChecked="{Binding Preview.WordWrap}" Command="{Binding Preview.ToggleWordWrapCommand}" />
           <NativeMenuItem Header="Play Sounds Automatically" ToggleType="CheckBox" IsChecked="{Binding Preview.AutoPlayAudio}" Command="{Binding Preview.ToggleAutoPlayAudioCommand}" />
           <NativeMenuItemSeparator />

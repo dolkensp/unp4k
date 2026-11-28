@@ -246,6 +246,51 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void BackReturnsToSearchResultsAndSelection()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			viewModel.SearchText = "gladius";
+			WaitFor(() => viewModel.IsSearchMode && !viewModel.IsSearching && viewModel.Items.Count > 0, "search results");
+
+			// Open a result: its folder, with it selected
+			var result = viewModel.Items.First(i => i.Name == "gladius.cgf");
+			Await(viewModel.OpenItemAsync(result));
+			WaitFor(() => !viewModel.IsSearchMode && viewModel.SelectedItem?.Name == "gladius.cgf", "the result in its folder");
+
+			// Go somewhere else, then back twice: the folder with the file selected, then the search
+			viewModel.UpCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "Objects", "the parent folder");
+			viewModel.BackCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "Ships" && viewModel.SelectedItem?.Name == "gladius.cgf", "the folder with the file selected");
+			viewModel.BackCommand.Execute(null);
+			WaitFor(() => viewModel.IsSearchMode && viewModel.SearchText == "gladius" && viewModel.Items.Count > 0, "the search again");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
+	public void TypingANameSelectsIt()
+	{
+		var typeAhead = new TypeAhead();
+		var names = new[] { "alpha", "beta", "bravo", "charlie" };
+		Assert.Equal(1, typeAhead.Find("b", names, -1));
+		Assert.Equal(2, typeAhead.Find("r", names, 1)); // "br"
+		Assert.Equal(-1, new TypeAhead().Find("z", names, 0));
+
+		// The same letter again steps through the names starting with it
+		var stepping = new TypeAhead();
+		Assert.Equal(1, stepping.Find("b", names, 0));
+		Assert.Equal(2, stepping.Find("b", names, 1));
+	}
+
+	[AvaloniaFact]
 	public void SearchQueryParsing()
 	{
 		var query = SearchQuery.Parse("ship  ext:dds,png gladius");

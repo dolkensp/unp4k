@@ -42,6 +42,7 @@ public sealed class AppSettings
 	public Double? ExplorerProportion { get; set; }
 	public Double? PreviewProportion { get; set; }
 	public Dictionary<String, Double> ColumnWidths { get; set; } = new();
+	public List<String> HiddenColumns { get; set; } = new();
 
 	[JsonIgnore]
 	public String? Path { get; private set; }

@@ -19,6 +19,60 @@ public sealed partial class ColumnWidths : ObservableObject
 	public AppSettings? Settings { get; set; }
 
 	/// <summary>
+	/// Columns that can be hidden (header right-click); Name and Location always show
+	/// </summary>
+	[ObservableProperty] private Boolean _showSize = true;
+	[ObservableProperty] private Boolean _showPacked = true;
+	[ObservableProperty] private Boolean _showType = true;
+	[ObservableProperty] private Boolean _showModified = true;
+
+	public Boolean IsShown(String column) => column switch
+	{
+		"Size" => this.ShowSize,
+		"Packed" => this.ShowPacked,
+		"Type" => this.ShowType,
+		"Modified" => this.ShowModified,
+		_ => true,
+	};
+
+	public void SetShown(String column, Boolean shown)
+	{
+		switch (column)
+		{
+			case "Size": this.ShowSize = shown; break;
+			case "Packed": this.ShowPacked = shown; break;
+			case "Type": this.ShowType = shown; break;
+			case "Modified": this.ShowModified = shown; break;
+			default: return;
+		}
+
+		if (this.Settings is { } settings)
+		{
+			settings.HiddenColumns.Remove(column);
+			if (!shown) settings.HiddenColumns.Add(column);
+			settings.Save();
+		}
+	}
+
+	/// <summary>
+	/// Every column shown at its first width, the name filling the space again
+	/// </summary>
+	public void Reset()
+	{
+		var fresh = new ColumnWidths();
+		foreach (var column in new[] { "Location", "Size", "Packed", "Type", "Modified" }) this.Set(column, fresh.Get(column));
+		this.ShowSize = this.ShowPacked = this.ShowType = this.ShowModified = true;
+		this.NameIsAuto = true;
+
+		if (this.Settings is { } settings)
+		{
+			settings.ColumnWidths.Clear();
+			settings.HiddenColumns.Clear();
+			settings.Save();
+		}
+	}
+
+	/// <summary>
 	/// The name column fills the space the others leave, until it is resized by hand
 	/// </summary>
 	public Boolean NameIsAuto { get; private set; } = true;
@@ -30,7 +84,8 @@ public sealed partial class ColumnWidths : ObservableObject
 	{
 		if (!this.NameIsAuto || listWidth <= 0) return;
 
-		var others = this.Size + this.Type + (searchMode ? this.Location : this.Packed + this.Modified) + 5 * 7 + 84;
+		var others = (this.ShowSize ? this.Size : 0) + (this.ShowType ? this.Type : 0)
+			+ (searchMode ? this.Location : (this.ShowPacked ? this.Packed : 0) + (this.ShowModified ? this.Modified : 0)) + 5 * 7 + 84;
 		this.Name = Math.Max(220, listWidth - others);
 	}
 
@@ -39,6 +94,7 @@ public sealed partial class ColumnWidths : ObservableObject
 		this.Settings = null;
 		foreach (var (column, width) in settings.ColumnWidths) this.Set(column, width);
 		this.NameIsAuto = !settings.ColumnWidths.ContainsKey("Name");
+		foreach (var column in settings.HiddenColumns) this.SetShown(column, false);
 		this.Settings = settings;
 	}
 

@@ -88,6 +88,23 @@ public partial class FilesView : UserControl
 			}
 		};
 
+		// Typing a name selects it
+		var typeAhead = new TypeAhead();
+		this.FileList.TextInput += (_, e) =>
+		{
+			if (this._viewModel == null || String.IsNullOrWhiteSpace(e.Text) || e.Text.Any(Char.IsControl)) return;
+
+			var items = this._viewModel.Items;
+			var current = this._viewModel.SelectedItem is { } selected ? items.ToList().IndexOf(selected) : -1;
+			var index = typeAhead.Find(e.Text, items.Select(i => i.Name).ToList(), current);
+			if (index < 0) return;
+
+			e.Handled = true;
+			this._viewModel.SelectedItem = items[index];
+			this.FileList.SelectedItems?.Clear();
+			this.FileList.SelectedItem = items[index];
+		};
+
 		this.FilterBox.AddHandler(KeyDownEvent, (_, e) =>
 		{
 			if (this._viewModel == null) return;
@@ -128,6 +145,27 @@ public partial class FilesView : UserControl
 			}
 
 			window.ContextMenuFor(selected, this.FileList).Open(this.FileList);
+			e.Handled = true;
+		};
+
+		// Header right-click: show or hide columns, or put them back as they were
+		this.HeaderRow.ContextRequested += (_, e) =>
+		{
+			if (this._viewModel is not { } vm) return;
+
+			var menu = new ContextMenu();
+			foreach (var column in new[] { "Size", "Packed", "Type", "Modified" })
+			{
+				var item = new MenuItem { Header = column, ToggleType = MenuItemToggleType.CheckBox, IsChecked = vm.Columns.IsShown(column) };
+				item.Click += (_, _) => { vm.Columns.SetShown(column, !vm.Columns.IsShown(column)); this.FitNameColumn(); };
+				menu.Items.Add(item);
+			}
+
+			menu.Items.Add(new Separator());
+			var reset = new MenuItem { Header = "Reset Columns" };
+			reset.Click += (_, _) => { vm.Columns.Reset(); this.FitNameColumn(); };
+			menu.Items.Add(reset);
+			menu.Open(this.HeaderRow);
 			e.Handled = true;
 		};
 
