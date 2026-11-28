@@ -359,6 +359,41 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void TheLayoutIsRememberedAcrossLaunches()
+	{
+		var settingsPath = Path.Combine(Path.GetTempPath(), $"unp4k-layout-{Guid.NewGuid():N}.json");
+
+		try
+		{
+			// First launch: hide the explorer, widen the preview, close
+			var first = new MainWindowViewModel();
+			first.UseSettings(AppSettings.Load(settingsPath));
+			var window = new MainWindow { DataContext = first, Width = 1400, Height = 820 };
+			window.Show();
+			window.DockFactory!.TogglePane(explorer: true);
+			window.Close();
+			first.Dispose();
+
+			var saved = AppSettings.Load(settingsPath);
+			Assert.False(saved.ShowExplorer);
+
+			// Next launch: still hidden
+			var second = new MainWindowViewModel();
+			second.UseSettings(saved);
+			window = new MainWindow { DataContext = second, Width = 1400, Height = 820 };
+			window.Show();
+			Assert.False(window.DockFactory!.ShowExplorer);
+			Assert.True(window.DockFactory.ShowPreview);
+			window.Close();
+			second.Dispose();
+		}
+		finally
+		{
+			File.Delete(settingsPath);
+		}
+	}
+
+	[AvaloniaFact]
 	public void SearchQueryParsing()
 	{
 		var query = SearchQuery.Parse("ship  ext:dds,png gladius");

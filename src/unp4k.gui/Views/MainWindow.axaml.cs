@@ -88,7 +88,9 @@ public partial class MainWindow : Window
 		this._viewModel.PropertyChanged += this.OnViewModelChanged;
 		this.UpdateRecentMenu();
 		this.ApplyWindowSettings();
-		this.ResetLayout();
+
+		// The remembered layout (pane sizes, hidden panes); View > Reset Layout starts afresh
+		this.BuildLayout(reset: false);
 	}
 
 	private void OnViewModelChanged(Object? sender, PropertyChangedEventArgs e)
@@ -540,7 +542,7 @@ public partial class MainWindow : Window
 	/// </summary>
 	public async Task ExportAsync(Control anchor, IReadOnlyList<ItemViewModel>? items = null)
 	{
-		if (this._viewModel == null) return;
+		if (this._viewModel is not { HasRoot: true }) return;
 
 		items ??= this._viewModel.SelectedItems.Count > 0 ? this._viewModel.SelectedItems
 			: this._viewModel.SelectedItem is { } selected ? new[] { selected } : Array.Empty<ItemViewModel>();

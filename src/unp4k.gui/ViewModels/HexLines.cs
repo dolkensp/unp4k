@@ -23,18 +23,19 @@ public sealed class HexLines : IReadOnlyList<String>, IList, INotifyCollectionCh
 		{
 			var offset = index * BytesPerLine;
 			var length = Math.Min(BytesPerLine, this._data.Length - offset);
-			var line = new Char[8 + 2 + BytesPerLine * 3 + 1 + BytesPerLine];
+			// A 6-digit offset (hex is shown for at most 16 MB), then the bytes, then their characters
+			var line = new Char[6 + 2 + BytesPerLine * 3 + 1 + BytesPerLine];
 			Array.Fill(line, ' ');
 
-			offset.ToString("X8").CopyTo(0, line, 0, 8);
+			offset.ToString("X6").CopyTo(0, line, 0, 6);
 
 			for (var i = 0; i < length; i++)
 			{
 				var b = this._data[offset + i];
-				var column = 10 + i * 3 + (i >= 8 ? 1 : 0);
+				var column = 8 + i * 3 + (i >= 8 ? 1 : 0);
 				line[column] = Hex(b >> 4);
 				line[column + 1] = Hex(b & 0xF);
-				line[10 + BytesPerLine * 3 + 1 + i] = b >= 0x20 && b < 0x7F ? (Char)b : '.';
+				line[8 + BytesPerLine * 3 + 1 + i] = b >= 0x20 && b < 0x7F ? (Char)b : '.';
 			}
 
 			return new String(line);
@@ -66,7 +67,7 @@ public sealed class HexLines : IReadOnlyList<String>, IList, INotifyCollectionCh
 	void ICollection.CopyTo(Array array, Int32 index) { for (var i = 0; i < this.Count; i++) array.SetValue(this[i], index + i); }
 
 	// Lines are strings, so equal lines are indistinguishable; the offset prefix makes each unique
-	private Int32 IndexOf(String line) => Int32.TryParse(line.AsSpan(0, 8), System.Globalization.NumberStyles.HexNumber, null, out var offset) ? offset / BytesPerLine : -1;
+	private Int32 IndexOf(String line) => Int32.TryParse(line.AsSpan(0, 6), System.Globalization.NumberStyles.HexNumber, null, out var offset) ? offset / BytesPerLine : -1;
 
 	// Never changes; present so the list control treats this as a live list rather than copying it
 	public event NotifyCollectionChangedEventHandler? CollectionChanged { add { } remove { } }

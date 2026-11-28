@@ -177,7 +177,8 @@ public partial class FilesView : UserControl
 				this._viewModel.Columns.Resize(column, this._viewModel.Columns.Get(column) + e.Vector.X);
 
 				// Another column changed: the name column (while it fits itself) takes up the difference
-				if (column != "Name") this.FitNameColumn();
+				// (not while the location is dragged: it would give its room straight back)
+				if (column is not ("Name" or "Location")) this.FitNameColumn();
 			};
 			grip.DragCompleted += (_, _) => this._viewModel?.Columns.Save();
 			grip.DoubleTapped += (_, _) => this.FitColumn(grip.Tag as String);

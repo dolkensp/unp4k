@@ -237,7 +237,7 @@
           <Button Grid.Column="3" Content="Export all…" Name="ExportSoundsButton" ToolTip.Tip="Saves every sound in the bank to a folder (Ogg Vorbis, or WAV for PCM)" />
         </Grid>
         <Border BorderBrush="{DynamicResource PaneBorder}" BorderThickness="1" CornerRadius="4" Height="160" ClipToBounds="True">
-          <views:WaveformView Clip="{Binding AudioClip}" Position="{Binding PlayPosition}" Name="Waveform" ToolTip.Tip="Click to play from there" />
+          <views:WaveformView Clip="{Binding AudioClip}" Position="{Binding PlayPosition}" Name="Waveform" ToolTip.Tip="Click to play from there (or, when stopped, to start there); arrow keys move" />
         </Border>
         <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
           <Button Command="{Binding PlayPauseCommand}" IsEnabled="{Binding CanPlay}" Name="PlayButton" MinWidth="96" ToolTip.Tip="Play or pause (Space)">

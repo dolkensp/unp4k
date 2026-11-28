@@ -19,6 +19,12 @@ public sealed partial class ColumnWidths : ObservableObject
 	public AppSettings? Settings { get; set; }
 
 	/// <summary>
+	/// The location column's width as set (by default or by hand); search results show less of it
+	/// when the list is narrow
+	/// </summary>
+	private Double _locationChosen = 260;
+
+	/// <summary>
 	/// Columns that can be hidden (header right-click); Name and Location always show
 	/// </summary>
 	[ObservableProperty] private Boolean _showSize = true;
@@ -90,7 +96,14 @@ public sealed partial class ColumnWidths : ObservableObject
 			+ (this.ShowSize ? this.Size + Grip : 0) + (this.ShowType ? this.Type + Grip : 0)
 			+ (searchMode ? this.Location + Grip : (this.ShowPacked ? this.Packed + Grip : 0) + (this.ShowModified ? this.Modified + Grip : 0))
 			+ 8 + 18;
-		// Search results: the location gives way before the list has to scroll sideways
+		// Search results: the location gives way before the list has to scroll sideways, from its
+		// chosen width each time (so it grows back when there is room)
+		if (searchMode)
+		{
+			others += this._locationChosen - this.Location;
+			this.Location = this._locationChosen;
+		}
+
 		var room = listWidth - others;
 		if (searchMode && room < 200)
 		{
@@ -136,7 +149,7 @@ public sealed partial class ColumnWidths : ObservableObject
 		switch (column)
 		{
 			case "Name": this.Name = width; break;
-			case "Location": this.Location = width; break;
+			case "Location": this.Location = this._locationChosen = width; break;
 			case "Size": this.Size = width; break;
 			case "Packed": this.Packed = width; break;
 			case "Type": this.Type = width; break;

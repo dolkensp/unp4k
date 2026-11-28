@@ -1055,7 +1055,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			this._pendingSelection = null;
 			this.SelectedItem = pending == null ? null : this.Items.FirstOrDefault(i => i.Node == pending);
 			if (this.SelectedItem == null) this.Preview.Clear();
-			this.StatusText = $"{(more ? "First " : String.Empty)}{results.Count:N0} results for \"{text.Trim()}\"{(scope != null ? $" in {scope.Name}" : String.Empty)} in {stopwatch.Elapsed.TotalMilliseconds:0} ms"
+			var rows = this.Items.Count(i => !i.IsNested);
+			this.StatusText = $"{(more ? "First " : String.Empty)}{PreviewViewModel.Count(rows, "result")}{(rows != results.Count ? $" ({results.Count:N0} files with their related files)" : String.Empty)} for \"{text.Trim()}\"{(scope != null ? $" in {scope.Name}" : String.Empty)} in {stopwatch.Elapsed.TotalMilliseconds:0} ms"
 				+ (query.UnknownTypes.Count > 0 ? $" · unknown type {String.Join(", ", query.UnknownTypes)} ignored (known: {String.Join(", ", SearchQuery.Types.Keys)})" : String.Empty);
 		}
 		catch (OperationCanceledException)
@@ -1287,6 +1288,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	{
 		this._busy?.Cancel();
 		var cancellation = this._busy = new CancellationTokenSource();
+		this._shortTaskText = text;
 
 		if (this._export == null)
 		{
@@ -1353,13 +1355,23 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	private void EndBusy(CancellationTokenSource cancellation)
 	{
-		if (this._export == cancellation) this._export = null;
+		if (this._export == cancellation)
+		{
+			this._export = null;
+
+			// A short task still running shows its own text again
+			if (this._busy != null) { this.BusyText = this._shortTaskText; this.BusyIsIndeterminate = true; }
+		}
 		else if (this._busy == cancellation) this._busy = null;
 		else return;
 
 		this.UpdateBusy();
 	}
 
+	/// <summary>
+	/// The current short task's text (shown again when an export over it ends)
+	/// </summary>
+	private String _shortTaskText = String.Empty;
 	private void UpdateBusy()
 	{
 		this.IsBusy = this._busy != null || this._export != null;
