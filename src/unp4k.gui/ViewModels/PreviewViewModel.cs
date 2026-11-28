@@ -133,7 +133,79 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
-	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null);
+	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null);
+
+	private static String Summarise(unp4k.archive.Models.LoadedModel model)
+	{
+		var textured = model.Materials.Count(m => m?.Texture != null);
+		var parts = model.PartCount > 1 ? $"{model.PartCount} parts put together, " : String.Empty;
+		var summary = $"{parts}{model.TriangleCount:N0} triangles, {model.Mesh.Submeshes.Length} submeshes, {model.Materials.Count} materials ({textured} textured). Drag to orbit, right-drag to pan, scroll to zoom, double-click to reset.";
+		return model.Warnings.Count > 0 ? summary + " " + String.Join(" ", model.Warnings) : summary;
+	}
+
+	#region Variants (liveries and paints)
+
+	/// <summary>
+	/// The model's liveries / paints (the default first); empty when the game defines none
+	/// </summary>
+	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(HasVariants))]
+	private IReadOnlyList<unp4k.archive.Models.ModelVariant> _variants = Array.Empty<unp4k.archive.Models.ModelVariant>();
+
+	[ObservableProperty] private unp4k.archive.Models.ModelVariant? _selectedVariant;
+
+	public Boolean HasVariants => this.Variants.Count > 1;
+
+	private VfsFile? _modelFile;
+	private Boolean _settingVariants;
+	private CancellationTokenSource? _variantCancellation;
+
+	/// <summary>
+	/// Looks up the model's variants after it is shown (it reads game database records)
+	/// </summary>
+	private void FindVariants(VfsFile file)
+	{
+		this._variantCancellation?.Cancel();
+		var token = (this._variantCancellation = new CancellationTokenSource()).Token;
+
+		Task.Run(() => unp4k.archive.Models.ModelLoader.FindVariants(file, token), token).ContinueWith(task =>
+		{
+			if (!task.IsCompletedSuccessfully || token.IsCancellationRequested || this._modelFile != file) return;
+
+			this._settingVariants = true;
+			this.Variants = task.Result;
+			this.SelectedVariant = task.Result.FirstOrDefault();
+			this._settingVariants = false;
+		}, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	partial void OnSelectedVariantChanged(unp4k.archive.Models.ModelVariant? value)
+	{
+		if (this._settingVariants || this._modelFile is not { } file || this.Kind != PreviewKind.Model) return;
+
+		// Reload with the chosen palette / material; the default is loaded without a variant
+		var variant = value == this.Variants.FirstOrDefault() ? null : value;
+		this._variantCancellation?.Cancel();
+		var token = (this._variantCancellation = new CancellationTokenSource()).Token;
+		this.Message = $"Loading {value?.Name}…";
+
+		Task.Run(() => unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token, variant: variant), token).ContinueWith(task =>
+		{
+			if (token.IsCancellationRequested || this._modelFile != file) return;
+
+			if (task.IsCompletedSuccessfully)
+			{
+				this.Model = task.Result;
+				this.Message = Summarise(task.Result);
+			}
+			else
+			{
+				this.Message = task.Exception?.GetBaseException().Message ?? "Could not load that paint";
+			}
+		}, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	#endregion
 
 	/// <summary>
 	/// Size of each material ball, in pixels
@@ -163,11 +235,9 @@ public sealed partial class PreviewViewModel : ObservableObject
 						return new Result(PreviewKind.Image, Image: DdsDecoder.Decode(file));
 
 					case ContentKind.Model:
+					case ContentKind.Xml or ContentKind.CryXml when file.Extension.Equals(".cdf", StringComparison.OrdinalIgnoreCase):
 						var model = unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token);
-						var textured = model.Materials.Count(m => m?.Texture != null);
-						var summary = $"{model.TriangleCount:N0} triangles, {model.Mesh.Submeshes.Length} parts, {model.Materials.Count} materials ({textured} textured). Drag to orbit, right-drag to pan, scroll to zoom, double-click to reset.";
-						if (model.Warnings.Count > 0) summary += " " + String.Join(" ", model.Warnings);
-						return new Result(PreviewKind.Model, summary, Model: model);
+						return new Result(PreviewKind.Model, Summarise(model), Model: model, File: file);
 
 					case ContentKind.Xml or ContentKind.CryXml when file.Extension.Equals(".mtl", StringComparison.OrdinalIgnoreCase):
 						return LoadMaterials(file, token);
@@ -233,6 +303,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 			case PreviewKind.Model:
 				this.Model = result.Model;
+				this._modelFile = result.File;
+				if (result.File != null) this.FindVariants(result.File);
 				break;
 
 			case PreviewKind.Material:
@@ -250,6 +322,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.Text = null;
 		this.Hex = null;
 		this.Model = null;
+		this._modelFile = null;
+		this._variantCancellation?.Cancel();
+		this._settingVariants = true;
+		this.Variants = Array.Empty<unp4k.archive.Models.ModelVariant>();
+		this.SelectedVariant = null;
+		this._settingVariants = false;
 
 		if (this.Materials != null)
 		{

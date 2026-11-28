@@ -116,6 +116,21 @@ namespace unp4k.archive.Models
 		public String? MaterialFile { get; init; }
 
 		/// <summary>
+		/// The file this was loaded from (a model, or a .cdf for a character)
+		/// </summary>
+		public String? Source { get; init; }
+
+		/// <summary>
+		/// The livery or paint it was loaded with (null for the default)
+		/// </summary>
+		public ModelVariant? Variant { get; init; }
+
+		/// <summary>
+		/// How many parts were put together (a character's attachments); 1 for a single model
+		/// </summary>
+		public Int32 PartCount { get; init; } = 1;
+
+		/// <summary>
 		/// The default paint scheme found for the model, if any
 		/// </summary>
 		public ModelPalette? Palette { get; init; }
@@ -141,16 +156,57 @@ namespace unp4k.archive.Models
 		public ModelMaterial? MaterialFor(in IvoSubmesh submesh) => submesh.MaterialIndex >= 0 && submesh.MaterialIndex < this.Materials.Count ? this.Materials[submesh.MaterialIndex] : null;
 	}
 
-	public static class ModelLoader
+	public static partial class ModelLoader
 	{
 		/// <summary>
 		/// Loads a .cgf/.cga/.skin/.chr with its mesh companion, materials and diffuse textures
 		/// (decoded at up to <paramref name="maxTextureSize"/>)
 		/// </summary>
 		/// <param name="usePalette">Look up the model's default paint scheme in the archive's .dcb (mounting it if needed)</param>
-		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default, Boolean usePalette = true)
+		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default, Boolean usePalette = true, ModelVariant? variant = null)
 		{
+			// A character definition: its skeleton's parts put together
+			if (modelFile.Name.EndsWith(".cdf", StringComparison.OrdinalIgnoreCase)) return LoadCharacter(modelFile, maxTextureSize, cancellationToken, usePalette, variant);
+
 			var warnings = new List<String>();
+			var root = TopRoot(modelFile);
+			var dataForge = usePalette || variant != null ? OpenDataForge(root, warnings, cancellationToken) : null;
+			var palette = PaletteFor(dataForge, modelFile, variant, warnings);
+			var materialOverride = variant?.Material is { } material ? ResolveData(root, Path.ChangeExtension(material, ".mtl")) : null;
+
+			Part part;
+
+			try
+			{
+				part = LoadPart(root, modelFile, palette, materialOverride, warnings, cancellationToken);
+			}
+			catch (InvalidDataException) when (modelFile.Name.EndsWith(".chr", StringComparison.OrdinalIgnoreCase) && CharacterFor(modelFile) is { } cdf)
+			{
+				// A skeleton has no mesh of its own: show the character it belongs to
+				return LoadCharacter(cdf, maxTextureSize, cancellationToken, usePalette, variant);
+			}
+
+			LoadTextures(part.Materials, root, maxTextureSize, warnings, cancellationToken);
+
+			var (min, max, radius) = VisibleBounds(part.Mesh, part.Materials);
+			return new LoadedModel
+			{
+				Mesh = part.Mesh, Materials = part.Materials, MaterialFile = part.MaterialFile?.FullPath, Palette = palette, Warnings = warnings,
+				VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = modelFile.FullPath, Variant = variant,
+			};
+		}
+
+		/// <summary>
+		/// A model's mesh and materials (textures not yet loaded)
+		/// </summary>
+		private sealed record Part(IvoModel Mesh, List<ModelMaterial?> Materials, VfsFile? MaterialFile);
+
+		/// <summary>
+		/// Reads a model and finds its materials: <paramref name="materialOverride"/> if given, else the
+		/// model's own .mtl, else the one a .cdf gives it, else a .mtl of that name nearby
+		/// </summary>
+		private static Part LoadPart(VfsFolder root, VfsFile modelFile, ModelPalette? palette, VfsFile? materialOverride, List<String> warnings, CancellationToken cancellationToken)
+		{
 			var meshFile = modelFile.Parent?.FindFile(IvoModel.MeshFileName(modelFile.Name));
 
 			var modelBytes = modelFile.ReadAllBytes();
@@ -159,16 +215,11 @@ namespace unp4k.archive.Models
 
 			cancellationToken.ThrowIfCancellationRequested();
 
-			var root = TopRoot(modelFile);
-			var palette = usePalette ? FindPalette(root, modelFile, warnings, cancellationToken) : null;
-			IReadOnlyList<ModelMaterial?> materials = Array.Empty<ModelMaterial?>();
-			String? materialFile = null;
-
 			// Paths are relative to Data; a bare name is next to the model. Skins and characters often
 			// name a material that is not a file: the .cdf that attaches them says which .mtl to use.
-			VfsFile? mtl = null;
+			var mtl = materialOverride;
 
-			if (!String.IsNullOrEmpty(mesh.MaterialPath))
+			if (mtl == null && !String.IsNullOrEmpty(mesh.MaterialPath))
 			{
 				var mtlName = Path.ChangeExtension(mesh.MaterialPath, ".mtl");
 				mtl = ResolveData(root, mtlName) ?? modelFile.Parent?.FindFile(Path.GetFileName(mtlName));
@@ -183,17 +234,10 @@ namespace unp4k.archive.Models
 			if (mtl == null)
 			{
 				if (!String.IsNullOrEmpty(mesh.MaterialPath)) warnings.Add($"Material not found: {mesh.MaterialPath}");
-			}
-			else
-			{
-				materialFile = mtl.FullPath;
-				materials = ReadMaterials(mtl, root, palette, warnings);
+				return new Part(mesh, new List<ModelMaterial?>(), null);
 			}
 
-			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
-
-			var (min, max, radius) = VisibleBounds(mesh, materials);
-			return new LoadedModel { Mesh = mesh, Materials = materials, MaterialFile = materialFile, Palette = palette, Warnings = warnings, VisibleMin = min, VisibleMax = max, VisibleRadius = radius };
+			return new Part(mesh, ReadMaterials(mtl, root, palette, warnings), mtl);
 		}
 
 		/// <summary>
@@ -205,7 +249,7 @@ namespace unp4k.archive.Models
 		{
 			var warnings = new List<String>();
 			var root = TopRoot(mtl);
-			var palette = usePalette ? FindPalette(root, mtl, warnings, cancellationToken) : null;
+			var palette = usePalette ? PaletteFor(OpenDataForge(root, warnings, cancellationToken), mtl, null, warnings) : null;
 			var materials = ReadMaterials(mtl, root, palette, warnings);
 
 			cancellationToken.ThrowIfCancellationRequested();
@@ -392,51 +436,78 @@ namespace unp4k.archive.Models
 		/// first <c>&lt;Geometry path&gt;</c> for this model is followed by its <c>&lt;Palette RootRecord&gt;</c></item>
 		/// </list>
 		/// </summary>
-		private static ModelPalette? FindPalette(VfsFolder root, VfsFile modelFile, List<String> warnings, CancellationToken cancellationToken)
+		/// <summary>
+		/// The archive's DataForge (its .dcb, opened once and then shared), or null if it has none
+		/// </summary>
+		private static DataForge? OpenDataForge(VfsFolder root, List<String> warnings, CancellationToken cancellationToken)
 		{
 			try
 			{
 				var dcb = (root.ResolveAsync("Data", cancellationToken).GetAwaiter().GetResult() as VfsFolder)?.Containers
 					.FirstOrDefault(f => f.Name.EndsWith(".dcb", StringComparison.OrdinalIgnoreCase));
-				if (dcb == null) return null;
 
-				if (dcb.MountAsync(cancellationToken).GetAwaiter().GetResult() is not DataForgeFolder { DataForge: var dataForge }) return null;
+				return dcb?.MountAsync(cancellationToken).GetAwaiter().GetResult() is DataForgeFolder { DataForge: var dataForge } ? dataForge : null;
+			}
+			catch (Exception ex) when (ex is IOException or InvalidDataException)
+			{
+				warnings.Add($"Game database not opened: {ex.Message}");
+				return null;
+			}
+		}
 
-				XmlElement? record = null;
-				String? path = null;
+		/// <summary>
+		/// The variant's palette, else the model's default one
+		/// </summary>
+		private static ModelPalette? PaletteFor(DataForge? dataForge, VfsFile modelFile, ModelVariant? variant, List<String> warnings)
+		{
+			if (dataForge == null) return null;
 
-				// The model's name, then without trailing parts ("anvl_carrack_ext" -> "anvl_carrack"),
-				// so pieces of a ship (cockpit, exterior .mtl) find the ship's palette
-				foreach (var name in NameCandidates(Path.GetFileNameWithoutExtension(modelFile.Name)))
-				{
-					path = FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/tintpalettes/", "/" + name + "_default.xml");
-
-					if (path != null)
-					{
-						record = dataForge.ReadRecordByPathAsXml(path);
-						break;
-					}
-
-					if (FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/entities/", "/" + name + ".xml") is { } entityPath
-						&& dataForge.ReadRecordByPathAsXml(entityPath) is { } entity
-						&& PaletteReference(entity, modelFile) is { } reference)
-					{
-						record = dataForge.ReadRecordByReferenceAsXml(new XmlDocument(), reference);
-						path = record?.GetAttribute("__path") is { Length: > 0 } recordPath ? recordPath : entityPath;
-						break;
-					}
-				}
-
-				if (record?.SelectSingleNode("root") is not XmlElement tree) return null;
-
-				Vector3 Entry(String entry) => ByteColor(tree.SelectSingleNode(entry + "/tintColor") as XmlElement) ?? Vector3.One;
-				return new ModelPalette(path!, Entry("entryA"), Entry("entryB"), Entry("entryC"), ByteColor(tree.SelectSingleNode("glassColor") as XmlElement));
+			try
+			{
+				if (variant?.Palette is { } reference) return ReadPalette(dataForge, reference);
+				return FindPalette(dataForge, modelFile);
 			}
 			catch (Exception ex) when (ex is IOException or InvalidDataException or XmlException)
 			{
 				warnings.Add($"Paint scheme not loaded: {ex.Message}");
 				return null;
 			}
+		}
+
+		private static ModelPalette? FindPalette(DataForge dataForge, VfsFile modelFile)
+		{
+			// The model's name, then without trailing parts ("anvl_carrack_ext" -> "anvl_carrack"),
+			// so pieces of a ship (cockpit, exterior .mtl) find the ship's palette
+			foreach (var name in NameCandidates(Path.GetFileNameWithoutExtension(modelFile.Name)))
+			{
+				if (FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/tintpalettes/", "/" + name + "_default.xml") is { } path)
+				{
+					return ToPalette(dataForge.ReadRecordByPathAsXml(path), path);
+				}
+
+				if (FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/entities/", "/" + name + ".xml") is { } entityPath
+					&& dataForge.ReadRecordByPathAsXml(entityPath) is { } entity
+					&& PaletteReference(entity, modelFile) is { } reference)
+				{
+					return ReadPalette(dataForge, reference);
+				}
+			}
+
+			return null;
+		}
+
+		internal static ModelPalette? ReadPalette(DataForge dataForge, Guid reference)
+		{
+			var record = dataForge.ReadRecordByReferenceAsXml(new XmlDocument(), reference);
+			return ToPalette(record, record?.GetAttribute("__path") ?? reference.ToString());
+		}
+
+		private static ModelPalette? ToPalette(XmlElement? record, String path)
+		{
+			if (record?.SelectSingleNode("root") is not XmlElement tree) return null;
+
+			Vector3 Entry(String entry) => ByteColor(tree.SelectSingleNode(entry + "/tintColor") as XmlElement) ?? Vector3.One;
+			return new ModelPalette(path, Entry("entryA"), Entry("entryB"), Entry("entryC"), ByteColor(tree.SelectSingleNode("glassColor") as XmlElement));
 		}
 
 		/// <summary>

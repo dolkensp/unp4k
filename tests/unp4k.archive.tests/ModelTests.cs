@@ -66,6 +66,91 @@ public sealed class ModelTests : IDisposable
 	}
 
 	[Fact]
+	public void ReadsASkeleton()
+	{
+		var skeleton = IvoSkeleton.Read(IvoBuilder.SkeletonFile(("root", -1, Vector3.Zero), ("muzzle", 0, new Vector3(0, 5, 0))))!;
+
+		Assert.Equal(new[] { "root", "muzzle" }, skeleton.Bones.Select(b => b.Name));
+		Assert.Equal(0, skeleton.Find("MUZZLE")!.Value.Parent);
+		Assert.Equal(new Vector3(0, 5, 0), skeleton.Find("muzzle")!.Value.World.Translation);
+		Assert.Null(skeleton.Find("missing"));
+	}
+
+	[Fact]
+	public void PutsACharacterTogetherFromItsDefinition()
+	{
+		var path = Path.Combine(this._directory, "Character.p4k");
+		IvoBuilder.CharacterArchive().Write(path);
+		var root = P4kFolder.OpenFile(path);
+
+		try
+		{
+			var model = ModelLoader.Load((VfsFile)root.ResolveAsync("Data/Objects/test/gun.cdf").Result!);
+
+			// The skin (its material from the .cdf, though the skin names one that is not a file)
+			// and the cube on the muzzle bone, 1 m along X: x from -1 to 2, y from -1 to 6
+			Assert.Equal(2, model.PartCount);
+			Assert.Equal(24, model.TriangleCount);
+			Assert.Empty(model.Warnings);
+			Assert.Equal(new Vector3(-1, -1, -1), model.VisibleMin, new Vector3Comparer(1e-3f));
+			Assert.Equal(new Vector3(2, 6, 1), model.VisibleMax, new Vector3Comparer(1e-3f));
+			Assert.All(model.Mesh.Submeshes, s => Assert.Equal("painted", model.MaterialFor(s)!.Name));
+
+			// The skeleton alone shows the character it belongs to
+			var fromSkeleton = ModelLoader.Load((VfsFile)root.ResolveAsync("Data/Objects/test/rig.chr").Result!);
+			Assert.Equal(2, fromSkeleton.PartCount);
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
+
+	private sealed class Vector3Comparer(Single tolerance) : IEqualityComparer<Vector3>
+	{
+		public Boolean Equals(Vector3 a, Vector3 b) => Vector3.Distance(a, b) <= tolerance;
+		public Int32 GetHashCode(Vector3 v) => 0;
+	}
+
+	/// <summary>
+	/// Liveries and paints from the real game database (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[Fact]
+	public void FindsLiveriesAndPaintsInTheGame()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var root = P4kFolder.OpenFile(path);
+
+		try
+		{
+			var arrow = (VfsFile)root.ResolveAsync("Data/Objects/Spaceships/Ships/ANVL/Arrow/ANVL_Arrow.cga").Result!;
+			var liveries = ModelLoader.FindVariants(arrow);
+			Assert.StartsWith("Default · anvl_arrow_default", liveries[0].Name);
+			Assert.Contains(liveries, v => v.Name == "anvl_arrow_fleet_black" && v.Palette != null);
+			Assert.Contains(liveries, v => v.Material?.EndsWith("anvl_arrow_beige_grey_red_headhunters.mtl", StringComparison.OrdinalIgnoreCase) == true);
+
+			var cdf = (VfsFile)root.ResolveAsync("Data/Objects/fps_weapons/weapons_v7/apar/HMG/vendetta/apar_hmg_ballistic_01.cdf").Result!;
+			var gun = ModelLoader.Load(cdf);
+			Assert.Equal(3, gun.PartCount); // the gun and two bullets on their bones
+
+			var collector = ModelLoader.FindVariants(cdf).Single(v => v.Material?.Contains("collector", StringComparison.OrdinalIgnoreCase) == true);
+			Assert.Equal(new[] { "body", "parts" }, collector.MaterialAttachments);
+			var painted = ModelLoader.Load(cdf, variant: collector);
+			Assert.EndsWith("apar_weapon_ice_blue_black.xml", painted.Palette!.RecordPath);
+			Assert.Same(collector, painted.Variant);
+
+			// The collector material replaces the gun's own: its materials differ from the default's
+			Assert.NotEqual(gun.Materials.Select(m => m?.TexturePath), painted.Materials.Select(m => m?.TexturePath));
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
+
+	[Fact]
 	public void LoadsMaterialsAndRendersTheTexture()
 	{
 		var path = Path.Combine(this._directory, "Data.p4k");

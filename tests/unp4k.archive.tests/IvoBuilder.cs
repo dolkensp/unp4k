@@ -39,6 +39,53 @@ public static class IvoBuilder
 		return (positions.ToArray(), uvs.ToArray(), indices.ToArray());
 	}
 
+	/// <summary>
+	/// A skeleton (.chr): bones by name, parent index and model-space position (no rotation)
+	/// </summary>
+	public static Byte[] SkeletonFile(params (String Name, Int32 Parent, Vector3 Position)[] bones)
+	{
+		using var chunk = new MemoryStream();
+		var w = new BinaryWriter(chunk);
+		w.Write(bones.Length);
+
+		foreach (var (name, parent, position) in bones)
+		{
+			var local = parent >= 0 ? position - bones[parent].Position : position;
+			w.Write(name.GetHashCode()); w.Write(name.GetHashCode()); w.Write(parent);
+			w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f); w.Write(local.X); w.Write(local.Y); w.Write(local.Z);
+			w.Write(0f); w.Write(0f); w.Write(0f); w.Write(1f); w.Write(position.X); w.Write(position.Y); w.Write(position.Z);
+		}
+
+		foreach (var (name, _, _) in bones) { w.Write(Encoding.UTF8.GetBytes(name)); w.Write((Byte)0); }
+
+		return File(new[] { (0xC2011111u, chunk.ToArray()) });
+	}
+
+	/// <summary>
+	/// A character: a skeleton with a "muzzle" bone at (0, 5, 0), a cube skin, and a cube attached
+	/// to the muzzle 1 m along X, put together by a .cdf (Data/Objects/test/gun.cdf)
+	/// </summary>
+	public static P4kBuilder CharacterArchive()
+	{
+		var (positions, uvs, indices) = Cube(2);
+
+		var cdf = """
+			<CharacterDefinition>
+			  <Model File="objects/test/rig.chr" />
+			  <AttachmentList>
+			    <Attachment Type="CA_SKIN" AName="body" Binding="objects/test/body.skin" Material="objects/test/cube.mtl" />
+			    <Attachment Type="CA_BONE" AName="tip" Binding="objects/test/cube.cgf" BoneName="muzzle" RelRotation="1,0,0,0" RelPosition="1,0,0" />
+			  </AttachmentList>
+			</CharacterDefinition>
+			""";
+
+		return CubeArchive()
+			.Add("Data/Objects/test/rig.chr", SkeletonFile(("root", -1, Vector3.Zero), ("muzzle", 0, new Vector3(0, 5, 0))))
+			.Add("Data/Objects/test/body.skin", ModelFile("not_a_file_material"))
+			.Add("Data/Objects/test/body.skinm", MeshFile(positions, uvs, indices, materialIndex: 1))
+			.Add("Data/Objects/test/gun.cdf", cdf);
+	}
+
 	public static Byte[] ModelFile(String materialPath) => File(new[] { (0x83353333u, Encoding.UTF8.GetBytes(materialPath + "\0\0\0\0")) });
 
 	/// <summary>

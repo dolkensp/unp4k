@@ -136,3 +136,45 @@ the entity record named after the model. It repeats both with trailing `_part`s 
 (`anvl_carrack_ext` → `anvl_carrack`), so ship pieces and exterior `.mtl` files find the ship's
 palette. Both are lookups by name, so no scan of every record is
 needed.
+
+## Skeletons (`.chr`)
+
+Chunk `0xC2011111` holds the bones: a count, then 68 bytes per bone, then the bone names
+(NUL-separated).
+
+| Offset | Size | Field |
+|---|---|---|
+| 0 | 4 | id |
+| 4 | 4 | id (often the same) |
+| 8 | 4 | parent index (-1 for the root) |
+| 12 | 16 | rotation relative to the parent (quaternion x, y, z, w) |
+| 28 | 12 | position relative to the parent |
+| 40 | 16 | rotation in the model |
+| 56 | 12 | position in the model |
+
+Composing the relative transforms down the tree gives the model-space ones (to 1e-7), so the
+latter are used directly. Many `.chr` files are only a skeleton with no mesh.
+
+## Characters (`.cdf`)
+
+A character definition puts a model together: `<Model File="….chr">` (the skeleton) and
+`<AttachmentList>`:
+
+- `CA_SKIN`: a `.skin` bound to the skeleton, already in place (bind pose), with its `Material`.
+- `CA_BONE`: a model placed on `BoneName` at `RelPosition` (x,y,z) and `RelRotation` (w,x,y,z),
+  relative to the bone.
+
+The preview shows a `.cdf`, or a skeleton-only `.chr` that one uses, as all its skin and bone
+attachments put together. Other attachment kinds (proxies, faces) are not shown.
+
+## Liveries and paints
+
+Entity records (`libs/foundry/records/entities/…`) list variants of an item. Each
+`<Geometry path>` (a model, or the `.cdf` that attaches it) is followed by an optional
+`<Material path>` (a `.mtl` used instead of the model's) and a `<Palette RootRecord>`. A slot's
+`MaterialAttachments="body,parts"` says which `.cdf` attachments the material is for. Without
+it, the skins get it. Ships list their liveries this way. Weapons list their paints and
+cosmetic editions (store, collector) the same way. The preview finds records by name (the
+model's or its `.cdf`'s, then shorter) and checks their geometry. It also offers the other
+palettes in the default palette's folder.
+

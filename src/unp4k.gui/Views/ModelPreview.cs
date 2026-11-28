@@ -151,7 +151,8 @@ public sealed class ModelPreview : Border
 
 		if (change.Property == ModelProperty)
 		{
-			this.ResetCamera();
+			// A new paint for the same model keeps the view
+			if ((change.OldValue as LoadedModel)?.Source is not { } before || before != (change.NewValue as LoadedModel)?.Source) this.ResetCamera();
 
 			switch (this.Child)
 			{

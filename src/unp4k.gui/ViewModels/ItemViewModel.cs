@@ -194,7 +194,7 @@ public static class Icons
 		{
 			".dds" or ".a" or ".png" or ".jpg" or ".tif" or ".tga" => file.Name.Contains(".dds", StringComparison.OrdinalIgnoreCase) && !ContentInspector.IsSplitDdsPart(file.Name) ? "Icon.Image" : "Icon.File",
 			".xml" or ".mtl" or ".json" or ".lua" or ".cfg" or ".ini" or ".txt" or ".chrparams" or ".cdf" or ".adb" or ".entxml" => "Icon.Code",
-			".cgf" or ".cga" or ".skin" or ".chr" => "Icon.Model",
+			".cgf" or ".cga" or ".skin" or ".chr" or ".cdf" => "Icon.Model",
 			_ => "Icon.File",
 		};
 	}

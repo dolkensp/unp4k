@@ -501,6 +501,39 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	/// <summary>
+	/// The Paint picker lists a ship's liveries and reloads the model with one (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[AvaloniaFact]
+	public void PicksALiveryForAShip()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.AddressText = "Data/Objects/Spaceships/Ships/ANVL/Arrow/ANVL_Arrow.cga";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Model, "the model preview", timeoutMs: 60000);
+			WaitFor(() => viewModel.Preview.HasVariants, "the liveries", timeoutMs: 60000);
+
+			Assert.True(window.FindControl<ComboBox>("VariantPicker")!.IsEffectivelyVisible);
+			var black = viewModel.Preview.Variants.Single(v => v.Name == "anvl_arrow_fleet_black");
+			viewModel.Preview.SelectedVariant = black;
+			WaitFor(() => viewModel.Preview.Model?.Variant == black, "the livery to load", timeoutMs: 60000);
+
+			Assert.EndsWith("anvl_arrow_fleet_black.xml", viewModel.Preview.Model!.Palette!.RecordPath);
+			Screenshot(window, "12-livery");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	/// <summary>
 	/// Times the UI against a large archive given in UNP4K_LARGE_ARCHIVE (skipped otherwise)
 	/// </summary>
 	[AvaloniaFact]

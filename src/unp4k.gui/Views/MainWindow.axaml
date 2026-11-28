@@ -111,13 +111,6 @@
           </NativeMenuItem>
         </NativeMenu>
       </NativeMenuItem>
-      <NativeMenuItem Header="Go">
-        <NativeMenu>
-          <NativeMenuItem Header="Back" Command="{Binding BackCommand}" />
-          <NativeMenuItem Header="Forward" Command="{Binding ForwardCommand}" />
-          <NativeMenuItem Header="Up" Command="{Binding UpCommand}" />
-        </NativeMenu>
-      </NativeMenuItem>
     </NativeMenu>
   </NativeMenu.Menu>
 
@@ -232,7 +225,8 @@
             <ListBox.ItemTemplate>
               <DataTemplate DataType="vm:ItemViewModel">
                 <Grid ColumnDefinitions="*,Auto,80,Auto,125,Auto" Height="26" Background="Transparent">
-                  <StackPanel Grid.Column="0" Orientation="Horizontal" Spacing="4" Margin="{Binding NameIndent}" VerticalAlignment="Center">
+                  <!-- A grid, not a horizontal StackPanel, so a long name is trimmed instead of running into the Size column -->
+                  <Grid Grid.Column="0" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="4" Margin="{Binding NameIndent}" VerticalAlignment="Center">
                     <!-- Expander for nested companion files (.cgfm, .dds.N, ...) -->
                     <Panel Width="18">
                       <ToggleButton Classes="expander" IsChecked="{Binding IsExpanded}" IsVisible="{Binding HasCompanions}" Focusable="False"
@@ -240,9 +234,9 @@
                         <PathIcon Data="{StaticResource Icon.Chevron}" />
                       </ToggleButton>
                     </Panel>
-                    <PathIcon Data="{Binding Icon}" Foreground="{Binding IconBrush}" Width="15" Height="15" Margin="0,0,4,0" />
-                    <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                  </StackPanel>
+                    <PathIcon Grid.Column="1" Data="{Binding Icon}" Foreground="{Binding IconBrush}" Width="15" Height="15" Margin="0,0,4,0" />
+                    <TextBlock Grid.Column="2" Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                  </Grid>
                   <TextBlock Grid.Column="1" Text="{Binding Location}" Width="184" IsVisible="{Binding ShowLocation}" Classes="muted cell" TextTrimming="CharacterEllipsis" />
                   <TextBlock Grid.Column="2" Text="{Binding SizeText}" Classes="cell" TextAlignment="Right" />
                   <TextBlock Grid.Column="3" Text="{Binding PackedText}" Classes="muted cell" Width="64" TextAlignment="Right" IsVisible="{Binding !ShowLocation}" />
@@ -263,6 +257,13 @@
             <TextBlock Text="{Binding Subtitle}" Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" />
             <TextBlock Text="{Binding Message}" Classes="muted" FontSize="12" TextWrapping="Wrap"
                        IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+            <!-- Liveries / paints the game defines for this model -->
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,6,0,0" IsVisible="{Binding HasVariants}">
+              <TextBlock Text="Paint" VerticalAlignment="Center" FontSize="12" />
+              <ComboBox Grid.Column="1" Name="VariantPicker" ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant}"
+                        HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420"
+                        ToolTip.Tip="Liveries and paints from the game database: a palette, and some with their own material" />
+            </Grid>
           </StackPanel>
 
           <Panel Margin="0,4,0,0">
