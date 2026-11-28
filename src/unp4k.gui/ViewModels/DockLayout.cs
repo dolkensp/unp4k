@@ -302,6 +302,9 @@ public sealed class DockFactory : Factory
 			{
 				var window = new HostWindow { Title = "unp4k" };
 
+				// The main window's typeface (a new window would otherwise take the platform default)
+				if (unp4k.gui.Views.MainWindow.Current is { } main) window.FontFamily = main.FontFamily;
+
 				// The main window's shortcuts work here too (a floating pane has no menu bar)
 				window.KeyDown += (_, e) => unp4k.gui.Views.MainWindow.Current?.HandleShortcut(e);
 				return window;

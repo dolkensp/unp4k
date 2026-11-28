@@ -103,7 +103,7 @@
       <NativeMenuBar DockPanel.Dock="Top" />
 
       <!-- Toolbar: navigation, address, export, search -->
-      <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}">
+      <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}" Classes.idle="{Binding !HasRoot}">
         <Grid ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto" ColumnSpacing="4">
           <Button Grid.Column="0" Classes="tool" Command="{Binding BackCommand}" Name="BackButton" AutomationProperties.Name="Back">
             <PathIcon Data="{StaticResource Icon.Back}" />
@@ -243,6 +243,8 @@
               </ItemsControl>
             </StackPanel>
 
+            <TextBlock Classes="muted" FontSize="12" TextWrapping="Wrap" HorizontalAlignment="Center" TextAlignment="Center" IsVisible="{Binding !HasInstalls}"
+                       Text="Data.p4k is in the game's install folder, usually …/Roberts Space Industries/StarCitizen/LIVE/Data.p4k (on Windows, C:\Program Files\Roberts Space Industries\StarCitizen\LIVE)." />
             <StackPanel Spacing="4" IsVisible="{Binding HasInstalls}" Margin="0,6,0,0">
               <TextBlock Text="Found on this computer" FontWeight="SemiBold" />
               <ItemsControl ItemsSource="{Binding Installs}">

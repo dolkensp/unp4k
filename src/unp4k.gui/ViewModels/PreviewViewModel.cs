@@ -1241,7 +1241,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 					{
 						var flash = FlashFile.Read(file.ReadAllBytes());
 						var report = flash.Describe(name => FlashFile.ResolveExternal(file, name)?.RelativePath);
-						var images = flash.Images.Count == 0 ? String.Empty : $" · {flash.Images.Count} image(s)";
+						var images = flash.Images.Count == 0 ? String.Empty : $" · {Count(flash.Images.Count, "image")}";
 						return new Result(PreviewKind.Flash, $"{(flash.Signature is "GFX" or "CFX" ? "Scaleform" : "Flash")} user interface{images}. Shapes and ActionScript are listed, not drawn.", report, File: file, Flash: flash);
 					}
 

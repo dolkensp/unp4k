@@ -147,7 +147,7 @@ namespace unp4k.archive.Content
 				}
 			}
 
-			return new DdsImage(width, height, rgba, $"{stars.Length:N0} stars ({brightest:N0} bright); right ascension across (24h at the left), declination +90° at the top");
+			return new DdsImage(width, height, rgba, $"{stars.Length:N0} star{(stars.Length == 1 ? "" : "s")} ({brightest:N0} bright); right ascension across (24h at the left), declination +90° at the top");
 		}
 	}
 }

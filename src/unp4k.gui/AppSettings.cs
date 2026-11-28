@@ -30,6 +30,11 @@ public sealed class AppSettings
 	/// Blend the game database's records into Data (the game sees them as one file system)
 	/// </summary>
 	public Boolean BlendDatabase { get; set; }
+
+	/// <summary>
+	/// The one-time tip after the first file opened has been shown
+	/// </summary>
+	public Boolean SeenTip { get; set; }
 	public Boolean AutoPlayAudio { get; set; }
 	public Boolean LoopAudio { get; set; }
 	public Boolean WordWrap { get; set; }

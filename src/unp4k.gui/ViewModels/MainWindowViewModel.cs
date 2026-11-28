@@ -354,6 +354,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			this.OpenError = null;
 			if (this.BlendDatabase) _ = this.ApplyBlendAsync();
 
+			if (this.Settings is { SeenTip: false } first)
+			{
+				first.SeenTip = true;
+				var command = OperatingSystem.IsMacOS() ? "⌘" : "Ctrl+";
+				this.Notify($"Tip: search every file with {command}F (try type:model or ext:wem) · double-click .dcb or .socpak files to open them · right-click for more · View > Include Default Loadout fits ships with their parts · View > Blend Game Database shows the database's records in Data · Help > Keyboard Shortcuts");
+			}
+
 			if (this.Settings is { } settings)
 			{
 				settings.AddRecent(path);

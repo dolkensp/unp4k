@@ -103,7 +103,7 @@
 
         <GridSplitter Grid.Row="1" ResizeDirection="Rows" Background="{DynamicResource PaneBorder}"
                       IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Material}}" />
-        <Button Grid.Row="2" Name="FindTextButton" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="0,4,22,0" Padding="6,3" ZIndex="1"
+        <Button Grid.Row="2" Name="FindTextButton" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,22" Padding="6,3" ZIndex="1"
                 ToolTip.Tip="Find in this text" AutomationProperties.Name="Find in text">
           <PathIcon Data="{StaticResource Icon.Search}" Width="12" Height="12" />
         </Button>
@@ -243,7 +243,8 @@
           <TextBlock Text="{Binding AudioTime}" VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="6,0" />
           <CheckBox IsChecked="{Binding AutoPlayAudio}" Content="Play automatically" FontSize="12" />
           <Button Content="Save as WAV…" Name="SaveWavButton" IsEnabled="{Binding CanPlay}" />
-          <Button Content="Save as Ogg…" Name="SaveOggButton" IsEnabled="{Binding CanSaveOgg}" ToolTip.Tip="Ogg Vorbis, rebuilt from the Wwise file without re-encoding" />
+          <Button Content="Save as Ogg…" Name="SaveOggButton" IsEnabled="{Binding CanSaveOgg}" ToolTip.ShowOnDisabled="True"
+                  ToolTip.Tip="Ogg Vorbis, rebuilt from the Wwise file without re-encoding (only for Wwise Vorbis and Ogg sounds; PCM saves as WAV)" />
         </WrapPanel>
       </StackPanel>
 
@@ -257,12 +258,12 @@
             <Button Content="Copy selected lines" Name="CopyHexButton" FontSize="12" ToolTip.Tip="Copies the selected lines (or all, up to 64 KB of data, if none are selected)" />
           </StackPanel>
         </Border>
-        <ListBox Name="HexList" ItemsSource="{Binding Hex}" FontFamily="{StaticResource MonoFont}" FontSize="12" Background="Transparent"
+        <ListBox Name="HexList" ItemsSource="{Binding Hex}" FontFamily="{StaticResource MonoFont}" FontSize="11" Background="Transparent"
                  SelectionMode="Multiple" ScrollViewer.HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Hex dump">
           <ListBox.Styles>
             <Style Selector="ListBoxItem">
-              <Setter Property="Padding" Value="12,0" />
-              <Setter Property="MinHeight" Value="18" />
+              <Setter Property="Padding" Value="8,0" />
+              <Setter Property="MinHeight" Value="17" />
             </Style>
           </ListBox.Styles>
         </ListBox>

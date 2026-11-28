@@ -208,4 +208,9 @@
     <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
     <Setter Property="Foreground" Value="{DynamicResource AccentButtonForeground}" />
   </Style>
+  <!-- The toolbar before a file is open: everything in it waits for one -->
+  <Style Selector="Border.idle">
+    <Setter Property="Opacity" Value="0.45" />
+    <Setter Property="IsHitTestVisible" Value="False" />
+  </Style>
 </Styles>

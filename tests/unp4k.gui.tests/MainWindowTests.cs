@@ -806,8 +806,8 @@ public sealed class MainWindowTests : IDisposable
 			Show("Data/Textures/planets/x/x_displ.r16", PreviewKind.Image, "height map");
 			Assert.Contains("16-bit height map, 32×32", viewModel.Preview.Message);
 
-			Show("Data/Libs/Sky/stars.dat", PreviewKind.Image, "stars");
-			Assert.Contains("1 stars", viewModel.Preview.Message);
+			Show("Data/Libs/Sky/stars.dat", PreviewKind.Image, "star");
+			Assert.Contains("1 star (", viewModel.Preview.Message);
 			Assert.Equal(2048, viewModel.Preview.Image!.PixelSize.Width);
 			Screenshot(window, "16-stars");
 

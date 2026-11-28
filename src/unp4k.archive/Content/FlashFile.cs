@@ -415,7 +415,7 @@ namespace unp4k.archive.Content
 			var text = new StringBuilder();
 			var kind = this.Signature is "GFX" or "CFX" ? "Scaleform" : "Flash";
 			text.AppendLine($"{kind} file ({this.Signature}, version {this.Version}{(this.Signature is "CFX" or "CWS" ? ", zlib-compressed" : String.Empty)})");
-			text.AppendLine($"  stage {this.Width}×{this.Height}, {this.FrameRate.ToString("0.##", CultureInfo.InvariantCulture)} fps, {this.FrameCount:N0} frame(s){(this.Exporter != null ? $", {this.Exporter}" : String.Empty)}");
+			text.AppendLine($"  stage {this.Width}×{this.Height}, {this.FrameRate.ToString("0.##", CultureInfo.InvariantCulture)} fps, {this.FrameCount:N0} frame{(this.FrameCount == 1 ? "" : "s")}{(this.Exporter != null ? $", {this.Exporter}" : String.Empty)}");
 			text.AppendLine();
 
 			text.AppendLine($"Tags ({this.Tags.Count:N0}):");

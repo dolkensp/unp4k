@@ -457,7 +457,7 @@ public partial class PreviewView : UserControl
 				return (count, notFound);
 			}, token);
 
-			MainWindow.Current?.Notify($"Exported {written} image(s) to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}", folder, isError: missing > 0 && written == 0);
+			MainWindow.Current?.Notify($"Exported {PreviewViewModel.Count(written, "image")} to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}", folder, isError: missing > 0 && written == 0);
 		});
 	}
 
