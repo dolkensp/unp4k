@@ -266,6 +266,13 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 					default:
 						var bytes = file.ReadAllBytes(MaxHexBytes);
+
+						// A character customizer save: show what is inside its compressed frame
+						if (file.Extension.Equals(".chf", StringComparison.OrdinalIgnoreCase) && CharacterHeadFile.Unpack(bytes) is { } payload)
+						{
+							return new Result(PreviewKind.Hex, $"Character customizer save: a {payload.Length:N0}-byte payload (zstd-compressed in a 4 KB slot), shown decompressed. Its layout is not decoded yet.", Bytes: payload);
+						}
+
 						var note = file.Size > MaxHexBytes ? $"Showing the first {ItemViewModel.FormatSize(MaxHexBytes)}" : String.Empty;
 						return new Result(PreviewKind.Hex, note, Bytes: bytes);
 				}

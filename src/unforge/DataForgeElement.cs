@@ -63,9 +63,22 @@ namespace unforge
 
 		private static void Check(String name, Boolean isAttribute)
 		{
+			// The DOM accepts some names an XmlWriter rejects (a leading digit: "0"); VerifyName
+			// applies the XML rules
+			XmlConvert.VerifyName(name);
 			if (isAttribute) NameChecker.CreateAttribute(name);
 			else NameChecker.CreateElement(name);
 		}
+
+		/// <summary>
+		/// An element name as written: unchanged if valid, else made readable ("0" -> "_0")
+		/// </summary>
+		public static String ElementName(String name) => ValidName(name, ElementNames, isAttribute: false);
+
+		/// <summary>
+		/// An attribute name as written: unchanged if valid, else made readable
+		/// </summary>
+		public static String AttributeName(String name) => ValidName(name, AttributeNames, isAttribute: true);
 
 		/// <summary>
 		/// Replaces characters that are not allowed in an XML name with '_', and prefixes '_' if the

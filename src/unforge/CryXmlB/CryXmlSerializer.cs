@@ -297,17 +297,18 @@ namespace unforge
 
                 foreach (var node in nodeTable)
                 {
-                    XmlElement element = xmlDoc.CreateElement(dataMap[node.NodeNameOffset]);
+                    // Names that are not valid XML ("0") are made readable, as for DataForge ("_0")
+                    XmlElement element = xmlDoc.CreateElement(DataForgeElement.ElementName(dataMap[node.NodeNameOffset]));
 
                     for (Int32 i = 0, j = node.AttributeCount; i < j; i++)
                     {
                         if (dataMap.ContainsKey(attributeTable[attributeIndex].ValueOffset))
                         {
-                            element.SetAttribute(dataMap[attributeTable[attributeIndex].NameOffset], dataMap[attributeTable[attributeIndex].ValueOffset]);
+                            element.SetAttribute(DataForgeElement.AttributeName(dataMap[attributeTable[attributeIndex].NameOffset]), dataMap[attributeTable[attributeIndex].ValueOffset]);
                         }
                         else
                         {
-                            element.SetAttribute(dataMap[attributeTable[attributeIndex].NameOffset], "BUGGED");
+                            element.SetAttribute(DataForgeElement.AttributeName(dataMap[attributeTable[attributeIndex].NameOffset]), "BUGGED");
                         }
                         attributeIndex++;
                     }
