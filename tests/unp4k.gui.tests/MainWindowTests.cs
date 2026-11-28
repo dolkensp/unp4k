@@ -235,6 +235,50 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void DecodeToggleShowsFilesAsStored()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			// Inside an opened container, switching decoding off steps back out to it
+			viewModel.AddressText = "Data/ObjectContainers/station.socpak/objects";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.CurrentFolder!.Name == "objects", "the container contents");
+
+			viewModel.DecodeContents = false;
+			WaitFor(() => viewModel.CurrentFolder!.Name == "ObjectContainers" && viewModel.SelectedItem?.Name == "station.socpak", "stepping out of the container");
+			Assert.Equal("SOCPAK file", viewModel.SelectedItem!.TypeText);
+
+			// The container is now a plain file: opening it does nothing and it previews as hex
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Hex, "the raw container preview");
+			viewModel.OpenItemCommand.Execute(viewModel.SelectedItem);
+			Dispatcher.UIThread.RunJobs();
+			Assert.Equal("ObjectContainers", viewModel.CurrentFolder!.Name);
+
+			// Clicking the opened container in the tree shows the container file, not its contents
+			viewModel.SelectedNode = viewModel.Tree.Rows.Single(r => r.Name == "objects");
+			WaitFor(() => viewModel.CurrentFolder!.Name == "ObjectContainers" && viewModel.SelectedItem?.Name == "station.socpak", "the tree click in raw mode");
+
+			// CryXML previews as its raw bytes
+			viewModel.AddressText = "Data/Libs/Config/ship_gladius.xml";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.SelectedItem?.Name == "ship_gladius.xml" && viewModel.Preview.Kind == PreviewKind.Hex, "the raw CryXML preview");
+			Screenshot(window, "8-raw-mode");
+
+			// Back on: converted again
+			viewModel.DecodeContents = true;
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Text, "the converted preview");
+			Assert.Contains("<Root version=\"1\">", viewModel.Preview.Text);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void ExtractsSelection()
 	{
 		var (window, viewModel) = this.Open(this.BuildArchive());

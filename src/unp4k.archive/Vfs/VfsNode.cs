@@ -126,6 +126,11 @@ namespace unp4k.archive.Vfs
 		public virtual Boolean IsContainer => false;
 
 		/// <summary>
+		/// Whether decoding is off for this file: it is presented exactly as stored
+		/// </summary>
+		public virtual Boolean IsRaw => false;
+
+		/// <summary>
 		/// Whether the contents are already mounted
 		/// </summary>
 		public Boolean IsMounted => this._mount?.IsCompletedSuccessfully == true;

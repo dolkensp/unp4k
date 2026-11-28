@@ -11,6 +11,18 @@ using System.Threading;
 namespace unp4k.archive
 {
 	/// <summary>
+	/// Settings that change how archive contents are presented
+	/// </summary>
+	public sealed class VfsOptions
+	{
+		/// <summary>
+		/// Convert CryXML to XML and open containers (.dcb, .socpak, .pak, .zip) as folders. When off,
+		/// every file is shown and extracted exactly as stored.
+		/// </summary>
+		public Boolean Decode { get; set; } = true;
+	}
+
+	/// <summary>
 	/// Reads a Star Citizen .p4k (a zip64 archive with CryEngine AES encryption and zstd) straight
 	/// from a memory map. The index holds one central directory offset per entry (8 bytes); names,
 	/// sizes and flags are read from the mapped central directory when asked for.
@@ -38,6 +50,11 @@ namespace unp4k.archive
 		private readonly List<IDisposable> _owned = new();
 
 		public MemoryRegion Region { get; }
+
+		/// <summary>
+		/// How contents are presented; shared with archives nested inside this one
+		/// </summary>
+		public VfsOptions Options { get; internal set; } = new();
 		public Int32 Count => this._centralOffsets.Length;
 		public P4kDirectory Root { get; }
 

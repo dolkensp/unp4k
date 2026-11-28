@@ -298,6 +298,48 @@ public sealed class P4kArchiveTests : IDisposable
 		}
 	}
 
+	[Fact]
+	public async Task RawModePresentsFilesAsStored()
+	{
+		var inner = new P4kBuilder().Add("inner.txt", "nested").ToArray();
+		var cryXml = Fixtures.CryXml();
+		var path = this.Write(new P4kBuilder()
+			.Add("Data/thing.xml", cryXml, P4kArchive.MethodZstd)
+			.Add("Data/base.socpak", inner));
+
+		var root = P4kFolder.OpenFile(path);
+		var target = Path.Combine(this._directory, "raw");
+
+		try
+		{
+			VfsOpen.GetOptions(root)!.Decode = false;
+
+			var socpak = (VfsFile)root.ResolveAsync("Data/base.socpak").Result!;
+			var thing = (VfsFile)root.ResolveAsync("Data/thing.xml").Result!;
+
+			Assert.False(socpak.IsContainer);
+			Assert.Null(await root.ResolveAsync("Data/base.socpak/inner.txt"));
+			Assert.Equal(ContentKind.Binary, ContentInspector.Detect(thing));
+			Assert.Equal(ContentKind.Binary, ContentInspector.Detect(socpak));
+
+			// Extraction keeps the original bytes, even if conversion is asked for
+			var errors = await Extractor.ExtractAsync(new VfsNode[] { thing, socpak }, target, new ExtractOptions { ConvertCryXml = true });
+			Assert.Empty(errors);
+			Assert.Equal(cryXml, File.ReadAllBytes(Path.Combine(target, "thing.xml")));
+			Assert.Equal(inner, File.ReadAllBytes(Path.Combine(target, "base.socpak")));
+
+			// Turning decoding back on restores conversion and containers
+			VfsOpen.GetOptions(root)!.Decode = true;
+			Assert.True(socpak.IsContainer);
+			Assert.Equal(ContentKind.CryXml, ContentInspector.Detect(thing));
+			Assert.Equal("nested", Encoding.UTF8.GetString(((VfsFile)(await root.ResolveAsync("Data/base.socpak/inner.txt"))!).ReadAllBytes()));
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
+
 	private sealed class SynchronousProgress<T>(Action<T> report) : IProgress<T>
 	{
 		public void Report(T value)

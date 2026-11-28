@@ -59,7 +59,7 @@
 
     <!-- Toolbar: open, navigation, address, search -->
     <Border DockPanel.Dock="Top" Padding="8,6" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}">
-      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,280,Auto" ColumnSpacing="4">
+      <Grid ColumnDefinitions="Auto,Auto,Auto,Auto,*,Auto,Auto,280" ColumnSpacing="4">
         <Button Grid.Column="0" Classes="tool" Name="OpenButton" ToolTip.Tip="Open a .p4k or .dcb file (Ctrl+O)">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <PathIcon Data="{StaticResource Icon.Open}" />
@@ -82,14 +82,16 @@
             <KeyBinding Gesture="Enter" Command="{Binding GoToAddressCommand}" />
           </TextBox.KeyBindings>
         </TextBox>
-        <Button Grid.Column="5" Classes="tool" Name="ExtractButton" IsEnabled="{Binding HasRoot}"
+        <CheckBox Grid.Column="5" Name="DecodeToggle" Content="Decode" IsChecked="{Binding DecodeContents}" IsEnabled="{Binding HasRoot}" Margin="6,0"
+                  ToolTip.Tip="Decode: convert CryXML to XML and open .dcb/.socpak/.pak files as folders. Untick to see and extract files exactly as stored in the archive." />
+        <Button Grid.Column="6" Classes="tool" Name="ExtractButton" IsEnabled="{Binding HasRoot}"
                 ToolTip.Tip="Extract the selected items, or this folder, to disk">
           <StackPanel Orientation="Horizontal" Spacing="6">
             <PathIcon Data="{StaticResource Icon.Extract}" />
             <TextBlock Text="Extract" VerticalAlignment="Center" />
           </StackPanel>
         </Button>
-        <TextBox Grid.Column="6" Name="SearchBox" Text="{Binding SearchText}" IsEnabled="{Binding HasRoot}"
+        <TextBox Grid.Column="7" Name="SearchBox" Text="{Binding SearchText}" IsEnabled="{Binding HasRoot}"
                  PlaceholderText="Search all files (Ctrl+F)" VerticalContentAlignment="Center">
           <TextBox.InnerLeftContent>
             <PathIcon Data="{StaticResource Icon.Search}" Margin="8,0,0,0" Opacity="0.6" />

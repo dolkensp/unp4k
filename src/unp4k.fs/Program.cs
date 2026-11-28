@@ -15,6 +15,10 @@ namespace unp4k.fs
 	{
 		static void Main(string[] args)
 		{
+			// --raw serves files exactly as stored (no CryXML conversion, no DataForge records)
+			var raw = args.Any(a => a.Equals("--raw", StringComparison.OrdinalIgnoreCase));
+			args = args.Where(a => !a.Equals("--raw", StringComparison.OrdinalIgnoreCase)).ToArray();
+
 			// Debugging convenience
 			if (args.Length == 0) args = [@"Data.p4k"];
 
@@ -28,7 +32,7 @@ namespace unp4k.fs
 			{
 				Console.WriteLine($"Creating virtual filesystem from {filePath}...");
 
-				using var vfs = GetFileSystem(filePath);
+				using var vfs = GetFileSystem(filePath, raw);
 
 				if (Path.GetFullPath(workspaceDirectory) == Path.GetPathRoot(workspaceDirectory))
 				{
@@ -228,7 +232,7 @@ namespace unp4k.fs
 			}
 		}
 
-		private static VirtualFileSystem GetFileSystem(string filePath)
+		private static VirtualFileSystem GetFileSystem(string filePath, Boolean raw)
 		{
 			if (Path.GetExtension(filePath).Equals(".p4k", StringComparison.OrdinalIgnoreCase))
 			{
@@ -236,9 +240,12 @@ namespace unp4k.fs
 
 				var p4k = new ZipFile(filePath) { Key = key };
 
-				var rootNode = CompressedFileSystem.BuildFileTree(p4k);
+				var rootNode = CompressedFileSystem.BuildFileTree(p4k, raw);
 
-				return new VirtualFileSystem(rootNode, filePath)
+				if (raw) Console.WriteLine("Raw mode: files are served exactly as stored (no CryXML conversion, no DataForge records).");
+
+				// Raw files have their stored sizes, so there is nothing to cache
+				return new VirtualFileSystem(rootNode, raw ? null : filePath)
 				{
 					VolumeLabel = "Star Citizen",
 					FileSystemName = "P4K Compressed Archive",
@@ -249,6 +256,8 @@ namespace unp4k.fs
 
 			if (Path.GetExtension(filePath).Equals(".dcb", StringComparison.OrdinalIgnoreCase))
 			{
+				if (raw) Console.WriteLine("--raw has no effect on a .dcb: its records only exist as converted XML.");
+
 				Console.WriteLine($"Loading DataForge file from {filePath}...");
 
 				var df = DataForge.Open(filePath);

@@ -22,7 +22,8 @@ namespace unp4k.fs
 			CheckCharacters = false
 		};
 
-		public static VirtualNode BuildFileTree(ZipFile p4k)
+		/// <param name="raw">Serve every entry exactly as stored: no CryXML conversion and no DataForge records</param>
+		public static VirtualNode BuildFileTree(ZipFile p4k, Boolean raw = false)
 		{
 			var root = new CompressedFileSystem { Path = String.Empty };
 
@@ -38,12 +39,12 @@ namespace unp4k.fs
 					if (i == segments.Length - 1)
 					{
 						// DataForge files are expanded into their records, next to the .dcb itself
-						if (System.IO.Path.GetExtension(segment).Equals(".dcb", StringComparison.InvariantCultureIgnoreCase))
+						if (!raw && System.IO.Path.GetExtension(segment).Equals(".dcb", StringComparison.InvariantCultureIgnoreCase))
 						{
 							MergeDataForge(p4k, entry, currentNode);
 						}
 
-						currentNode.Children[segment] = CreateFileNode(p4k, entry);
+						currentNode.Children[segment] = raw ? CreateRawFileNode(p4k, entry) : CreateFileNode(p4k, entry);
 					}
 					else
 					{
@@ -78,6 +79,21 @@ namespace unp4k.fs
 				NeedsConversion = () => IsCryXml(p4k, entry),
 				OpenStream = () => p4k.GetInputStream(entry),
 				GetContent = () => ConvertCryXml(ReadAll(p4k, entry)),
+			};
+		}
+
+		/// <summary>
+		/// The entry as stored in the archive (decompressed and decrypted, but not converted)
+		/// </summary>
+		private static VirtualFileNode CreateRawFileNode(ZipFile p4k, ZipEntry entry)
+		{
+			return new VirtualFileNode
+			{
+				Path = entry.Name,
+				Length = entry.Size,
+				RawLength = entry.Size,
+				OpenStream = () => p4k.GetInputStream(entry),
+				GetContent = () => ReadAll(p4k, entry),
 			};
 		}
 

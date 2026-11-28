@@ -106,7 +106,12 @@ namespace unp4k.archive.Vfs
 
 		public override Stream Open() => this.Archive.Open(this._entry);
 
-		public override Boolean IsContainer => ContainerKinds.Get(this.Name) != ContainerKind.None;
+		/// <summary>
+		/// Containers are only opened as folders while decoding is on
+		/// </summary>
+		public override Boolean IsContainer => this.Archive.Options.Decode && ContainerKinds.Get(this.Name) != ContainerKind.None;
+
+		public override Boolean IsRaw => !this.Archive.Options.Decode;
 
 		protected override VfsFolder Mount(CancellationToken cancellationToken)
 		{
@@ -120,7 +125,7 @@ namespace unp4k.archive.Vfs
 					return DataForgeFolder.CreateRoot(dataForge, this.Name, this.Parent, this);
 
 				case ContainerKind.Archive:
-					var nested = new P4kArchive(region);
+					var nested = new P4kArchive(region) { Options = this.Archive.Options };
 					this.Archive.Own(nested);
 					return P4kFolder.CreateRoot(nested, this.Name, this.Parent, this);
 

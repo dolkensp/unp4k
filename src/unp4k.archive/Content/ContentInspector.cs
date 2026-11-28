@@ -50,10 +50,13 @@ namespace unp4k.archive.Content
 		{
 			if (file is DataForgeRecordFile) return ContentKind.Xml;
 
-			switch (ContainerKinds.Get(file.Name))
+			if (file.IsContainer)
 			{
-				case ContainerKind.DataForge: return ContentKind.DataForge;
-				case ContainerKind.Archive: return ContentKind.Archive;
+				switch (ContainerKinds.Get(file.Name))
+				{
+					case ContainerKind.DataForge: return ContentKind.DataForge;
+					case ContainerKind.Archive: return ContentKind.Archive;
+				}
 			}
 
 			Span<Byte> head = stackalloc Byte[16];
@@ -69,7 +72,10 @@ namespace unp4k.archive.Content
 				return ContentKind.Binary;
 			}
 
-			return Detect(file.Name, head.Slice(0, read));
+			var kind = Detect(file.Name, head.Slice(0, read));
+
+			// Without decoding, CryXML is just binary data
+			return kind == ContentKind.CryXml && file.IsRaw ? ContentKind.Binary : kind;
 		}
 
 		public static ContentKind Detect(String name, ReadOnlySpan<Byte> head)

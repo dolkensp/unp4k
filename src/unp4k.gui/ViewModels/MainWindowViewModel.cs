@@ -47,6 +47,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[ObservableProperty] private Boolean _busyIsIndeterminate = true;
 	[ObservableProperty] private String _title = "unp4k explorer";
 
+	/// <summary>
+	/// Convert CryXML and open containers as folders. Off shows and extracts files exactly as stored.
+	/// </summary>
+	[ObservableProperty] private Boolean _decodeContents = true;
+
 	public Boolean HasRoot => this.Root != null;
 
 	public MainWindowViewModel()
@@ -78,6 +83,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 			this.Root = root;
 			this.Title = $"{root.Name} — unp4k explorer";
+			if (VfsOpen.GetOptions(root) is { } options) options.Decode = this.DecodeContents;
 
 			this.Tree.SetRoot(root);
 
@@ -112,6 +118,22 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	}
 
 	partial void OnRootChanged(VfsFolder? value) => this.OnPropertyChanged(nameof(this.HasRoot));
+
+	partial void OnDecodeContentsChanged(Boolean value)
+	{
+		if (this.Root == null || this.CurrentFolder == null) return;
+		if (VfsOpen.GetOptions(this.Root) is { } options) options.Decode = value;
+
+		// Raw mode can't show the inside of a container, so step out to the outermost one
+		var folder = this.CurrentFolder;
+		var outermost = OutermostContainer(folder);
+		var selected = this.SelectedItem?.Node;
+
+		if (!value && outermost?.Parent != null) this.Navigate(outermost.Parent, select: outermost);
+		else this.Navigate(folder, record: false, select: selected);
+
+		this.StatusText = value ? "Decoding on: CryXML is converted and containers open as folders" : "Decoding off: files are shown and extracted exactly as stored";
+	}
 
 	#endregion
 
@@ -181,7 +203,26 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	partial void OnSelectedNodeChanged(FolderNodeViewModel? value)
 	{
-		if (!this._syncingTree && value != null && value.Folder != this.CurrentFolder) this.Navigate(value.Folder);
+		if (this._syncingTree || value == null || value.Folder == this.CurrentFolder) return;
+
+		// Containers opened earlier stay in the tree; with decoding off, show the container file instead
+		if (!this.DecodeContents && OutermostContainer(value.Folder) is { Parent: { } parent } container)
+		{
+			this.Navigate(parent, select: container);
+			return;
+		}
+
+		this.Navigate(value.Folder);
+	}
+
+	/// <summary>
+	/// The outermost opened container a folder is inside, if any
+	/// </summary>
+	private static VfsFile? OutermostContainer(VfsFolder folder)
+	{
+		VfsFile? outermost = null;
+		for (var f = folder; f != null; f = f.Parent) if (f.MountedFrom != null) outermost = f.MountedFrom;
+		return outermost;
 	}
 
 	partial void OnSelectedItemChanged(ItemViewModel? value)
@@ -444,7 +485,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 		try
 		{
-			var errors = await Task.Run(() => Extractor.ExtractAsync(nodes, request.TargetDirectory, progress: progress, cancellationToken: cancellation.Token));
+			var options = new ExtractOptions { ConvertCryXml = this.DecodeContents };
+			var errors = await Task.Run(() => Extractor.ExtractAsync(nodes, request.TargetDirectory, options, progress, cancellation.Token));
 
 			this.StatusText = errors.Count == 0
 				? $"Extracted to {request.TargetDirectory} in {stopwatch.Elapsed.TotalSeconds:0.0} s"

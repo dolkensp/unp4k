@@ -97,7 +97,7 @@ namespace unp4k.archive
 			var head = new Byte[16];
 			var headLength = source.ReadAtLeast(head, head.Length, throwOnEndOfStream: false);
 
-			if (options.ConvertCryXml && file is not DataForgeRecordFile && ContentInspector.Detect(file.Name, head.AsSpan(0, headLength)) == ContentKind.CryXml)
+			if (options.ConvertCryXml && !file.IsRaw && file is not DataForgeRecordFile && ContentInspector.Detect(file.Name, head.AsSpan(0, headLength)) == ContentKind.CryXml)
 			{
 				using var buffer = new MemoryStream();
 				buffer.Write(head, 0, headLength);

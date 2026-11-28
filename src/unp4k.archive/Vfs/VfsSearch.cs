@@ -98,6 +98,11 @@ namespace unp4k.archive.Vfs
 			: P4kFolder.OpenFile(path);
 
 		/// <summary>
+		/// The presentation settings for a root opened by <see cref="OpenFile"/> (a .dcb is always decoded)
+		/// </summary>
+		public static VfsOptions? GetOptions(VfsFolder root) => (root as P4kFolder)?.Archive.Options;
+
+		/// <summary>
 		/// Releases the files behind a root folder
 		/// </summary>
 		public static void Close(VfsFolder root)

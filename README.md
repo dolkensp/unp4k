@@ -29,11 +29,12 @@ NOTE: The filter does not fully support wildcards. To extract files of a certain
 ## Usage:
 
 ```
-unp4k.fs.exe [path-to-file] [mount-point]
+unp4k.fs.exe [--raw] [path-to-file] [mount-point]
 ```
 
 - `path-to-file` — path to a `.p4k` or `.dcb` file. Defaults to `Data.p4k` in the current directory.
 - `mount-point` — drive letter or empty directory to mount to (e.g. `S:` or `C:\sc-data`). Defaults to `<filename>.unp4k` next to the input file.
+- `--raw` — serve every file in a `.p4k` exactly as stored: CryXML is not converted and `.dcb` records are not added. Use it to get the original files for validation or testing.
 
 **Examples:**
 
@@ -69,6 +70,7 @@ You can also drag a file onto the window, or use **Open**.
 - **Preview** the selected file: CryXML is shown as XML, DataForge records as XML, text with syntax highlighting, DDS textures as images (including Star Citizen's split `.dds.N` mip files), and anything else as hex.
 - **Search** all file names with the search box (`Ctrl+F`). It also searches containers you have opened.
 - **Extract** the selected files and folders, or the current folder, with **Extract**. CryXML is converted to readable XML.
+- **Decode** (on by default) converts CryXML and opens containers as folders. Untick it to see and extract every file exactly as stored in the archive, e.g. to get original files for validation or testing.
 
 Everything is read through memory-mapped files. The index stores one 8-byte offset per entry and the folder tree is built in a single pass, so a million-entry archive takes about 70 MB of managed memory. File contents are only read when you preview or extract them. A compressed `.dcb` inside a `.p4k` is unpacked to a temporary file and memory-mapped, rather than held in RAM.
 

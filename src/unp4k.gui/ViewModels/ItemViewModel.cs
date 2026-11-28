@@ -100,10 +100,14 @@ public sealed class ItemViewModel
 	{
 		if (file is DataForgeRecordFile) return "DataForge record";
 
-		switch (ContainerKinds.Get(file.Name))
+		// Only while it can be opened; with decoding off it is an ordinary file
+		if (file.IsContainer)
 		{
-			case ContainerKind.DataForge: return "DataForge database";
-			case ContainerKind.Archive: return "Archive";
+			switch (ContainerKinds.Get(file.Name))
+			{
+				case ContainerKind.DataForge: return "DataForge database";
+				case ContainerKind.Archive: return "Archive";
+			}
 		}
 
 		if (ContentInspector.IsSplitDdsPart(file.Name)) return "DDS mip data";
