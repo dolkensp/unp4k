@@ -11,10 +11,10 @@ public sealed partial class ColumnWidths : ObservableObject
 
 	[ObservableProperty] private Double _name = 380;
 	[ObservableProperty] private Double _location = 260;
-	[ObservableProperty] private Double _size = 80;
-	[ObservableProperty] private Double _packed = 80;
-	[ObservableProperty] private Double _type = 140;
-	[ObservableProperty] private Double _modified = 150;
+	[ObservableProperty] private Double _size = 76;
+	[ObservableProperty] private Double _packed = 76;
+	[ObservableProperty] private Double _type = 120;
+	[ObservableProperty] private Double _modified = 136;
 
 	public AppSettings? Settings { get; set; }
 
@@ -86,7 +86,7 @@ public sealed partial class ColumnWidths : ObservableObject
 
 		var others = (this.ShowSize ? this.Size : 0) + (this.ShowType ? this.Type : 0)
 			+ (searchMode ? this.Location : (this.ShowPacked ? this.Packed : 0) + (this.ShowModified ? this.Modified : 0)) + 5 * 7 + 84;
-		this.Name = Math.Max(220, listWidth - others);
+		this.Name = Math.Max(160, listWidth - others);
 	}
 
 	public void Load(AppSettings settings)

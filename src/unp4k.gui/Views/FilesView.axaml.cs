@@ -175,6 +175,9 @@ public partial class FilesView : UserControl
 			{
 				if (this._viewModel == null || grip.Tag is not String column) return;
 				this._viewModel.Columns.Resize(column, this._viewModel.Columns.Get(column) + e.Vector.X);
+
+				// Another column changed: the name column (while it fits itself) takes up the difference
+				if (column != "Name") this.FitNameColumn();
 			};
 			grip.DragCompleted += (_, _) => this._viewModel?.Columns.Save();
 			grip.DoubleTapped += (_, _) => this.FitColumn(grip.Tag as String);
