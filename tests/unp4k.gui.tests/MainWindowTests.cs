@@ -216,6 +216,36 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void GoesToAFileNamedInText()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			// As written in XML: relative to Data, either slash, with or without the extension
+			Await(viewModel.GoToReferenceAsync("Objects\\Ships\\gladius"));
+			WaitFor(() => viewModel.SelectedItem?.Name == "gladius.cgf", "the referenced file");
+			Assert.Equal("Ships", viewModel.CurrentFolder!.Name);
+
+			var found = false;
+			var task = viewModel.GoToReferenceAsync("\"Libs/Config/ship_gladius.xml\"").ContinueWith(t => found = t.Result, TaskScheduler.FromCurrentSynchronizationContext());
+			Await(task);
+			Assert.True(found);
+			WaitFor(() => viewModel.SelectedItem?.Name == "ship_gladius.xml", "the second file");
+
+			var missing = viewModel.GoToReferenceAsync("Objects/nope.cgf");
+			Await(missing);
+			Assert.False(missing.Result);
+			Assert.StartsWith("Not found", viewModel.StatusText);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void SearchQueryParsing()
 	{
 		var query = SearchQuery.Parse("ship  ext:dds,png gladius");

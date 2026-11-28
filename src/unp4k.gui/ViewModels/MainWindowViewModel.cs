@@ -690,6 +690,52 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	}
 
 	/// <summary>
+	/// Goes to a file a text names (a path in XML, a material, a texture): tried as written, under
+	/// Data, in the game database, with the usual extensions, and next to the file shown. Returns
+	/// whether it was found.
+	/// </summary>
+	public async Task<Boolean> GoToReferenceAsync(String reference, VfsFile? from = null)
+	{
+		if (this.Root is not { } root) return false;
+
+		var path = reference.Trim().Trim('"', '\'', ',', ';', '(', ')').Replace('\\', '/').TrimStart('/');
+		if (path.Length < 3) return false;
+
+		var candidates = new List<String> { path, "Data/" + path };
+		if (Path.GetExtension(path).Length == 0) candidates.AddRange(new[] { ".mtl", ".dds", ".xml", ".cgf", ".cga" }.SelectMany(e => new[] { path + e, "Data/" + path + e }));
+		if (from?.Parent is { } beside) candidates.Add(beside.RelativePath + "/" + path);
+
+		// Record paths live in the game database (Data/Game2.dcb)
+		var inDatabase = root.FindFolder("Data")?.FindFile("Game2.dcb") is { IsContainer: true } dcb && path.StartsWith("libs/", StringComparison.OrdinalIgnoreCase)
+			? dcb : null;
+
+		foreach (var candidate in candidates)
+		{
+			VfsNode? node = null;
+			try
+			{
+				node = await (this.ViewRoot ?? root).ResolveAsync(candidate) ?? await root.ResolveAsync(candidate);
+			}
+			catch (Exception ex) when (ex is IOException or InvalidDataException)
+			{
+			}
+
+			if (node is VfsFile { Parent: { } folder } file) { this.Navigate(folder, select: file); return true; }
+			if (node is VfsFolder found) { this.Navigate(found); return true; }
+		}
+
+		if (inDatabase != null && await this.MountAsync(inDatabase) is { } database
+			&& await database.ResolveAsync(path.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) ? path : path + ".xml") is VfsFile { Parent: { } recordFolder } record)
+		{
+			this.Navigate(recordFolder, select: record);
+			return true;
+		}
+
+		this.StatusText = $"Not found: {path}";
+		return false;
+	}
+
+	/// <summary>
 	/// Goes to the path typed in the address bar
 	/// </summary>
 	[RelayCommand]

@@ -779,6 +779,12 @@ public partial class MainWindow : Window
 	}
 
 	/// <summary>
+	/// Goes to a file named in a preview's text
+	/// </summary>
+	public Task<Boolean> GoToReferenceAsync(String reference) =>
+		this._viewModel?.GoToReferenceAsync(reference, this._viewModel.SelectedItem?.Node as VfsFile) ?? Task.FromResult(false);
+
+	/// <summary>
 	/// Tells about a result in the notification bar
 	/// </summary>
 	public void Notify(String text, String? reveal, Boolean isError = false, IReadOnlyList<String>? details = null) => this._viewModel?.Notify(text, isError, reveal, details);

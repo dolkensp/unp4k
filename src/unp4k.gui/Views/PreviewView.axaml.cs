@@ -30,6 +30,19 @@ public partial class PreviewView : UserControl
 		// Find (Cmd/Ctrl+F) inside the text
 		AvaloniaEdit.Search.SearchPanel.Install(this.TextPreview);
 
+		// Cmd/Ctrl+click a path in the text to go to that file
+		this.TextPreview.TextArea.AddHandler(PointerPressedEvent, async (_, e) =>
+		{
+			var command = e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Meta) || e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Control);
+			if (!command || this.TextPreview.GetPositionFromPoint(e.GetPosition(this.TextPreview)) is not { } position) return;
+
+			var reference = PathAt(this.TextPreview.Document, this.TextPreview.Document.GetOffset(position.Location));
+			if (reference == null || MainWindow.Current is not { } window) return;
+
+			e.Handled = true;
+			await window.GoToReferenceAsync(reference);
+		}, Avalonia.Interactivity.RoutingStrategies.Tunnel);
+
 		this.ZoomInButton.Click += (_, _) => this.ImageView.ZoomBy(1.25);
 		this.ZoomOutButton.Click += (_, _) => this.ImageView.ZoomBy(0.8);
 		this.FitButton.Click += (_, _) => this.ImageView.Fit();
@@ -134,6 +147,25 @@ public partial class PreviewView : UserControl
 		this.TextPreview.SyntaxHighlighting = this._preview?.IsXml == true ? XmlHighlighting.For(this.ActualThemeVariant)
 			: this._preview?.IsJson == true ? XmlHighlighting.JsonFor(this.ActualThemeVariant)
 			: null;
+
+	/// <summary>
+	/// The path-like run of text around an offset (letters, digits, / \ . _ - and :), if it looks like a path
+	/// </summary>
+	private static String? PathAt(TextDocument document, Int32 offset)
+	{
+		static Boolean IsPathChar(Char c) => Char.IsLetterOrDigit(c) || c is '/' or '\\' or '.' or '_' or '-' or ':' or '$' or '|';
+
+		var start = offset;
+		var end = offset;
+		while (start > 0 && IsPathChar(document.GetCharAt(start - 1))) start--;
+		while (end < document.TextLength && IsPathChar(document.GetCharAt(end))) end++;
+		if (end - start < 3) return null;
+
+		var text = document.GetText(start, end - start);
+		var bar = text.IndexOf('|'); // a palette entry: "…/palette.xml|entry"
+		if (bar >= 0) text = text.Substring(0, bar);
+		return text.Contains('/') || text.Contains('\\') || text.Contains('.') ? text.TrimEnd('.', ':') : null;
+	}
 
 	/// <summary>
 	/// Back to the model's starting view
