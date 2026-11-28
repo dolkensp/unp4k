@@ -162,6 +162,34 @@
           </StackPanel>
         </Border>
 
+        <!-- Animation: clip, play/pause, timeline, speed, keep in place -->
+        <Border Classes="overlay" VerticalAlignment="Bottom" Margin="8,8,8,34" Padding="8,4" IsVisible="{Binding HasAnimation}">
+          <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="2">
+            <Button Grid.RowSpan="2" Command="{Binding PlayPauseAnimationCommand}" VerticalAlignment="Center" ToolTip.Tip="Play or pause (Space)" AutomationProperties.Name="Play or pause the animation">
+              <Panel>
+                <PathIcon Data="{StaticResource Icon.Play}" Width="11" Height="11" IsVisible="{Binding !IsAnimating}" />
+                <PathIcon Data="{StaticResource Icon.Pause}" Width="11" Height="11" IsVisible="{Binding IsAnimating}" />
+              </Panel>
+            </Button>
+            <Slider Grid.Column="1" Minimum="{Binding AnimationStart}" Maximum="{Binding AnimationEnd}" Value="{Binding AnimationFrame}"
+                    VerticalAlignment="Center" Margin="0,-6" AutomationProperties.Name="Animation frame" />
+            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
+              <ComboBox ItemsSource="{x:Static vm:PreviewViewModel.Speeds}" SelectedItem="{Binding AnimationSpeed}" FontSize="11" MinWidth="64"
+                        ToolTip.Tip="Playback speed" AutomationProperties.Name="Speed">
+                <ComboBox.ItemTemplate>
+                  <DataTemplate x:DataType="x:Double">
+                    <TextBlock Text="{Binding StringFormat='{}{0}×'}" />
+                  </DataTemplate>
+                </ComboBox.ItemTemplate>
+              </ComboBox>
+              <ToggleButton IsChecked="{Binding LockRoot}" Content="In place" ToolTip.Tip="Keep the character in place: the clip's movement across the floor is taken out" />
+            </StackPanel>
+            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding AnimationTime}" FontSize="11" />
+            <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" IsVisible="{Binding HasClips}"
+                      FontSize="11" MaxWidth="260" MaxDropDownHeight="420" ToolTip.Tip="The clips in this animation database" AutomationProperties.Name="Clip" />
+          </Grid>
+        </Border>
+
         <!-- Which renderer is in use; a warning when the GPU could not be used -->
         <Border Classes="overlay" Classes.warning="{Binding #ModelPreview.IsFallback}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Padding="6,2"
                 IsHitTestVisible="False">

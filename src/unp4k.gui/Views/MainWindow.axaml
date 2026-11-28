@@ -130,8 +130,10 @@
                   <ItemsControl.ItemTemplate>
                     <DataTemplate DataType="vfs:VfsFolder">
                       <StackPanel Orientation="Horizontal">
-                        <Button Classes="crumb" Content="{Binding Name}" Cursor="Hand"
-                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).GoToFolderCommand}" CommandParameter="{Binding}" />
+                        <Button Classes="crumb" Cursor="Hand"
+                                Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).GoToFolderCommand}" CommandParameter="{Binding}">
+                          <TextBlock Text="{Binding Name}" />
+                        </Button>
                         <TextBlock Text="›" Classes="muted" VerticalAlignment="Center" Margin="1,0" />
                       </StackPanel>
                     </DataTemplate>
@@ -221,8 +223,10 @@
               <ItemsControl ItemsSource="{Binding RecentFiles}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate DataType="x:String">
-                    <Button Classes="link" Content="{Binding}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentCommand}" CommandParameter="{Binding}"
-                            ToolTip.Tip="{Binding}" />
+                    <Button Classes="link" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentCommand}" CommandParameter="{Binding}"
+                            ToolTip.Tip="{Binding}">
+                      <TextBlock Text="{Binding}" />
+                    </Button>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>
@@ -233,7 +237,9 @@
               <ItemsControl ItemsSource="{Binding Installs}">
                 <ItemsControl.ItemTemplate>
                   <DataTemplate DataType="x:String">
-                    <Button Classes="link" Content="{Binding}" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentCommand}" CommandParameter="{Binding}" />
+                    <Button Classes="link" Command="{Binding $parent[Window].((vm:MainWindowViewModel)DataContext).OpenRecentCommand}" CommandParameter="{Binding}">
+                      <TextBlock Text="{Binding}" />
+                    </Button>
                   </DataTemplate>
                 </ItemsControl.ItemTemplate>
               </ItemsControl>

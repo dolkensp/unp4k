@@ -42,7 +42,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 	public String? Description { get; private set; }
 
 	private const Int32 GL_TRIANGLES = 0x0004, GL_UNSIGNED_INT = 0x1405, GL_UNSIGNED_BYTE = 0x1401, GL_FLOAT = 0x1406;
-	private const Int32 GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4;
+	private const Int32 GL_ARRAY_BUFFER = 0x8892, GL_ELEMENT_ARRAY_BUFFER = 0x8893, GL_STATIC_DRAW = 0x88E4, GL_DYNAMIC_DRAW = 0x88E8;
 	private const Int32 GL_DEPTH_TEST = 0x0B71, GL_BLEND = 0x0BE2, GL_CULL_FACE = 0x0B44, GL_POLYGON_OFFSET_FILL = 0x8037;
 	private const Int32 GL_COLOR_BUFFER_BIT = 0x4000, GL_DEPTH_BUFFER_BIT = 0x0100, GL_LEQUAL = 0x0203;
 	private const Int32 GL_TEXTURE_2D = 0x0DE1, GL_TEXTURE0 = 0x84C0, GL_RGBA = 0x1908, GL_RGBA8 = 0x8058;
@@ -285,6 +285,15 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 	/// </summary>
 	private void Upload(GlInterface gl, LoadedModel model)
 	{
+		// A frame of an animation: the same model with its vertices moved; only they go up again
+		if (this._uploaded is { } previous && ReferenceEquals(previous.Materials, model.Materials) && ReferenceEquals(previous.Mesh.Indices, model.Mesh.Indices)
+			&& previous.Mesh.Positions.Length == model.Mesh.Positions.Length)
+		{
+			this.UploadVertices(gl, model.Mesh);
+			this._uploaded = model;
+			return;
+		}
+
 		this.ReleaseModel(gl);
 
 		var mesh = model.Mesh;
@@ -336,6 +345,25 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 		}
 
 		this._uploaded = model;
+	}
+
+	private Single[]? _vertexScratch;
+
+	private void UploadVertices(GlInterface gl, IvoModel mesh)
+	{
+		var vertices = this._vertexScratch is { } scratch && scratch.Length == mesh.Positions.Length * 5 ? scratch : this._vertexScratch = new Single[mesh.Positions.Length * 5];
+
+		for (var i = 0; i < mesh.Positions.Length; i++)
+		{
+			var p = mesh.Positions[i];
+			var uv = i < mesh.Uvs.Length ? mesh.Uvs[i] : Vector2.Zero;
+			var o = i * 5;
+			vertices[o] = p.X; vertices[o + 1] = p.Y; vertices[o + 2] = p.Z; vertices[o + 3] = uv.X; vertices[o + 4] = uv.Y;
+		}
+
+		gl.BindVertexArray(this._vertexArray);
+		gl.BindBuffer(GL_ARRAY_BUFFER, this._vertexBuffer);
+		fixed (Single* data = vertices) gl.BufferData(GL_ARRAY_BUFFER, (IntPtr)(vertices.Length * sizeof(Single)), (IntPtr)data, GL_DYNAMIC_DRAW);
 	}
 
 	private void ReleaseModel(GlInterface gl)

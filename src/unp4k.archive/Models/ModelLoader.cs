@@ -163,6 +163,22 @@ namespace unp4k.archive.Models
 		/// </summary>
 		public Single VisibleRadius { get; init; }
 
+		/// <summary>
+		/// How the mesh moves with its skeleton, for a character with one (null otherwise)
+		/// </summary>
+		public CharacterRig? Rig { get; init; }
+
+		/// <summary>
+		/// The model with its vertices moved (a frame of an animation): materials, textures and indices
+		/// are shared, so a renderer only needs the new vertices
+		/// </summary>
+		public LoadedModel WithPositions(Vector3[] positions) => new()
+		{
+			Mesh = this.Mesh.WithPositions(positions), Materials = this.Materials, MaterialFile = this.MaterialFile, Source = this.Source,
+			Variant = this.Variant, MaterialFiles = this.MaterialFiles, Parts = this.Parts, PartCount = this.PartCount, Palette = this.Palette,
+			Warnings = this.Warnings, VisibleMin = this.VisibleMin, VisibleMax = this.VisibleMax, VisibleRadius = this.VisibleRadius, Rig = this.Rig,
+		};
+
 		public ModelMaterial? MaterialFor(in IvoSubmesh submesh) => submesh.MaterialIndex >= 0 && submesh.MaterialIndex < this.Materials.Count ? this.Materials[submesh.MaterialIndex] : null;
 	}
 

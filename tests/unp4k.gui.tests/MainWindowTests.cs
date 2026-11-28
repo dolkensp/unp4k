@@ -919,6 +919,45 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	/// <summary>
+	/// An animation plays on a character using its skeleton (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[AvaloniaFact]
+	public void PlaysAnAnimationOnACharacter()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.AddressText = "Data/Animations/Characters/Human/female_v2/ai/wkr/ai_wkr_stand_ntrl_gladius_wingtip_left_mtool_inspect_01.caf";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.HasAnimation, "the animation", timeoutMs: 120000);
+
+			var preview = viewModel.Preview;
+			Assert.Equal(PreviewKind.Model, preview.Kind);
+			Assert.True(preview.IsAnimating);
+			Assert.NotNull(preview.Model!.Rig);
+
+			// Scrubbing pauses and shows that frame: the vertices move, the rest is shared
+			var first = preview.Model;
+			preview.AnimationFrame = (preview.AnimationStart + preview.AnimationEnd) / 2;
+			Assert.False(preview.IsAnimating);
+			WaitFor(() => !ReferenceEquals(preview.Model, first), "the frame to be posed", timeoutMs: 20000);
+			Assert.Same(first.Materials, preview.Model!.Materials);
+			Assert.NotEqual(first.Mesh.Positions, preview.Model.Mesh.Positions);
+			Assert.Contains("frame", preview.AnimationTime);
+			Screenshot(window, "18-animation");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	/// <summary>
 	/// Blending the game database into Data shows its records in Data's folders, badged
 	/// (UNP4K_LARGE_ARCHIVE: a Data.p4k)
 	/// </summary>

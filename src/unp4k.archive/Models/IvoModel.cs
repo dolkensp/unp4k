@@ -82,6 +82,15 @@ namespace unp4k.archive.Models
 			this.MaterialPath = materialPath;
 		}
 
+		/// <summary>
+		/// The same mesh with other vertex positions (a posed character); bounds and the rest are shared
+		/// </summary>
+		public IvoModel WithPositions(Vector3[] positions) =>
+			new(positions, this.Uvs, this.Colors, this.Indices, this.Submeshes, this.BoundsMin, this.BoundsMax, this.MaterialPath)
+			{
+				SkinBones = this.SkinBones, SkinWeights = this.SkinWeights, SkinInfluences = this.SkinInfluences,
+			};
+
 		private readonly record struct Chunk(UInt32 Type, UInt32 Version, Int32 Offset, Int32 Length);
 
 		private static List<Chunk> ReadChunks(ReadOnlySpan<Byte> file)

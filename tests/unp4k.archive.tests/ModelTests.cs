@@ -236,6 +236,58 @@ public sealed class ModelTests : IDisposable
 	}
 
 	[Fact]
+	public void DrawsASkeletonAsBonesThatFollowAPose()
+	{
+		var skeleton = IvoSkeleton.Read(IvoBuilder.SkeletonFile(("root", -1, Vector3.Zero), ("arm", 0, new Vector3(0, 5, 0)), ("hand", 1, new Vector3(1, 5, 0))))!;
+		var clip = IvoAnimation.ReadCaf(IvoBuilder.AnimationFile())!;
+		var model = ModelLoader.SkeletonModel(skeleton, "rig.chr");
+
+		// Two bones drawn (root→arm, arm→hand), each riding on its parent
+		Assert.Equal(2, model.Rig!.Parts.Count);
+		Assert.Equal(new[] { 0, 1 }, model.Rig.Parts.Select(p => p.Bone));
+		Assert.Equal(12, model.Mesh.Positions.Length);
+
+		// In the bind pose nothing moves; at frame 10 the hand bone's tip is at (0, 8, 0)
+		Assert.Equal(model.Mesh.Positions, model.Rig.Apply(clip.Pose(skeleton, 0)), new Vector3Comparer(1e-3f));
+		var posed = model.Rig.Apply(clip.Pose(skeleton, 10));
+		Assert.True(Vector3.Distance(new Vector3(0, 8, 0), posed[11]) < 1e-3f);
+
+		// A posed copy shares everything but the vertices
+		var frame = model.WithPositions(posed);
+		Assert.Same(model.Materials, frame.Materials);
+		Assert.Same(model.Mesh.Indices, frame.Mesh.Indices);
+		Assert.Equal(model.Source, frame.Source);
+	}
+
+	[Fact]
+	public void ACharactersAttachmentsFollowTheirBones()
+	{
+		var path = Path.Combine(this._directory, "Rig.p4k");
+		IvoBuilder.CharacterArchive().Write(path);
+		var root = P4kFolder.OpenFile(path);
+
+		try
+		{
+			var model = ModelLoader.Load((VfsFile)root.ResolveAsync("Data/Objects/test/gun.cdf").Result!);
+			var rig = model.Rig!;
+			Assert.Equal(2, rig.Parts.Count);
+
+			// Move every bone 3 m up: the attachment on the muzzle goes with it, the unskinned skin stays
+			var pose = rig.Skeleton.Bones.Select(b => b.World * Matrix4x4.CreateTranslation(0, 0, 3)).ToArray();
+			var moved = rig.Apply(pose);
+			var attachment = rig.Parts.Single(p => p.Bone >= 0);
+			var skin = rig.Parts.Single(p => p.Bone < 0);
+
+			for (var v = attachment.VertexStart; v < attachment.VertexStart + attachment.VertexCount; v++) Assert.Equal(model.Mesh.Positions[v] + new Vector3(0, 0, 3), moved[v], new Vector3Comparer(1e-3f));
+			for (var v = skin.VertexStart; v < skin.VertexStart + skin.VertexCount; v++) Assert.Equal(model.Mesh.Positions[v], moved[v]);
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
+
+	[Fact]
 	public void PutsACharacterTogetherFromItsDefinition()
 	{
 		var path = Path.Combine(this._directory, "Character.p4k");

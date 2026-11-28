@@ -386,7 +386,8 @@ public partial class MainWindow : Window
 
 		foreach (var path in this._viewModel?.RecentFiles ?? (IEnumerable<String>)Array.Empty<String>())
 		{
-			var item = new NativeMenuItem(path);
+			// Underscores would be taken as access keys
+			var item = new NativeMenuItem(path.Replace("_", "__"));
 			item.Click += (_, _) => _ = this._viewModel!.OpenRecentCommand.ExecuteAsync(path);
 			menu.Items.Add(item);
 		}
@@ -566,7 +567,7 @@ public partial class MainWindow : Window
 		// What the export will look like
 		var shownVariant = single != null && preview.Model is { } shown && shown.Source == single.FullPath ? shown.Variant : null;
 		var about = single != null ? $"{single.Name}{(shownVariant != null ? $" · paint: {shownVariant.Name}" : String.Empty)}" : $"{files.Count:N0} models";
-		menu.Items.Add(new MenuItem { Header = about, IsEnabled = false });
+		menu.Items.Add(new MenuItem { Header = new TextBlock { Text = about }, IsEnabled = false });
 		menu.Items.Add(new Separator());
 
 		menu.Items.Add(Item("Raw file…", "The file exactly as stored in the archive", ModelExportKind.Raw, "Model"));

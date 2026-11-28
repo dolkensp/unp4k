@@ -156,6 +156,10 @@ public partial class PreviewView : UserControl
 				preview.PlayPause();
 				break;
 
+			case PreviewKind.Model when e.Key == Avalonia.Input.Key.Space && preview.HasAnimation:
+				preview.PlayPauseAnimation();
+				break;
+
 			case PreviewKind.Model when e.Key is Avalonia.Input.Key.D1 or Avalonia.Input.Key.NumPad1:
 				preview.ViewMode = unp4k.archive.Models.ModelViewMode.Textured;
 				break;

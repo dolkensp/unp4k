@@ -272,7 +272,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
-	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null, LoadedAudio? Audio = null, FlashFile? Flash = null, Byte[]? Picture = null, Boolean IsJson = false);
+	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null, LoadedAudio? Audio = null, FlashFile? Flash = null, Byte[]? Picture = null, Boolean IsJson = false, unp4k.archive.Models.LoadedAnimation? Animation = null);
 
 	/// <summary>
 	/// A sound ready to play: the decoded clip, the .wem it came from (for saving as Ogg), and for a
@@ -344,6 +344,211 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 
 		return (null, image.Kind);
+	}
+
+	#endregion
+
+	#region Animation
+
+	/// <summary>
+	/// The animation shown (its clips, skeleton and the character it plays on)
+	/// </summary>
+	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(HasAnimation))]
+	private unp4k.archive.Models.LoadedAnimation? _animation;
+
+	public Boolean HasAnimation => this.Animation != null;
+
+	[ObservableProperty] private IReadOnlyList<ClipChoice> _clips = Array.Empty<ClipChoice>();
+	[ObservableProperty] private ClipChoice? _selectedClip;
+
+	/// <summary>
+	/// The frame shown, from the clip's first to its last
+	/// </summary>
+	[ObservableProperty] private Double _animationFrame;
+	[ObservableProperty] private Double _animationStart;
+	[ObservableProperty] private Double _animationEnd = 1;
+	[ObservableProperty] private Boolean _isAnimating;
+	[ObservableProperty] private String _animationTime = String.Empty;
+
+	/// <summary>
+	/// Keep the character in place: the clip's movement across the floor is taken out
+	/// </summary>
+	[ObservableProperty] private Boolean _lockRoot = true;
+
+	public static IReadOnlyList<Double> Speeds { get; } = new[] { 0.25, 0.5, 1.0, 1.5, 2.0 };
+	[ObservableProperty] private Double _animationSpeed = 1.0;
+
+	public Boolean HasClips => this.Clips.Count > 1;
+
+	public sealed record ClipChoice(Int32 Index, unp4k.archive.Models.IvoAnimation Clip)
+	{
+		public override String ToString() => $"{(this.Clip.Name is { } name ? Path.GetFileNameWithoutExtension(name) : $"Clip {this.Index + 1}")} · {this.Clip.Duration:0.0} s";
+	}
+
+	private Avalonia.Threading.DispatcherTimer? _animationTimer;
+	private System.Diagnostics.Stopwatch? _animationClock;
+	private Double _animationClockFrom;
+	private Boolean _posing;
+	private Double? _pendingFrame;
+	private Boolean _settingFrame;
+
+	partial void OnClipsChanged(IReadOnlyList<ClipChoice> value) => this.OnPropertyChanged(nameof(HasClips));
+
+	private void ShowAnimation(unp4k.archive.Models.LoadedAnimation animation)
+	{
+		this.Animation = animation;
+		this.Clips = animation.Clips.Select((c, i) => new ClipChoice(i, c)).ToList();
+		this.SelectedClip = this.Clips.FirstOrDefault();
+		this.PlayAnimation();
+	}
+
+	partial void OnSelectedClipChanged(ClipChoice? value)
+	{
+		if (value == null) return;
+
+		this._settingFrame = true;
+		this.AnimationStart = value.Clip.StartFrame;
+		this.AnimationEnd = Math.Max(value.Clip.StartFrame + 1, value.Clip.EndFrame);
+		this.AnimationFrame = value.Clip.StartFrame;
+		this._settingFrame = false;
+		this._animationClockFrom = 0;
+		this._animationClock?.Restart();
+		this.PoseAt(value.Clip.StartFrame);
+	}
+
+	partial void OnAnimationFrameChanged(Double value)
+	{
+		// Dragging the timeline shows that frame (and pauses)
+		if (this._settingFrame) return;
+		if (this.IsAnimating) this.PauseAnimation();
+		this.PoseAt(value);
+	}
+
+	partial void OnLockRootChanged(Boolean value) => this.PoseAt(this.AnimationFrame);
+
+	partial void OnAnimationSpeedChanged(Double value)
+	{
+		// Carry on from where it is at the new speed
+		if (this.IsAnimating) { this._animationClockFrom = this.AnimationFrame - this.AnimationStart; this._animationClock?.Restart(); }
+	}
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	public void PlayPauseAnimation()
+	{
+		if (this.IsAnimating) this.PauseAnimation();
+		else this.PlayAnimation();
+	}
+
+	private void PlayAnimation()
+	{
+		if (this.SelectedClip == null) return;
+
+		// From the start again if at the end
+		if (this.AnimationFrame >= this.AnimationEnd - 0.5) this.AnimationFrameSilently(this.AnimationStart);
+		this._animationClockFrom = this.AnimationFrame - this.AnimationStart;
+		this._animationClock = System.Diagnostics.Stopwatch.StartNew();
+		this.IsAnimating = true;
+		this._animationTimer ??= new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(16), Avalonia.Threading.DispatcherPriority.Render, (_, _) => this.TickAnimation());
+		this._animationTimer.Start();
+	}
+
+	private void PauseAnimation()
+	{
+		this._animationTimer?.Stop();
+		this.IsAnimating = false;
+	}
+
+	private void StopAnimation()
+	{
+		this._animationTimer?.Stop();
+		this.IsAnimating = false;
+		this._pendingFrame = null;
+	}
+
+	private void AnimationFrameSilently(Double frame)
+	{
+		this._settingFrame = true;
+		this.AnimationFrame = frame;
+		this._settingFrame = false;
+	}
+
+	private void TickAnimation()
+	{
+		if (this.SelectedClip is not { } choice || this._animationClock == null) return;
+
+		var clip = choice.Clip;
+		var length = Math.Max(1, this.AnimationEnd - this.AnimationStart);
+		var frames = this._animationClockFrom + this._animationClock.Elapsed.TotalSeconds * clip.FramesPerSecond * this.AnimationSpeed;
+		var frame = this.AnimationStart + frames % length;
+
+		this.AnimationFrameSilently(frame);
+		this.PoseAt(frame);
+	}
+
+	/// <summary>
+	/// Poses the character at a frame, off the UI thread; while one pose is being made, the latest
+	/// frame asked for waits (so a slow character drops frames rather than falling behind)
+	/// </summary>
+	private void PoseAt(Double frame)
+	{
+		if (this.Animation is not { Model.Rig: { } rig } animation || this.SelectedClip is not { } choice) return;
+
+		this.UpdateAnimationTime(frame);
+		if (this._posing)
+		{
+			this._pendingFrame = frame;
+			return;
+		}
+
+		this._posing = true;
+		var lockRoot = this.LockRoot;
+		Task.Run(() =>
+		{
+			var pose = choice.Clip.Pose(rig.Skeleton, (Single)frame);
+			if (lockRoot) KeepInPlace(rig.Skeleton, pose);
+			return rig.Apply(pose);
+		}).ContinueWith(task =>
+		{
+			this._posing = false;
+			if (this.Animation != animation) return;
+
+			if (task.IsCompletedSuccessfully) this.Model = animation.Model.WithPositions(task.Result);
+
+			if (this._pendingFrame is { } next)
+			{
+				this._pendingFrame = null;
+				this.PoseAt(next);
+			}
+		}, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	/// <summary>
+	/// Takes the clip's travel across the floor out of the pose: the hips stay over where they are
+	/// in the bind pose (height and turning are kept)
+	/// </summary>
+	private static void KeepInPlace(unp4k.archive.Models.IvoSkeleton skeleton, System.Numerics.Matrix4x4[] pose)
+	{
+		var hips = -1;
+		for (var i = 0; i < skeleton.Bones.Count; i++)
+		{
+			if (skeleton.Bones[i].Name.Equals("Hips", StringComparison.OrdinalIgnoreCase) || skeleton.Bones[i].Name.Equals("Bip01 Pelvis", StringComparison.OrdinalIgnoreCase)) { hips = i; break; }
+		}
+
+		if (hips < 0) hips = skeleton.Bones.Count > 1 ? 1 : 0;
+		if (hips >= pose.Length) return;
+
+		var drift = pose[hips].Translation - skeleton.Bones[hips].World.Translation;
+		var shift = new System.Numerics.Vector3(drift.X, drift.Y, 0);
+		for (var i = 0; i < pose.Length; i++) pose[i].Translation -= shift;
+	}
+
+	private void UpdateAnimationTime(Double frame)
+	{
+		if (this.SelectedClip is not { } choice) return;
+
+		var fps = Math.Max(1, choice.Clip.FramesPerSecond);
+		this.AnimationTime = $"{(frame - this.AnimationStart) / fps:0.00} s / {(this.AnimationEnd - this.AnimationStart) / fps:0.00} s · frame {frame - this.AnimationStart:0} of {this.AnimationEnd - this.AnimationStart:0}";
 	}
 
 	#endregion
@@ -861,6 +1066,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 				var cost = container is P4kFile { Entry.Method: not 0 } ? " Compressed databases are unpacked to a temporary file first." : String.Empty;
 				return new Result(PreviewKind.Info, $"This is a {kind}. {how}{cost}");
 
+			// Animations: shown on a character using their skeleton
+			case VfsFile animation when animation.Extension.ToLowerInvariant() is ".caf" or ".dba":
+				var loaded = unp4k.archive.Models.ModelLoader.LoadAnimation(animation, cancellationToken: token);
+				return new Result(PreviewKind.Model, loaded.Description, Model: loaded.Model, File: animation, Animation: loaded);
+
 			case VfsFile file:
 				var content = ContentInspector.Detect(file);
 				token.ThrowIfCancellationRequested();
@@ -1052,6 +1262,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 				this.Hex = new HexLines(result.Bytes!);
 				break;
 
+			case PreviewKind.Model when result.Animation != null:
+				this.Model = result.Model;
+				this.ShowAnimation(result.Animation);
+				break;
+
 			case PreviewKind.Model:
 				this.Model = result.Model;
 				this._modelFile = result.File;
@@ -1082,6 +1297,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	private void Reset(PreviewKind kind, String message = "")
 	{
+		this.StopAnimation();
+		this.Animation = null;
 		this.Banner = null;
 		this.IsReloading = false;
 		this.Kind = kind;

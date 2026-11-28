@@ -28,6 +28,7 @@ namespace unp4k.archive.Models
 			var variantMaterial = variant?.Material is { } material ? ResolveData(root, Path.ChangeExtension(material, ".mtl")) : null;
 
 			var placed = new List<(Part Part, Matrix4x4 Transform)>();
+			var rigBones = new List<Int32>(); // per placed part: the bone a rigid attachment rides on (-1 for the rest)
 			var parts = new Dictionary<(String, String?), Part>(); // shared parts (a bullet on two bones) are read once
 			IvoSkeleton? skeleton = null;
 			VfsFile? skeletonFile = null;
@@ -58,6 +59,7 @@ namespace unp4k.archive.Models
 				{
 					var mtl = MaterialAttribute(root, model);
 					placed.Add((LoadPart(root, chr, palette, mtl, warnings, cancellationToken), Matrix4x4.Identity));
+					rigBones.Add(-1);
 				}
 				catch (InvalidDataException)
 				{
@@ -87,6 +89,7 @@ namespace unp4k.archive.Models
 				var mtl = useVariant ? variantMaterial : MaterialAttribute(root, attachment);
 
 				var transform = Matrix4x4.Identity;
+				var boneIndex = -1;
 
 				if (type == "CA_BONE")
 				{
@@ -101,9 +104,14 @@ namespace unp4k.archive.Models
 					var rotation = ParseQuaternion(attachment.GetAttribute("RelRotation"));
 					var position = ParseColor(attachment.GetAttribute("RelPosition")) ?? Vector3.Zero;
 					transform = Matrix4x4.CreateFromQuaternion(rotation) * Matrix4x4.CreateTranslation(position) * bone.World;
+					boneIndex = IndexOf(skeleton, boneName);
 				}
 
-				if (Read(file, mtl) is { } part) placed.Add((part, transform));
+				if (Read(file, mtl) is { } part)
+				{
+					placed.Add((part, transform));
+					rigBones.Add(boneIndex);
+				}
 			}
 
 			if (unsupported > 0) warnings.Add($"{unsupported} attachment(s) of other kinds not shown");
@@ -111,6 +119,7 @@ namespace unp4k.archive.Models
 
 			var (mesh, materials) = Merge(placed);
 			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
+			var rig = skeleton == null ? null : BuildRig(skeleton, placed, rigBones, mesh.Positions);
 
 			var (min, max, radius) = VisibleBounds(mesh, materials);
 			return new LoadedModel
@@ -120,7 +129,54 @@ namespace unp4k.archive.Models
 				PartCount = placed.Count, MaterialFiles = MaterialFilesOf(root, parts.Values.Concat(placed.Select(p => p.Part))),
 				// The skeleton is part of the character even when it has no mesh of its own
 				Parts = placed.Select(p => p.Part.File).Prepend(skeletonFile).Where(f => f != null).Select(f => f!).Distinct().ToList(),
+				Rig = rig,
 			};
+		}
+
+		private static Int32 IndexOf(IvoSkeleton skeleton, String boneName)
+		{
+			for (var i = 0; i < skeleton.Bones.Count; i++) if (skeleton.Bones[i].Name.Equals(boneName, StringComparison.OrdinalIgnoreCase)) return i;
+			return -1;
+		}
+
+		/// <summary>
+		/// How the merged mesh follows the skeleton: skinned parts by their weights (their own bone
+		/// list mapped to the skeleton by id), attachments with their bone. Vertex ranges follow
+		/// <see cref="Merge"/>'s order.
+		/// </summary>
+		private static CharacterRig BuildRig(IvoSkeleton skeleton, List<(Part Part, Matrix4x4 Transform)> placed, List<Int32> rigBones, Vector3[] bind)
+		{
+			var parts = new List<RigPart>(placed.Count);
+			var start = 0;
+			var maps = new Dictionary<Part, Int32[]?>(ReferenceEqualityComparer.Instance);
+
+			for (var i = 0; i < placed.Count; i++)
+			{
+				var (part, _) = placed[i];
+				var count = part.Mesh.Positions.Length;
+
+				Int32[]? map = null;
+				if (rigBones[i] < 0 && part.Mesh.SkinInfluences > 0 && !maps.TryGetValue(part, out map))
+				{
+					// The skin's own bones, matched to the skeleton's by id
+					try
+					{
+						map = part.File != null && IvoSkeleton.Read(part.File.ReadAllBytes()) is { } own ? IvoSkinning.MapBones(own, skeleton) : null;
+					}
+					catch (IOException)
+					{
+						map = null;
+					}
+
+					maps[part] = map;
+				}
+
+				parts.Add(new RigPart(start, count, map != null ? part.Mesh : null, map, rigBones[i]));
+				start += count;
+			}
+
+			// Merge put each part's vertices in this order
+			return new CharacterRig(skeleton, parts, bind);
 		}
 
 		private static VfsFile? MaterialAttribute(VfsFolder root, XmlElement element) =>
