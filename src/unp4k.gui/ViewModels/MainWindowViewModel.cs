@@ -35,6 +35,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[ObservableProperty] private VfsFolder? _currentFolder;
 	[ObservableProperty] private FolderNodeViewModel? _selectedNode;
 	[ObservableProperty] private IReadOnlyList<ItemViewModel> _items = Array.Empty<ItemViewModel>();
+
+	/// <summary>
+	/// The listing without nested companions (<see cref="Items"/> adds those of expanded rows)
+	/// </summary>
+	private List<ItemViewModel> _topItems = new();
 	[ObservableProperty] private ItemViewModel? _selectedItem;
 	[ObservableProperty] private String _addressText = String.Empty;
 	[ObservableProperty] private String _searchText = String.Empty;
@@ -108,7 +113,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this._listing?.Cancel();
 		this._search?.Cancel();
 		this.Preview.Clear();
-		this.Items = Array.Empty<ItemViewModel>();
+		this.ShowItems(new List<ItemViewModel>());
 		this.Tree.Clear();
 		this._back.Clear();
 		this._forward.Clear();
@@ -173,7 +178,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			items.AddRange(folder.Folders.Select(f => new ItemViewModel(f)));
 			token.ThrowIfCancellationRequested();
 			items.AddRange(folder.Files.Select(f => new ItemViewModel(f)));
-			return this.Sorted(items);
+			return this.Sorted(FileNesting.Nest(items));
 		}, token).ContinueWith(t =>
 		{
 			if (token.IsCancellationRequested) return;
@@ -184,8 +189,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 				return;
 			}
 
-			this.Items = t.Result;
-			this.SelectedItem = select == null ? null : t.Result.FirstOrDefault(i => i.Node == select);
+			// A companion is selected by expanding the file it is nested under
+			var selected = select == null ? null : t.Result.SelectMany(i => i.Companions is { } c ? c.Prepend(i) : new[] { i }).FirstOrDefault(i => i.Node == select);
+			if (selected?.NestedUnder is { } parent) parent.IsExpanded = true;
+
+			this.ShowItems(t.Result);
+			this.SelectedItem = selected;
 			this.StatusText = $"{this._rootStatus} · {folder.Folders.Count:N0} folders, {folder.FileCount:N0} files here";
 
 			if (this.SelectedItem == null) _ = this.Preview.ShowAsync(folder);
@@ -399,8 +408,30 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this.Headers.Update(column, this._sortAscending);
 
 		var selected = this.SelectedItem;
-		this.Items = this.Sorted(this.Items.ToList());
+		this.ShowItems(this.Sorted(this._topItems.ToList()));
 		this.SelectedItem = selected;
+	}
+
+	/// <summary>
+	/// Shows a listing, with the companions of expanded rows below them
+	/// </summary>
+	private void ShowItems(List<ItemViewModel> top)
+	{
+		foreach (var item in this._topItems) item.ExpandedChanged -= this.OnItemExpandedChanged;
+
+		this._topItems = top;
+		foreach (var item in top) if (item.HasCompanions) item.ExpandedChanged += this.OnItemExpandedChanged;
+
+		this.Items = FileNesting.Flatten(top);
+	}
+
+	private void OnItemExpandedChanged(ItemViewModel item)
+	{
+		var selected = this.SelectedItem;
+		this.Items = FileNesting.Flatten(this._topItems);
+
+		// Collapsing hides a selected companion: select its parent instead
+		this.SelectedItem = selected?.NestedUnder is { IsExpanded: false } parent ? parent : selected;
 	}
 
 	private List<ItemViewModel> Sorted(List<ItemViewModel> items)
@@ -451,7 +482,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 			this._listing?.Cancel();
 			this.IsSearchMode = true;
-			this.Items = this.Sorted(results);
+			this.ShowItems(this.Sorted(FileNesting.Nest(results)));
 			this.SelectedItem = null;
 			this.Preview.Clear();
 			this.StatusText = $"{(more ? "First " : String.Empty)}{results.Count:N0} results for \"{query}\" in {stopwatch.Elapsed.TotalMilliseconds:0} ms";
@@ -485,7 +516,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[RelayCommand(CanExecute = nameof(CanExtract))]
 	public async Task ExtractAsync(ExtractRequest request)
 	{
-		var nodes = request.Items.Count > 0 ? request.Items.Select(i => i.Node).ToList() : new List<VfsNode> { this.CurrentFolder! };
+		// Nested companions go with their file (a model needs its geometry, a texture its mips)
+		var nodes = request.Items.Count > 0
+			? request.Items.SelectMany(i => i.Companions is { } companions ? companions.Prepend(i) : new[] { i }).Select(i => i.Node).Distinct().ToList()
+			: new List<VfsNode> { this.CurrentFolder! };
 		var cancellation = this.BeginBusy("Preparing…");
 		var stopwatch = Stopwatch.StartNew();
 		var lastReport = 0L;

@@ -51,6 +51,18 @@ public partial class MainWindow : Window
 					await this._viewModel.OpenItemAsync(item);
 					break;
 
+				// Show or hide nested companion files
+				case Key.Right when this._viewModel.SelectedItem is { HasCompanions: true, IsExpanded: false } parent:
+					e.Handled = true;
+					parent.IsExpanded = true;
+					break;
+
+				case Key.Left when this._viewModel.SelectedItem is { } selected && (selected.IsExpanded || selected.IsNested):
+					e.Handled = true;
+					if (selected.IsExpanded) selected.IsExpanded = false;
+					else selected.NestedUnder!.IsExpanded = false;
+					break;
+
 				case Key.Back:
 					e.Handled = true;
 					if (this._viewModel.UpCommand.CanExecute(null)) this._viewModel.UpCommand.Execute(null);

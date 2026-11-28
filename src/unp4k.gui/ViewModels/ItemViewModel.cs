@@ -1,6 +1,7 @@
 using System.Globalization;
 using Avalonia;
 using Avalonia.Media;
+using CommunityToolkit.Mvvm.ComponentModel;
 using unp4k.archive.Content;
 using unp4k.archive.Vfs;
 
@@ -9,9 +10,35 @@ namespace unp4k.gui.ViewModels;
 /// <summary>
 /// A row in the file list. Sort keys keep folders above files when sorting ascending.
 /// </summary>
-public sealed class ItemViewModel
+public sealed partial class ItemViewModel : ObservableObject
 {
 	public VfsNode Node { get; }
+
+	/// <summary>
+	/// Companion files nested under this one (see <see cref="FileNesting"/>)
+	/// </summary>
+	public List<ItemViewModel>? Companions { get; internal set; }
+
+	/// <summary>
+	/// The file this one is nested under, if any
+	/// </summary>
+	public ItemViewModel? NestedUnder { get; internal set; }
+
+	public Boolean HasCompanions => this.Companions is { Count: > 0 };
+	public Boolean IsNested => this.NestedUnder != null;
+	public Thickness NameIndent => new(this.IsNested ? 26 : 0, 0, 0, 0);
+
+	/// <summary>
+	/// Whether the companions are shown below this row
+	/// </summary>
+	[ObservableProperty] private Boolean _isExpanded;
+
+	/// <summary>
+	/// Raised when <see cref="IsExpanded"/> changes, so the list can show or hide the companions
+	/// </summary>
+	public event Action<ItemViewModel>? ExpandedChanged;
+
+	partial void OnIsExpandedChanged(Boolean value) => this.ExpandedChanged?.Invoke(this);
 	public Boolean IsFolder => this.Node is VfsFolder;
 	public VfsFile? File => this.Node as VfsFile;
 

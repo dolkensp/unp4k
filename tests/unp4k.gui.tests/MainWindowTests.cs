@@ -159,20 +159,31 @@ public sealed class MainWindowTests : IDisposable
 
 			// Back goes to the textures folder
 			viewModel.BackCommand.Execute(null);
-			WaitFor(() => viewModel.CurrentFolder!.Name == "ships" && viewModel.Items.Count == 3, "going back");
+			WaitFor(() => viewModel.CurrentFolder!.Name == "ships" && viewModel.Items.Count == 1, "going back");
+
+			// The split mips are nested under the texture, in numeric order, and shown when expanded
+			var texture = viewModel.Items[0];
+			Assert.Equal(new[] { "gladius_diff.dds.1", "gladius_diff.dds.2" }, texture.Companions!.Select(c => c.Name));
+			texture.IsExpanded = true;
+			Assert.Equal(new[] { "gladius_diff.dds", "gladius_diff.dds.1", "gladius_diff.dds.2" }, viewModel.Items.Select(i => i.Name));
+			Assert.All(viewModel.Items.Skip(1), i => Assert.Same(texture, i.NestedUnder));
+			Screenshot(window, "3b-nested");
+			texture.IsExpanded = false;
+			Assert.Single(viewModel.Items);
 
 			// Search across the archive
 			viewModel.SearchText = "gladius";
 			WaitFor(() => viewModel.IsSearchMode, "search results");
-			Assert.Equal(new[] { "Gladius.lua", "ship_gladius.xml", "gladius_diff.dds", "gladius_diff.dds.1", "gladius_diff.dds.2", "gladius.cgf" }.OrderBy(n => n), viewModel.Items.Select(i => i.Name).OrderBy(n => n));
+			Assert.Equal(new[] { "Gladius.lua", "ship_gladius.xml", "gladius_diff.dds", "gladius.cgf" }.OrderBy(n => n), viewModel.Items.Select(i => i.Name).OrderBy(n => n));
+			Assert.Equal(2, viewModel.Items.Single(i => i.Name == "gladius_diff.dds").Companions!.Count);
 			Assert.True(window.FindControl<Button>("LocationHeader")!.IsVisible);
 			Assert.All(viewModel.Items, i => Assert.True(i.ShowLocation));
 
 			// Sorting by size puts the largest last; again reverses
 			viewModel.SortCommand.Execute("Size");
-			Assert.Equal("gladius_diff.dds.2", viewModel.Items[^1].Name);
+			Assert.Equal(viewModel.Items.Select(i => i.SizeKey).Order(), viewModel.Items.Select(i => i.SizeKey));
 			viewModel.SortCommand.Execute("Size");
-			Assert.Equal("gladius_diff.dds.2", viewModel.Items[0].Name);
+			Assert.Equal(viewModel.Items.Select(i => i.SizeKey).OrderDescending(), viewModel.Items.Select(i => i.SizeKey));
 			Assert.Equal("Size ▼", viewModel.Headers.Size);
 			viewModel.SortCommand.Execute("Name");
 			Screenshot(window, "4-search");
@@ -473,4 +484,21 @@ public sealed class MainWindowTests : IDisposable
 
 		return null;
 	}
+}
+
+public sealed class FileNestingTests
+{
+	[Theory]
+	[InlineData("ship.cgfm", "ship.cgf")]
+	[InlineData("ANVL_Arrow.cgam", "ANVL_Arrow.cga")]
+	[InlineData("body.skinm", "body.skin")]
+	[InlineData("head.chrm", "head.chr")]
+	[InlineData("hull_diff.dds.1", "hull_diff.dds")]
+	[InlineData("hull_diff.dds.10", "hull_diff.dds")]
+	[InlineData("hull_ddna.dds.a", "hull_ddna.dds")]
+	[InlineData("hull_ddna.dds.3a", "hull_ddna.dds")]
+	[InlineData("hull_diff.dds", null)]
+	[InlineData("ship.cgf", null)]
+	[InlineData("notes.dds.txt", null)]
+	public void FindsTheParentFile(String name, String? parent) => Assert.Equal(parent, FileNesting.ParentName(name));
 }
