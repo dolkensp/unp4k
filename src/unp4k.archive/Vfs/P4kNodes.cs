@@ -111,18 +111,39 @@ namespace unp4k.archive.Vfs
 
 		public override Boolean IsRaw => !this.Archive.Options.Decode;
 
+		/// <summary>
+		/// Whether opening this container had to build its decoded cache (the slow first open)
+		/// </summary>
+		public Boolean BuiltCache { get; private set; }
+
 		protected override VfsFolder Mount(CancellationToken cancellationToken)
 		{
-			var region = this.Archive.OpenRegion(this.Index, cancellationToken);
-
 			switch (ContainerKinds.Get(this.Name))
 			{
 				case ContainerKind.DataForge:
-					var dataForge = new DataForge(region.OpenStream(0, region.Length));
+					// DataForge needs random access: a stored entry is read from the map directly; a
+					// compressed one through the decoded cache (no full decoded copy kept)
+					Stream stream;
+
+					if (this.Entry.Method == P4kArchive.MethodStored && !this.Entry.IsEncrypted)
+					{
+						stream = this.Archive.Open(this.Entry);
+					}
+					else
+					{
+						var cache = DecodedCache.Open(this.Archive, this.Index, out var built, cancellationToken);
+						this.Archive.Own(cache);
+						this.BuiltCache = built;
+						stream = cache.CreateStream();
+					}
+
+					var dataForge = new DataForge(stream);
 					this.Archive.Own(dataForge);
 					return DataForgeFolder.CreateRoot(dataForge, this.Name, this.Parent, this);
 
 				case ContainerKind.Archive:
+					// Archives are read in place, so they need contiguous memory
+					var region = this.Archive.OpenRegion(this.Index, cancellationToken);
 					var nested = new P4kArchive(region) { Options = this.Archive.Options };
 					this.Archive.Own(nested);
 					return P4kFolder.CreateRoot(nested, this.Name, this.Parent, this);

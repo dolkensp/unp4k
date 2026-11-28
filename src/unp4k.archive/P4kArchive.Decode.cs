@@ -175,8 +175,9 @@ namespace unp4k.archive
 
 		/// <summary>
 		/// Gives a region holding an entry's decoded contents: a zero-copy slice for a stored,
-		/// unencrypted entry, otherwise the entry decompressed to a mapped temporary file that is
-		/// deleted when the archive is disposed.
+		/// unencrypted entry, otherwise the entry decoded into anonymous memory (released when the
+		/// archive is disposed). For large entries that only need random access, prefer
+		/// <see cref="DecodedCache"/>, which keeps no full decoded copy.
 		/// </summary>
 		public MemoryRegion OpenRegion(Int32 index, CancellationToken cancellationToken = default)
 		{
@@ -184,7 +185,7 @@ namespace unp4k.archive
 
 			if (entry.Method == MethodStored && !entry.IsEncrypted) return this.Region.Slice(this.GetDataOffset(entry), entry.Size);
 
-			var region = TempFileRegion.Create(this.Open(entry), cancellationToken);
+			var region = DecodedCache.DecodeToMemory(this, entry, cancellationToken);
 			this.Own(region);
 			return region;
 		}

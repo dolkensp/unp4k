@@ -150,12 +150,25 @@ namespace unp4k.fs
 		/// </summary>
 		private static void MergeDataForge(P4kArchive p4k, P4kEntry entry, VirtualDirectoryNode target)
 		{
-			// A compressed .dcb is unpacked to a temporary file and memory-mapped (not held in RAM); the
-			// region lives as long as the archive, since records are generated from it on demand
-			var region = p4k.OpenRegion(entry.Index);
+			// Random access through the decoded cache: built once per .dcb version (keyed by its SHA-256),
+			// so no full decoded copy is kept in memory or in a temporary file. Each pooled reader gets
+			// its own stream over the shared chunk cache.
+			Func<Stream> open;
 
-			var df = new DataForge(region.OpenStream(0, region.Length));
-			var readers = DataForgeFileSystem.CreateReaderPool(df, () => df.CreateReader(region.OpenStream(0, region.Length)));
+			if (entry.Method == P4kArchive.MethodStored && !entry.IsEncrypted)
+			{
+				open = () => p4k.Open(entry);
+			}
+			else
+			{
+				var cache = DecodedCache.Open(p4k, entry.Index, out var built);
+				p4k.Own(cache);
+				if (built) Console.WriteLine($"Built the decoded cache for {p4k.GetName(entry.Index)} ({cache.Path})");
+				open = cache.CreateStream;
+			}
+
+			var df = new DataForge(open());
+			var readers = DataForgeFileSystem.CreateReaderPool(df, () => df.CreateReader(open()));
 			var dfRoot = (VirtualDirectoryNode)DataForgeFileSystem.BuildFileTree(df, readers);
 
 			Merge(dfRoot, target);

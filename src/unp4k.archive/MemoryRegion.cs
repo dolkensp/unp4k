@@ -26,6 +26,44 @@ namespace unp4k.archive
 		}
 
 		/// <summary>
+		/// Anonymous memory (no file): pageable, outside the .NET heap, and returned to the OS as
+		/// soon as the region is disposed. <paramref name="fill"/> writes the contents.
+		/// </summary>
+		public static MemoryRegion CreateAnonymous(Int64 length, Action<IntPtr, Int64> fill)
+		{
+			if (length == 0) return new MemoryRegion(null, 0, null);
+
+			var file = MemoryMappedFile.CreateNew(null, length, MemoryMappedFileAccess.ReadWrite);
+
+			try
+			{
+				var view = file.CreateViewAccessor(0, length, MemoryMappedFileAccess.ReadWrite);
+				Byte* pointer = null;
+				view.SafeMemoryMappedViewHandle.AcquirePointer(ref pointer);
+				pointer += view.PointerOffset;
+
+				var region = new MemoryRegion(pointer, length, new MappedFileOwner(file, view, null));
+
+				try
+				{
+					fill((IntPtr)pointer, length);
+				}
+				catch
+				{
+					region.Dispose();
+					throw;
+				}
+
+				return region;
+			}
+			catch
+			{
+				file.Dispose();
+				throw;
+			}
+		}
+
+		/// <summary>
 		/// Maps a file read-only. The view uses the exact file length: a whole-file (0) view is
 		/// rounded up to the page size on some platforms.
 		/// </summary>

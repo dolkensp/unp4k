@@ -255,7 +255,23 @@ public sealed class DataForgeTests : IDisposable
 			var expected = (VfsFile)loose.ResolveAsync(TagDatabase).Result!;
 
 			Assert.Equal(expected.ReadAllBytes(), record.ReadAllBytes());
-			Assert.Equal("Game2.dcb", ((VfsFile)root.ResolveAsync("Data/Game2.dcb").Result!).Name);
+			var dcbFile = (P4kFile)root.ResolveAsync("Data/Game2.dcb").Result!;
+			Assert.Equal("Game2.dcb", dcbFile.Name);
+
+			// The first mount built the decoded cache; a fresh archive reuses it
+			Assert.True(dcbFile.BuiltCache);
+			var again = P4kFolder.OpenFile(path);
+			try
+			{
+				var dcb2 = (P4kFile)again.ResolveAsync("Data/Game2.dcb").Result!;
+				var record2 = (VfsFile)again.ResolveAsync("Data/Game2.dcb/" + TagDatabase).Result!;
+				Assert.False(dcb2.BuiltCache);
+				Assert.Equal(expected.ReadAllBytes(), record2.ReadAllBytes());
+			}
+			finally
+			{
+				VfsOpen.Close(again);
+			}
 		}
 		finally
 		{
