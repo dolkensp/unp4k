@@ -78,6 +78,9 @@ namespace unp4k.archive.Content
 			if (head.StartsWith("DDS "u8)) return ContentKind.Dds;
 			if (IsSplitDdsPart(name)) return ContentKind.Binary;
 
+			// The gloss/alpha companion (name.dds.a) is a DDS without the "DDS " magic
+			if (name.EndsWith(".dds.a", StringComparison.OrdinalIgnoreCase) && DdsDecoder.IsDds(head)) return ContentKind.Dds;
+
 			var text = SkipBom(head);
 			if (text.Length > 0 && text[0] == '<') return ContentKind.Xml;
 

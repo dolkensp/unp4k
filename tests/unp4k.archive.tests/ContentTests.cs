@@ -105,6 +105,81 @@ public sealed class ContentTests : IDisposable
 		}
 	}
 
+	/// <summary>
+	/// A minimal legacy DDS header (no mips) with the given pixel format fields
+	/// </summary>
+	private static Byte[] LegacyHeader(Int32 size, UInt32 flags, UInt32 fourCc, Int32 bitCount, UInt32 r, UInt32 g, UInt32 b, UInt32 a)
+	{
+		var h = new Byte[128];
+		"DDS "u8.CopyTo(h);
+		BitConverter.GetBytes(124).CopyTo(h, 4);
+		BitConverter.GetBytes(size).CopyTo(h, 12);
+		BitConverter.GetBytes(size).CopyTo(h, 16);
+		BitConverter.GetBytes(1).CopyTo(h, 28);
+		BitConverter.GetBytes(flags).CopyTo(h, 80);
+		BitConverter.GetBytes(fourCc).CopyTo(h, 84);
+		BitConverter.GetBytes(bitCount).CopyTo(h, 88);
+		BitConverter.GetBytes(r).CopyTo(h, 92);
+		BitConverter.GetBytes(g).CopyTo(h, 96);
+		BitConverter.GetBytes(b).CopyTo(h, 100);
+		BitConverter.GetBytes(a).CopyTo(h, 104);
+		return h;
+	}
+
+	private DdsImage DecodeSingle(String name, Byte[] bytes)
+	{
+		var root = this.Open(new P4kBuilder().Add(name, bytes));
+		try { return DdsDecoder.Decode((VfsFile)root.ResolveAsync(name).Result!); }
+		finally { VfsOpen.Close(root); }
+	}
+
+	[Fact]
+	public void DecodesGlossTextureWithoutMagic()
+	{
+		// Star Citizen's name.dds.a starts straight at the header, without "DDS "
+		var (header, levels) = Fixtures.Bc1Texture(16);
+		var bytes = header.Skip(4).Concat(levels.SelectMany(l => l)).ToArray();
+
+		Assert.True(DdsDecoder.IsDds(bytes));
+		Assert.Equal(ContentKind.Dds, ContentInspector.Detect("t_ddna.dds.a", bytes.AsSpan(0, 16)));
+		AssertColour(this.DecodeSingle("t_ddna.dds.a", bytes), 0);
+	}
+
+	[Fact]
+	public void ConvertsSignedBlocksToUnsigned()
+	{
+		// A BC4 SNORM block with both endpoints 0 (signed) decodes as mid grey
+		var block = new Byte[8];
+		DdsDecoder.MakeUnsigned(block, 8);
+		Assert.Equal(new Byte[] { 0x80, 0x80, 0, 0, 0, 0, 0, 0 }, block);
+
+		// BC5 blocks have two channel halves, each with its own endpoints
+		var bc5 = new Byte[] { 0x7F, 0x81, 1, 2, 3, 4, 5, 6, 0x00, 0xFF, 1, 2, 3, 4, 5, 6 };
+		DdsDecoder.MakeUnsigned(bc5, 16);
+		Assert.Equal(new Byte[] { 0xFF, 0x01, 1, 2, 3, 4, 5, 6, 0x80, 0x7F, 1, 2, 3, 4, 5, 6 }, bc5);
+	}
+
+	[Fact]
+	public void DecodesMaskedAndFloatFormats()
+	{
+		// 24-bit BGR: one red pixel per 3 bytes (blue, green, red in memory)
+		var rgb = LegacyHeader(4, 0x40, 0, 24, 0xFF0000, 0xFF00, 0xFF, 0).Concat(Enumerable.Repeat(new Byte[] { 0, 0, 255 }, 16).SelectMany(p => p)).ToArray();
+		var image = this.DecodeSingle("rgb.dds", rgb);
+		Assert.Equal(new Byte[] { 255, 0, 0, 255 }, image.Rgba.Take(4));
+
+		// 8-bit luminance shows as grey
+		var lum = LegacyHeader(4, 0x20000, 0, 8, 0xFF, 0, 0, 0).Concat(Enumerable.Repeat((Byte)200, 16)).ToArray();
+		Assert.Equal(new Byte[] { 200, 200, 200, 255 }, this.DecodeSingle("lum.dds", lum).Rgba.Take(4));
+
+		// G16R16F (legacy numeric FourCC 112): channels are scaled to their own range
+		var half = (Single v) => BitConverter.GetBytes(BitConverter.HalfToUInt16Bits((Half)v));
+		var pixels = Enumerable.Range(0, 16).SelectMany(i => half(i).Concat(half(-i))).ToArray();
+		var floats = this.DecodeSingle("vec.dds", LegacyHeader(4, 0x4, 112, 0, 0, 0, 0, 0).Concat(pixels).ToArray());
+		Assert.Equal(new Byte[] { 0, 255, 0, 255 }, floats.Rgba.Take(4));
+		Assert.Equal(new Byte[] { 255, 0, 0, 255 }, floats.Rgba.Skip(15 * 4).Take(4));
+		Assert.Contains("G16R16 float", floats.Description);
+	}
+
 	[Fact]
 	public void DetectsTextAndBinary()
 	{
