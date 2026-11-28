@@ -231,10 +231,65 @@
           </StackPanel>
 
           <Panel Margin="0,4,0,0">
-            <ae:TextEditor Name="TextPreview" IsReadOnly="True" ShowLineNumbers="True" WordWrap="False"
-                           FontFamily="{StaticResource MonoFont}" FontSize="12"
-                           HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
-                           IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Text}}" />
+            <!-- Text; for a .mtl, its materials above the XML (row heights set in code: the materials rows collapse for plain text) -->
+            <Grid Name="TextSplit" RowDefinitions="0,0,*" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.TextOrMaterial}}">
+              <ListBox Grid.Row="0" ItemsSource="{Binding Materials}" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                       IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Material}}" Name="MaterialList">
+                <ListBox.Styles>
+                  <Style Selector="ListBoxItem">
+                    <Setter Property="Padding" Value="12,6" />
+                  </Style>
+                </ListBox.Styles>
+                <ListBox.ItemTemplate>
+                  <DataTemplate DataType="vm:MaterialCardViewModel">
+                    <Grid ColumnDefinitions="96,*" ColumnSpacing="12">
+                      <Image Source="{Binding Ball}" Width="96" Height="96" Stretch="Uniform" VerticalAlignment="Top" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                      <StackPanel Grid.Column="1" Spacing="3">
+                        <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                        <TextBlock Text="{Binding Shader}" Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" />
+                        <StackPanel Orientation="Horizontal" Spacing="6">
+                          <Border Width="14" Height="14" CornerRadius="3" Background="{Binding Swatch}" BorderBrush="{DynamicResource PaneBorder}" BorderThickness="1" />
+                          <TextBlock Text="{Binding ColorText}" FontSize="12" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center" />
+                        </StackPanel>
+                        <ItemsControl ItemsSource="{Binding Layers}" IsVisible="{Binding HasLayers}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="vm:MaterialCardViewModel+LayerRow">
+                              <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,1">
+                                <Border Width="10" Height="10" CornerRadius="2" Background="{Binding Swatch}" BorderBrush="{DynamicResource PaneBorder}" BorderThickness="1" VerticalAlignment="Center" />
+                                <TextBlock FontSize="11" TextTrimming="CharacterEllipsis">
+                                  <Run Text="{Binding Name}" FontWeight="SemiBold" />
+                                  <Run Text="{Binding File}" />
+                                  <Run Text="{Binding Tint}" Foreground="{DynamicResource MutedText}" />
+                                </TextBlock>
+                              </StackPanel>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <ItemsControl ItemsSource="{Binding Textures}">
+                          <ItemsControl.ItemTemplate>
+                            <DataTemplate DataType="vm:MaterialCardViewModel+TextureRow">
+                              <StackPanel Margin="0,1" ToolTip.Tip="{Binding File}">
+                                <TextBlock FontSize="11" Classes="muted">
+                                  <Run Text="{Binding Slot}" />
+                                  <Run Text="{Binding Status}" Foreground="#D9534F" FontWeight="SemiBold" />
+                                </TextBlock>
+                                <TextBlock Text="{Binding File}" FontSize="11" FontFamily="{StaticResource MonoFont}" TextTrimming="LeadingCharacterEllipsis" />
+                              </StackPanel>
+                            </DataTemplate>
+                          </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{Binding Flags}" IsVisible="{Binding HasFlags}" FontSize="10" Classes="muted" TextWrapping="Wrap" />
+                      </StackPanel>
+                    </Grid>
+                  </DataTemplate>
+                </ListBox.ItemTemplate>
+              </ListBox>
+              <GridSplitter Grid.Row="1" ResizeDirection="Rows" Background="{DynamicResource PaneBorder}"
+                            IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Material}}" />
+              <ae:TextEditor Grid.Row="2" Name="TextPreview" IsReadOnly="True" ShowLineNumbers="True" WordWrap="False"
+                             FontFamily="{StaticResource MonoFont}" FontSize="12"
+                             HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
+            </Grid>
 
             <ScrollViewer HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto"
                           IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Image}}">

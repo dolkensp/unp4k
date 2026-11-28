@@ -16,6 +16,7 @@ public enum PreviewKind
 	Text,
 	Image,
 	Model,
+	Material,
 	Hex,
 	Error,
 }
@@ -48,6 +49,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[ObservableProperty] private Bitmap? _image;
 	[ObservableProperty] private HexLines? _hex;
 	[ObservableProperty] private unp4k.archive.Models.LoadedModel? _model;
+	[ObservableProperty] private IReadOnlyList<MaterialCardViewModel>? _materials;
 
 	/// <summary>
 	/// Raised (on the UI thread) when a preview has finished loading
@@ -106,7 +108,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
-	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null);
+	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null);
+
+	/// <summary>
+	/// Size of each material ball, in pixels
+	/// </summary>
+	public const Int32 MaterialBallSize = 96;
 
 	private static Result Load(VfsNode node, CancellationToken token)
 	{
@@ -137,6 +144,9 @@ public sealed partial class PreviewViewModel : ObservableObject
 						if (model.Warnings.Count > 0) summary += " " + String.Join(" ", model.Warnings);
 						return new Result(PreviewKind.Model, summary, Model: model);
 
+					case ContentKind.Xml or ContentKind.CryXml when file.Extension.Equals(".mtl", StringComparison.OrdinalIgnoreCase):
+						return LoadMaterials(file, token);
+
 					case ContentKind.Text:
 					case ContentKind.Xml:
 					case ContentKind.CryXml:
@@ -152,6 +162,28 @@ public sealed partial class PreviewViewModel : ObservableObject
 			default:
 				return new Result(PreviewKind.None);
 		}
+	}
+
+	/// <summary>
+	/// A material file: its materials as rendered balls with their details, above the XML
+	/// </summary>
+	private static Result LoadMaterials(VfsFile file, CancellationToken token)
+	{
+		var (text, truncated) = ContentInspector.ReadText(file, MaxTextBytes);
+		var library = unp4k.archive.Models.ModelLoader.LoadMaterials(file, cancellationToken: token);
+		token.ThrowIfCancellationRequested();
+
+		var materials = library.Materials.Where(m => m != null).Select(m => m!).ToList();
+		var balls = new UInt32[materials.Count][];
+		Parallel.For(0, materials.Count, new ParallelOptions { CancellationToken = token }, i => balls[i] = unp4k.archive.Models.MaterialPreview.Render(materials[i], MaterialBallSize * 2));
+
+		var parts = new List<String> { $"{materials.Count} material{(materials.Count == 1 ? "" : "s")}" };
+		if (library.Palette != null) parts.Add($"paint scheme {Path.GetFileNameWithoutExtension(library.Palette.RecordPath)}");
+		var missing = materials.Sum(m => m.Textures.Count(t => t.Found == false));
+		if (missing > 0) parts.Add($"{missing} texture file{(missing == 1 ? "" : "s")} not in the archive");
+		if (truncated) parts.Add($"XML shows the first {ItemViewModel.FormatSize(MaxTextBytes)}");
+
+		return new Result(PreviewKind.Material, String.Join(" · ", parts), text, IsXml: true, Materials: materials.Select((m, i) => (m, balls[i])).ToList());
 	}
 
 	private void Apply(Result result)
@@ -177,6 +209,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 			case PreviewKind.Model:
 				this.Model = result.Model;
 				break;
+
+			case PreviewKind.Material:
+				this.Materials = result.Materials!.Select(m => new MaterialCardViewModel(m.Material, ToBitmap(m.Ball, MaterialBallSize * 2))).ToList();
+				this.IsXml = result.Text!.Length <= MaxHighlightedChars;
+				this.Text = result.Text;
+				break;
 		}
 	}
 
@@ -188,9 +226,30 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.Hex = null;
 		this.Model = null;
 
+		if (this.Materials != null)
+		{
+			foreach (var card in this.Materials) card.Ball.Dispose();
+			this.Materials = null;
+		}
+
 		var image = this.Image;
 		this.Image = null;
 		image?.Dispose();
+	}
+
+	private static Bitmap ToBitmap(UInt32[] pixels, Int32 size)
+	{
+		var bitmap = new WriteableBitmap(new PixelSize(size, size), new Vector(96, 96), PixelFormat.Rgba8888, AlphaFormat.Opaque);
+
+		using (var buffer = bitmap.Lock())
+		{
+			for (var y = 0; y < size; y++)
+			{
+				System.Runtime.InteropServices.Marshal.Copy((Int32[])(Object)pixels, y * size, buffer.Address + y * buffer.RowBytes, size);
+			}
+		}
+
+		return bitmap;
 	}
 
 	private static Bitmap ToBitmap(DdsImage image)

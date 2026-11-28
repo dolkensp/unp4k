@@ -148,6 +148,15 @@ public partial class MainWindow : Window
 			case nameof(PreviewViewModel.IsXml):
 				this.TextPreview.SyntaxHighlighting = preview.IsXml ? HighlightingManager.Instance.GetDefinition("XML") : null;
 				break;
+
+			case nameof(PreviewViewModel.Kind):
+				// A material file splits the pane: materials above, XML below; plain text gets it all
+				var material = preview.Kind == PreviewKind.Material;
+				var rows = this.TextSplit.RowDefinitions;
+				rows[0].Height = material ? new GridLength(3, GridUnitType.Star) : new GridLength(0);
+				rows[1].Height = new GridLength(material ? 5 : 0);
+				rows[2].Height = new GridLength(material ? 2 : 1, GridUnitType.Star);
+				break;
 		}
 	}
 

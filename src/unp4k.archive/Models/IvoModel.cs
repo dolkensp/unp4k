@@ -58,7 +58,7 @@ namespace unp4k.archive.Models
 		/// </summary>
 		public String? MaterialPath { get; }
 
-		private IvoModel(Vector3[] positions, Vector2[] uvs, UInt32[] colors, Int32[] indices, IvoSubmesh[] submeshes, Vector3 min, Vector3 max, String? materialPath)
+		internal IvoModel(Vector3[] positions, Vector2[] uvs, UInt32[] colors, Int32[] indices, IvoSubmesh[] submeshes, Vector3 min, Vector3 max, String? materialPath)
 		{
 			this.Positions = positions;
 			this.Uvs = uvs;

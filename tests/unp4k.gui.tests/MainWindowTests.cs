@@ -349,6 +349,44 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void PreviewsAMaterialFileWithItsMaterials()
+	{
+		var path = Path.Combine(this._directory, "Models.p4k");
+		IvoBuilder.CubeArchive().Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.AddressText = "Data/Objects/test/cube.mtl";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Material, "the material preview");
+
+			var cards = viewModel.Preview.Materials!;
+			Assert.Equal(2, cards.Count);
+			Assert.Contains("not drawn", cards[0].Shader);
+
+			// The diffuse is found; the normal map is not in the archive
+			Assert.Equal(new[] { "TexSlot1 · diffuse", "TexSlot2 · normal" }, cards[1].Textures.Select(t => t.Slot));
+			Assert.Equal(new[] { "", "missing" }, cards[1].Textures.Select(t => t.Status));
+			Assert.Contains("1 texture file not in the archive", viewModel.Preview.Message);
+
+			// The XML is shown below the materials
+			Assert.True(window.FindControl<Avalonia.Controls.ListBox>("MaterialList")!.IsVisible);
+			Assert.Contains("SubMaterials", window.FindControl<AvaloniaEdit.TextEditor>("TextPreview")!.Text);
+
+			// The red texture shows on the ball
+			var ball = cards[1].Ball;
+			Assert.Equal(PreviewViewModel.MaterialBallSize * 2, ball.PixelSize.Width);
+			Screenshot(window, "11-material-preview");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void PreviewsA3DModelWithItsTexture()
 	{
 		var path = Path.Combine(this._directory, "Models.p4k");

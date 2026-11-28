@@ -17,10 +17,42 @@ namespace unp4k.archive.Models
 	/// <summary>
 	/// What a submesh is drawn with: a texture (RGBA, top row first) and/or a colour
 	/// </summary>
+	/// <summary>
+	/// A texture slot of a material: TexSlot1 (diffuse), TexSlot2 (normal), ...
+	/// </summary>
+	/// <param name="Found">Whether the .dds is in the archive (null when not checked)</param>
+	public sealed record MaterialTexture(String Map, String File, Boolean? Found);
+
+	/// <summary>
+	/// A layer of a layered material (MatLayers): its own .mtl, tinted
+	/// </summary>
+	/// <param name="Tint">sRGB tint (the palette colour when <paramref name="PaletteSlot"/> applies)</param>
+	/// <param name="PaletteSlot">PaletteTint: 1-3 select the paint scheme's entry A-C; 0 none</param>
+	public sealed record MaterialLayer(String Name, String Path, Vector3 Tint, Int32 PaletteSlot);
+
 	public sealed class ModelMaterial
 	{
 		public String Name { get; init; } = String.Empty;
 		public String Shader { get; init; } = String.Empty;
+
+		/// <summary>
+		/// Position in the .mtl's SubMaterials (what submeshes refer to)
+		/// </summary>
+		public Int32 Index { get; init; }
+
+		/// <summary>
+		/// Shader options from StringGenMask (DECAL, NORMAL_MAP, ...)
+		/// </summary>
+		public IReadOnlyList<String> Flags { get; init; } = Array.Empty<String>();
+
+		public String SurfaceType { get; init; } = String.Empty;
+		public IReadOnlyList<MaterialTexture> Textures { get; internal set; } = Array.Empty<MaterialTexture>();
+		public IReadOnlyList<MaterialLayer> Layers { get; init; } = Array.Empty<MaterialLayer>();
+
+		/// <summary>
+		/// The paint scheme entry (1-3) the colour came from, or 0
+		/// </summary>
+		public Int32 PaletteSlot { get; init; }
 
 		/// <summary>
 		/// Not drawn (NoDraw shader: proxies, placeholders)
@@ -48,6 +80,11 @@ namespace unp4k.archive.Models
 	{
 		public Vector3? Entry(Int32 slot) => slot switch { 1 => this.EntryA, 2 => this.EntryB, 3 => this.EntryC, _ => null };
 	}
+
+	/// <summary>
+	/// The materials of a .mtl file, by SubMaterials position
+	/// </summary>
+	public sealed record MaterialLibrary(String Path, IReadOnlyList<ModelMaterial?> Materials, ModelPalette? Palette, IReadOnlyList<String> Warnings);
 
 	/// <summary>
 	/// A model with its materials and textures, ready to render
@@ -133,6 +170,31 @@ namespace unp4k.archive.Models
 
 			var (min, max, radius) = VisibleBounds(mesh, materials);
 			return new LoadedModel { Mesh = mesh, Materials = materials, MaterialFile = materialFile, Palette = palette, Warnings = warnings, VisibleMin = min, VisibleMax = max, VisibleRadius = radius };
+		}
+
+		/// <summary>
+		/// Loads a .mtl on its own: each material with its diffuse texture (decoded at up to
+		/// <paramref name="maxTextureSize"/>), and whether each texture slot's file is in the archive.
+		/// The paint scheme is looked up by the .mtl's name, as for a model of the same name.
+		/// </summary>
+		public static MaterialLibrary LoadMaterials(VfsFile mtl, Int32 maxTextureSize = 256, CancellationToken cancellationToken = default, Boolean usePalette = true)
+		{
+			var warnings = new List<String>();
+			var root = TopRoot(mtl);
+			var palette = usePalette ? FindPalette(root, mtl, warnings, cancellationToken) : null;
+			var materials = ReadMaterials(mtl, root, palette, warnings);
+
+			cancellationToken.ThrowIfCancellationRequested();
+			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
+
+			// Mark which texture slots exist (runtime "$" textures are not files)
+			foreach (var material in materials)
+			{
+				if (material == null) continue;
+				material.Textures = material.Textures.Select(t => t with { Found = t.File.StartsWith('$') ? null : ResolveData(root, Path.ChangeExtension(t.File, ".dds")) != null }).ToList();
+			}
+
+			return new MaterialLibrary(mtl.FullPath, materials, palette, warnings);
 		}
 
 		private static (Vector3 Min, Vector3 Max, Single Radius) VisibleBounds(IvoModel mesh, IReadOnlyList<ModelMaterial?> materials)
@@ -255,20 +317,29 @@ namespace unp4k.archive.Models
 
 				if (dcb.MountAsync(cancellationToken).GetAwaiter().GetResult() is not DataForgeFolder { DataForge: var dataForge }) return null;
 
-				var name = Path.GetFileNameWithoutExtension(modelFile.Name);
 				XmlElement? record = null;
-				String? path = FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/tintpalettes/", "/" + name + "_default.xml");
+				String? path = null;
 
-				if (path != null)
+				// The model's name, then without trailing parts ("anvl_carrack_ext" -> "anvl_carrack"),
+				// so pieces of a ship (cockpit, exterior .mtl) find the ship's palette
+				foreach (var name in NameCandidates(Path.GetFileNameWithoutExtension(modelFile.Name)))
 				{
-					record = dataForge.ReadRecordByPathAsXml(path);
-				}
-				else if (FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/entities/", "/" + name + ".xml") is { } entityPath
-					&& dataForge.ReadRecordByPathAsXml(entityPath) is { } entity
-					&& PaletteReference(entity, modelFile) is { } reference)
-				{
-					record = dataForge.ReadRecordByReferenceAsXml(new XmlDocument(), reference);
-					path = record?.GetAttribute("__path") is { Length: > 0 } recordPath ? recordPath : entityPath;
+					path = FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/tintpalettes/", "/" + name + "_default.xml");
+
+					if (path != null)
+					{
+						record = dataForge.ReadRecordByPathAsXml(path);
+						break;
+					}
+
+					if (FindRecordPath(dataForge.PathToRecordMap.Keys, "libs/foundry/records/entities/", "/" + name + ".xml") is { } entityPath
+						&& dataForge.ReadRecordByPathAsXml(entityPath) is { } entity
+						&& PaletteReference(entity, modelFile) is { } reference)
+					{
+						record = dataForge.ReadRecordByReferenceAsXml(new XmlDocument(), reference);
+						path = record?.GetAttribute("__path") is { Length: > 0 } recordPath ? recordPath : entityPath;
+						break;
+					}
 				}
 
 				if (record?.SelectSingleNode("root") is not XmlElement tree) return null;
@@ -283,32 +354,49 @@ namespace unp4k.archive.Models
 			}
 		}
 
+		/// <summary>
+		/// A name, then with its last "_part" removed, down to two parts ("anvl_carrack")
+		/// </summary>
+		private static IEnumerable<String> NameCandidates(String name)
+		{
+			yield return name;
+
+			for (var cut = name.LastIndexOf('_'); cut > 0 && name.IndexOf('_') < cut; cut = name.LastIndexOf('_', cut - 1))
+			{
+				yield return name[..cut];
+			}
+		}
+
 		private static String? FindRecordPath(IEnumerable<String> paths, String prefix, String suffix) =>
 			paths.FirstOrDefault(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && p.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
 
 		/// <summary>
 		/// The palette paired with this model's geometry in an entity record: the first
-		/// <c>Palette</c> after a <c>Geometry</c> whose path is the model
+		/// <c>Palette</c> after a <c>Geometry</c> whose path is the model, else the entity's first palette
 		/// </summary>
 		private static Guid? PaletteReference(XmlElement entity, VfsFile modelFile)
 		{
-			var model = modelFile.RelativePath.Replace('\\', '/');
+			var model = Path.ChangeExtension(modelFile.RelativePath.Replace('\\', '/'), null);
 			var matched = false;
+			Guid? first = null;
 
 			foreach (var element in entity.SelectNodes("//Geometry | //Palette")!.OfType<XmlElement>())
 			{
 				if (element.Name == "Geometry")
 				{
-					var path = element.GetAttribute("path").Replace('\\', '/');
+					// Compared without extensions, so a .mtl named like the model matches too
+					var path = Path.ChangeExtension(element.GetAttribute("path").Replace('\\', '/'), null);
 					matched = path.Length > 0 && model.EndsWith(path, StringComparison.OrdinalIgnoreCase);
 				}
-				else if (matched && Guid.TryParse(element.GetAttribute("RootRecord"), out var reference) && reference != Guid.Empty)
+				else if (Guid.TryParse(element.GetAttribute("RootRecord"), out var reference) && reference != Guid.Empty)
 				{
-					return reference;
+					if (matched) return reference;
+					first ??= reference;
 				}
 			}
 
-			return null;
+			// A piece of the entity (an exterior .mtl, a cockpit): its default palette is the first
+			return first;
 		}
 
 		private static Vector3? ByteColor(XmlElement? element) =>
@@ -330,8 +418,8 @@ namespace unp4k.archive.Models
 			// A material file is either one material, or a list of sub-materials indexed by position
 			var subMaterials = top.SelectSingleNode("SubMaterials")?.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "Material").ToList();
 
-			if (subMaterials == null || subMaterials.Count == 0) materials.Add(ToMaterial(top, root, palette, warnings));
-			else materials.AddRange(subMaterials.Select(m => ToMaterial(m, root, palette, warnings)));
+			if (subMaterials == null || subMaterials.Count == 0) materials.Add(ToMaterial(top, 0, root, palette, warnings));
+			else materials.AddRange(subMaterials.Select((m, i) => ToMaterial(m, i, root, palette, warnings)));
 
 			return materials;
 		}
@@ -351,8 +439,9 @@ namespace unp4k.archive.Models
 			}
 		}
 
-		private static ModelMaterial ToMaterial(XmlElement element, VfsFolder root, ModelPalette? palette, List<String> warnings)
+		private static ModelMaterial ToMaterial(XmlElement element, Int32 index, VfsFolder root, ModelPalette? palette, List<String> warnings)
 		{
+			var paletteSlot = 0;
 			var shader = element.GetAttribute("Shader");
 			var texture = DiffuseTexture(element);
 			var color = ParseColor(element.GetAttribute("Diffuse")) ?? Vector3.One;
@@ -370,6 +459,7 @@ namespace unp4k.archive.Models
 				if (Int32.TryParse(layer.GetAttribute("PaletteTint"), out var slot) && palette?.Entry(slot) is { } paint)
 				{
 					srgbTint = paint;
+					paletteSlot = slot;
 					tint = Vector3.One;
 				}
 
@@ -408,6 +498,17 @@ namespace unp4k.archive.Models
 			{
 				Name = element.GetAttribute("Name"),
 				Shader = shader,
+				Index = index,
+				Flags = element.GetAttribute("StringGenMask").Split('%', StringSplitOptions.RemoveEmptyEntries),
+				SurfaceType = element.GetAttribute("SurfaceType"),
+				Textures = element.SelectNodes("Textures/Texture")!.OfType<XmlElement>().Select(t => new MaterialTexture(t.GetAttribute("Map"), t.GetAttribute("File"), null)).ToList(),
+				Layers = element.SelectNodes("MatLayers/Layer")!.OfType<XmlElement>().Select(l =>
+				{
+					var slot = Int32.TryParse(l.GetAttribute("PaletteTint"), out var s) ? s : 0;
+					var tint = palette?.Entry(slot) ?? LinearToSrgb(ParseColor(l.GetAttribute("TintColor")) ?? Vector3.One);
+					return new MaterialLayer(l.GetAttribute("Name"), l.GetAttribute("Path"), tint, slot);
+				}).ToList(),
+				PaletteSlot = paletteSlot,
 				AlphaCutoff = (Byte)Math.Clamp(alphaTest * 255, 0, 255),
 				// Mesh decals without a diffuse map (stencils, paint masks) would draw as solid overlays
 				Hidden = shader.Equals("NoDraw", StringComparison.OrdinalIgnoreCase) || (texture == null && shader.Equals("MeshDecal", StringComparison.OrdinalIgnoreCase)),

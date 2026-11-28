@@ -132,7 +132,10 @@ public static class IvoBuilder
 			  <SubMaterials>
 			    <Material Name="proxy" Shader="NoDraw" Diffuse="1,0,0" />
 			    <Material Name="painted" Shader="Illum" Diffuse="1,1,1">
-			      <Textures><Texture Map="TexSlot1" File="Objects/test/textures/red_diff.tif" /></Textures>
+			      <Textures>
+			        <Texture Map="TexSlot1" File="Objects/test/textures/red_diff.tif" />
+			        <Texture Map="TexSlot2" File="Objects/test/textures/red_ddn.tif" />
+			      </Textures>
 			    </Material>
 			  </SubMaterials>
 			</Material>

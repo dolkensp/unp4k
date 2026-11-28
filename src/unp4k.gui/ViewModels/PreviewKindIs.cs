@@ -13,12 +13,18 @@ public sealed class PreviewKindIs : IValueConverter
 	public static readonly PreviewKindIs Model = new(PreviewKind.Model);
 	public static readonly PreviewKindIs Hex = new(PreviewKind.Hex);
 	public static readonly PreviewKindIs Error = new(PreviewKind.Error);
+	public static readonly PreviewKindIs Material = new(PreviewKind.Material);
 
-	private readonly PreviewKind _kind;
+	/// <summary>
+	/// The text editor shows text, and a material file's XML under its materials
+	/// </summary>
+	public static readonly PreviewKindIs TextOrMaterial = new(PreviewKind.Text, PreviewKind.Material);
 
-	private PreviewKindIs(PreviewKind kind) => this._kind = kind;
+	private readonly PreviewKind[] _kinds;
 
-	public Object Convert(Object? value, Type targetType, Object? parameter, CultureInfo culture) => value is PreviewKind kind && kind == this._kind;
+	private PreviewKindIs(params PreviewKind[] kinds) => this._kinds = kinds;
+
+	public Object Convert(Object? value, Type targetType, Object? parameter, CultureInfo culture) => value is PreviewKind kind && Array.IndexOf(this._kinds, kind) >= 0;
 
 	public Object ConvertBack(Object? value, Type targetType, Object? parameter, CultureInfo culture) => throw new NotSupportedException();
 }

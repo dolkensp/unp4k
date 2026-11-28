@@ -120,5 +120,7 @@ with a `<Palette RootRecord="guid">`; the first pair is the default, and liverie
 path>` override. The default palette is also findable by name:
 `libs/foundry/records/tintpalettes/brand/<maker>/<ship>/<model name>_default.xml`. Not every ship
 has one (the Asgard only has named liveries). The preview tries the `_default` record first, then
-the entity record named after the model. Both are lookups by name, so no scan of every record is
+the entity record named after the model. It repeats both with trailing `_part`s dropped
+(`anvl_carrack_ext` → `anvl_carrack`), so ship pieces and exterior `.mtl` files find the ship's
+palette. Both are lookups by name, so no scan of every record is
 needed.
