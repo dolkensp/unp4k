@@ -87,7 +87,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// The preview again, after Show as Hex
 	/// </summary>
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
-	private Task ShowPreviewAgain() => this._node is { } node ? this.ShowAsync(node) : Task.CompletedTask;
+	private Task ShowPreviewAgain() => this._node is { } node ? this.ShowAsync(node, force: true) : Task.CompletedTask;
 
 	/// <summary>
 	/// Hex, or back to the preview (View > Show as Hex)
@@ -136,8 +136,16 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	[ObservableProperty] private Boolean _autoOrbit;
 
+	/// <summary>
+	/// Auto-Orbit chosen (menu, toolbar, O): remembered. Handling the view stops the turning for
+	/// that model only.
+	/// </summary>
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
-	private void ToggleAutoOrbit() => this.AutoOrbit = !this.AutoOrbit;
+	public void ToggleAutoOrbit()
+	{
+		this.AutoOrbit = !this.AutoOrbit;
+		if (this._settings is { } settings) { settings.AutoOrbit = this.AutoOrbit; settings.Save(); }
+	}
 
 	/// <summary>
 	/// Keep the preview's floating window above other windows (View > Preview Always on Top)
@@ -219,7 +227,6 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 		settings.ViewMode = this.ViewMode.ToString();
 		settings.PreferGpu = this.UseGpu;
-		settings.AutoOrbit = this.AutoOrbit;
 		settings.IncludeLoadout = this.IncludeLoadout;
 		settings.IncludeInteriors = this.IncludeInteriors;
 		settings.AutoPlayAudio = this.AutoPlayAudio;
@@ -230,7 +237,6 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	partial void OnViewModeChanged(unp4k.archive.Models.ModelViewMode value) => this.SaveSettings();
 	partial void OnUseGpuChanged(Boolean value) => this.SaveSettings();
-	partial void OnAutoOrbitChanged(Boolean value) => this.SaveSettings();
 	partial void OnAutoPlayAudioChanged(Boolean value) => this.SaveSettings();
 	partial void OnLoopAudioChanged(Boolean value) => this.SaveSettings();
 	partial void OnWordWrapChanged(Boolean value) => this.SaveSettings();
@@ -248,7 +254,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private void ApplyModelOptions()
 	{
 		if (this.Kind == PreviewKind.Model && this.Animation == null) this.ReloadModel();
-		else if (this.Kind == PreviewKind.Loading && this._node is VfsFile file && unp4k.gui.ViewModels.MainWindowViewModel.IsModel(file)) _ = this.ShowAsync(file);
+		else if (this.Kind == PreviewKind.Loading && this._node is VfsFile file && unp4k.gui.ViewModels.MainWindowViewModel.IsModel(file)) _ = this.ShowAsync(file, force: true);
 	}
 
 	/// <summary>
@@ -282,8 +288,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.Title = this.Subtitle = String.Empty;
 	}
 
-	public async Task ShowAsync(VfsNode? node)
+	public async Task ShowAsync(VfsNode? node, Boolean force = false)
 	{
+		// Already shown (or loading): a list re-sorted or filtered selects it again
+		if (!force && node != null && node == this._node && this.Kind is not (PreviewKind.Error or PreviewKind.None)) return;
+
 		this._cancellation?.Cancel();
 		var cancellation = this._cancellation = new CancellationTokenSource();
 		var token = cancellation.Token;
@@ -666,7 +675,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		var size = Math.Max(value.Width, value.Height);
 		BackgroundWork.Shared.Run(() => DdsDecoder.Decode(file, size)).ContinueWith(task =>
 		{
-			if (this._imageFile != file) return;
+			if (this._imageFile != file || this.SelectedMip != value) return;
 
 			if (task.IsCompletedSuccessfully)
 			{
@@ -922,28 +931,43 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
+	private Int32 _playRequest;
+
 	private void PlayFrom(Double fraction)
 	{
 		if (this.AudioClip is not { } clip) return;
 
 		var fromFrame = (Int32)(fraction * clip.Frames);
-		this._playFrom = clip.SampleRate == 0 ? 0 : fromFrame / (Double)clip.SampleRate;
+		var from = clip.SampleRate == 0 ? 0 : fromFrame / (Double)clip.SampleRate;
+		var request = ++this._playRequest;
+		var ticket = unp4k.gui.Views.AudioPlayer.NextGeneration();
 
-		try
+		// Building the WAV and writing it for the player takes a moment for a long sound: off the UI thread
+		BackgroundWork.Shared.Run(() =>
 		{
-			unp4k.gui.Views.AudioPlayer.Play(clip.ToWav(fromFrame), clip.Duration - TimeSpan.FromSeconds(this._playFrom));
-		}
-		catch (Exception ex) when (ex is InvalidOperationException or System.ComponentModel.Win32Exception or IOException)
+			var wav = clip.ToWav(fromFrame);
+			unp4k.gui.Views.AudioPlayer.Play(wav, clip.Duration - TimeSpan.FromSeconds(from), ticket);
+		}).ContinueWith(task =>
 		{
-			this.Message = $"Could not play: {ex.Message}";
-			return;
-		}
+			if (request != this._playRequest || this.AudioClip != clip)
+			{
+				// A later play, a seek or another sound took over
+				return;
+			}
 
-		this._pausedAt = -1;
-		this.IsPlaying = true;
-		this._playClock = System.Diagnostics.Stopwatch.StartNew();
-		this._playTimer ??= new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(40), Avalonia.Threading.DispatcherPriority.Background, (_, _) => this.TickAudio());
-		this._playTimer.Start();
+			if (!task.IsCompletedSuccessfully)
+			{
+				this.Message = $"Could not play: {task.Exception?.GetBaseException().Message}";
+				return;
+			}
+
+			this._playFrom = from;
+			this._pausedAt = -1;
+			this.IsPlaying = true;
+			this._playClock = System.Diagnostics.Stopwatch.StartNew();
+			this._playTimer ??= new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(40), Avalonia.Threading.DispatcherPriority.Background, (_, _) => this.TickAudio());
+			this._playTimer.Start();
+		}, TaskScheduler.FromCurrentSynchronizationContext());
 	}
 
 	private void TickAudio()
@@ -979,6 +1003,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
 	public void StopAudio()
 	{
+		this._playRequest++;
 		unp4k.gui.Views.AudioPlayer.Stop();
 		this._playTimer?.Stop();
 		this.IsPlaying = false;
@@ -1062,12 +1087,17 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private CancellationTokenSource? _variantCancellation;
 
 	/// <summary>
+	/// The paint lookup: apart from reloads, so toggling Loadout while it runs does not lose the list
+	/// </summary>
+	private CancellationTokenSource? _variantLookup;
+
+	/// <summary>
 	/// Looks up the model's variants after it is shown (it reads game database records)
 	/// </summary>
 	private void FindVariants(VfsFile file)
 	{
-		this._variantCancellation?.Cancel();
-		var token = (this._variantCancellation = new CancellationTokenSource()).Token;
+		this._variantLookup?.Cancel();
+		var token = (this._variantLookup = new CancellationTokenSource()).Token;
 
 		BackgroundWork.Shared.Run(() => unp4k.archive.Models.ModelLoader.FindVariants(file, token), token).ContinueWith(task =>
 		{
@@ -1128,7 +1158,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		switch (node)
 		{
 			case VfsFolder folder:
-				return new Result(PreviewKind.Info, $"{folder.Folders.Count:N0} folders, {folder.FileCount:N0} files");
+				return new Result(PreviewKind.Info, $"{Count(folder.Folders.Count, "folder")}, {Count(folder.FileCount, "file")}");
 
 			case VfsFile { IsContainer: true } container:
 				var kind = ContainerKinds.Get(container.Name) == ContainerKind.DataForge ? "DataForge database" : "archive";
@@ -1338,6 +1368,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 				break;
 
 			case PreviewKind.Model:
+				// Each model starts turning if Auto-Orbit is on (dragging the last one stopped it for that one)
+				if (this._settings is { } orbit) this.AutoOrbit = orbit.AutoOrbit;
 				this.Model = result.Model;
 				this._modelFile = result.File;
 				if (result.File != null) this.FindVariants(result.File);
@@ -1386,7 +1418,13 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.AudioSource = null;
 		this._bank = null;
 		this.BankMedia = Array.Empty<BankMediaItem>();
+		this._settingMedia = true;
+		this.SelectedMedia = null;
+		this._settingMedia = false;
+		this.Clips = Array.Empty<ClipChoice>();
+		this.SelectedClip = null;
 		this._variantCancellation?.Cancel();
+		this._variantLookup?.Cancel();
 		this._settingVariants = true;
 		this.Variants = Array.Empty<unp4k.archive.Models.ModelVariant>();
 		this.SelectedVariant = null;
@@ -1443,6 +1481,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 		return bitmap;
 	}
+
+	public static String Count(Int32 count, String noun) => $"{count:N0} {noun}{(count == 1 ? String.Empty : "s")}";
 
 	private static String Describe(VfsNode node) => node switch
 	{

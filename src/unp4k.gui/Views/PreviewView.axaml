@@ -150,7 +150,7 @@
             <Rectangle Width="1" Margin="3,2" Fill="{DynamicResource PaneBorder}" />
             <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" IsVisible="{Binding !HasAnimation}" />
             <ToggleButton IsChecked="{Binding IncludeInteriors}" ToolTip.Tip="Put the interior, hangars and bays in place (ships' object containers); large ships take a while" Content="Interior" IsVisible="{Binding !HasAnimation}" />
-            <ToggleButton IsChecked="{Binding AutoOrbit}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning">
+            <ToggleButton IsChecked="{Binding AutoOrbit, Mode=OneWay}" Command="{Binding ToggleAutoOrbitCommand}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning">
               <StackPanel Orientation="Horizontal" Spacing="4">
                 <PathIcon Data="{StaticResource Icon.Loop}" Width="10" Height="10" />
                 <TextBlock Text="Orbit" />

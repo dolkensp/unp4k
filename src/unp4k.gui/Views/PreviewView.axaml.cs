@@ -220,7 +220,7 @@ public partial class PreviewView : UserControl
 				break;
 
 			case PreviewKind.Model when e.Key == Avalonia.Input.Key.O:
-				preview.AutoOrbit = !preview.AutoOrbit;
+				preview.ToggleAutoOrbit();
 				break;
 
 			default:
@@ -239,6 +239,10 @@ public partial class PreviewView : UserControl
 
 		var name = Path.GetFileNameWithoutExtension(preview.Title.Replace(".dds", String.Empty, StringComparison.OrdinalIgnoreCase));
 		var pixels = preview.ImagePixels;
+		var channel = preview.SelectedChannel;
+		var channelPixels = pixels != null && channel != "RGBA" ? ChannelPixels(preview) : null;
+		var picture = preview.PictureBytes;
+		var shownBitmap = preview.Image;
 		var keep = pixels == null && preview.PictureBytes != null && preview.PictureBytes.AsSpan().StartsWith(new Byte[] { 0x89, (Byte)'P', (Byte)'N', (Byte)'G' });
 		var target = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
 		{
@@ -254,14 +258,14 @@ public partial class PreviewView : UserControl
 		{
 			if (pixels != null)
 			{
-				var rgba = preview.SelectedChannel == "RGBA" ? pixels.Rgba : ChannelPixels(preview);
+				var rgba = channelPixels ?? pixels.Rgba;
 				await File.WriteAllBytesAsync(path, unp4k.archive.Models.PngWriter.Encode(rgba, pixels.Width, pixels.Height));
 			}
 			else if (keep)
 			{
-				await File.WriteAllBytesAsync(path, preview.PictureBytes!);
+				await File.WriteAllBytesAsync(path, picture!);
 			}
-			else if (preview.Image is { } bitmap)
+			else if (shownBitmap is { } bitmap)
 			{
 				bitmap.Save(path);
 			}
@@ -369,7 +373,7 @@ public partial class PreviewView : UserControl
 	/// </summary>
 	private async Task SaveAudioAsync(Boolean ogg)
 	{
-		if (this._preview is not { AudioClip: { } clip } preview || TopLevel.GetTopLevel(this) is not { } top) return;
+		if (this._preview is not { AudioClip: { } clip, AudioSource: { } source } preview || TopLevel.GetTopLevel(this) is not { } top) return;
 
 		var name = Path.GetFileNameWithoutExtension(preview.SelectedMedia?.Media.Id.ToString() ?? preview.Title);
 		var extension = ogg ? ".ogg" : ".wav";
@@ -385,7 +389,6 @@ public partial class PreviewView : UserControl
 
 		try
 		{
-			var source = preview.AudioSource!;
 			var bytes = ogg ? (source.AsSpan().StartsWith("OggS"u8) ? source : unp4k.archive.Audio.WwiseVorbis.ToOgg(source)) : clip.ToWav();
 			await File.WriteAllBytesAsync(path, bytes);
 			MainWindow.Current?.Notify($"Saved {Path.GetFileName(path)}", path);

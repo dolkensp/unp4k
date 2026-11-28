@@ -327,6 +327,15 @@ public sealed class ModelPreview : Border
 		this.Refresh();
 	}
 
+	/// <summary>
+	/// Capture taken away (another window, a menu): the drag ends
+	/// </summary>
+	protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)
+	{
+		base.OnPointerCaptureLost(e);
+		this._dragFrom = null;
+	}
+
 	protected override void OnPointerReleased(PointerReleasedEventArgs e)
 	{
 		base.OnPointerReleased(e);

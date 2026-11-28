@@ -1,4 +1,5 @@
 using Avalonia;
+using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
 using unp4k.gui.ViewModels;
@@ -14,8 +15,21 @@ public partial class App : Application
 	{
 		if (this.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
 		{
+			// Closing the main window ends the app, even with a pane floating in its own window
+			desktop.ShutdownMode = ShutdownMode.OnMainWindowClose;
+
 			var viewModel = new MainWindowViewModel();
 			viewModel.UseSettings(AppSettings.Load());
+
+			// Anything that slips through on the UI thread is reported, not fatal
+			Avalonia.Threading.Dispatcher.UIThread.UnhandledException += (_, e) =>
+			{
+				if (e.Exception is OperationCanceledException) { e.Handled = true; return; }
+
+				Console.Error.WriteLine(e.Exception);
+				viewModel.Notify($"Something went wrong: {e.Exception.Message}", isError: true, details: new[] { e.Exception.ToString() });
+				e.Handled = true;
+			};
 			desktop.MainWindow = new MainWindow { DataContext = viewModel };
 			desktop.Exit += (_, _) =>
 			{

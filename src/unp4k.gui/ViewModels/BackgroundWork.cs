@@ -20,6 +20,11 @@ public sealed class BackgroundWork
 
 	public Task<T> Run<T>(Func<Task<T>> work, CancellationToken cancellationToken = default) => this.Track(Task.Run(work, cancellationToken));
 
+	/// <summary>
+	/// Counts work started elsewhere (a container being opened) as running
+	/// </summary>
+	public void Watch(Task task) => this.Track(task);
+
 	private TTask Track<TTask>(TTask task) where TTask : Task
 	{
 		lock (this._lock) this._running.Add(task);

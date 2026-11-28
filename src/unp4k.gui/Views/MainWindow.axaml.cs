@@ -107,7 +107,8 @@ public partial class MainWindow : Window
 		switch (e.PropertyName)
 		{
 			case nameof(PreviewViewModel.AlwaysOnTop):
-				// Float on top is for the preview's own window: float it out if it is docked
+				// Float on top is for the preview's own window: show it if hidden, float it out if docked
+				if (this._viewModel!.Preview.AlwaysOnTop && !factory.ShowPreview) factory.TogglePane(explorer: false);
 				if (this._viewModel!.Preview.AlwaysOnTop && !factory.IsPreviewFloating && factory.Preview != null) factory.FloatDockable(factory.Preview);
 				factory.ApplyAlwaysOnTop();
 				break;
@@ -544,6 +545,23 @@ public partial class MainWindow : Window
 		items ??= this._viewModel.SelectedItems.Count > 0 ? this._viewModel.SelectedItems
 			: this._viewModel.SelectedItem is { } selected ? new[] { selected } : Array.Empty<ItemViewModel>();
 
+		if (this._viewModel.IsExporting)
+		{
+			this._viewModel.Notify("An export is already running: wait for it to finish, or cancel it first", isError: true);
+			return;
+		}
+
+		// Search results with nothing selected: the results, not the folder behind them
+		if (items.Count == 0 && this._viewModel.IsSearchMode)
+		{
+			var results = this._viewModel.Items.Where(i => !i.IsNested).ToList();
+			if (results.Count == 0) return;
+
+			var answer = await Dialogs.AskAsync(this, "Export results", $"Nothing is selected. Export all {results.Count:N0} search results (with their related files)?", "Export Results…", "Cancel");
+			if (answer != "Export Results…") return;
+			items = results;
+		}
+
 		var models = items.Select(i => i.Node).OfType<VfsFile>().Where(MainWindowViewModel.IsModel).ToList();
 		if (models.Count > 0 && models.Count == items.Count)
 		{
@@ -649,6 +667,11 @@ public partial class MainWindow : Window
 	private async Task PickAndExportAsync(IReadOnlyList<ItemViewModel> items)
 	{
 		if (this._viewModel == null) return;
+		if (this._viewModel.IsExporting)
+		{
+			this._viewModel.Notify("An export is already running: wait for it to finish, or cancel it first", isError: true);
+			return;
+		}
 
 		var what = items.Count switch
 		{

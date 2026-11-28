@@ -23,6 +23,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	private readonly Stack<Place> _back = new();
 	private readonly Stack<Place> _forward = new();
 
+	/// <summary>
+	/// Selected when the search results arrive (Back to a search)
+	/// </summary>
+	private VfsNode? _pendingSelection;
+
 	private Place? Here() => this.CurrentFolder == null ? null : new Place(this.CurrentFolder, this.SelectedItem?.Node, this.IsSearchMode ? this.SearchText : null);
 	private readonly DispatcherTimer _memoryTimer;
 	private CancellationTokenSource? _listing;
@@ -174,8 +179,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		VfsFolder? database = null;
 		if (this.BlendDatabase && this.DecodeContents && root is P4kFolder && root.FindFolder("Data") is { } data && data.FindFile("Game2.dcb") is { IsContainer: true } dcb)
 		{
-			database = await this.MountAsync(dcb);
-			if (database == null || this.Root != root) return;
+			// Its own wait: other busy tasks (opening a container, a path) must not cancel the blend
+			this.StatusText = "Opening the game database to blend it into Data…";
+			try
+			{
+				var mount = dcb.MountAsync();
+				BackgroundWork.Shared.Watch(mount);
+				database = await mount;
+			}
+			catch (Exception ex) when (ex is not OperationCanceledException)
+			{
+				this.Notify($"Could not open the game database to blend it in: {ex.Message}", isError: true);
+				return;
+			}
+
+			if (this.Root != root) return;
 		}
 
 		var current = this.CurrentFolder;
@@ -301,6 +319,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		{
 			var stopwatch = Stopwatch.StartNew();
 			var root = await Task.Run(() => VfsOpen.OpenFile(path), cancellation.Token);
+
+			// Cancelled (or another file chosen) while it opened: this one is not wanted
+			if (cancellation.IsCancellationRequested)
+			{
+				VfsOpen.Close(root);
+				throw new OperationCanceledException();
+			}
 			var elapsed = stopwatch.Elapsed;
 
 			this.CloseRoot();
@@ -373,6 +398,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			if (value) { _ = this.ApplyBlendAsync(); return; }
 			if (this.CurrentFolder is OverlayFolder overlay) this.CurrentFolder = overlay.Primary ?? this.Root;
 			this.Overlay = null;
+			this._back.Clear();
+			this._forward.Clear();
 			this.OnPropertyChanged(nameof(this.ViewRoot));
 		}
 
@@ -446,7 +473,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 			this.ShowItems(t.Result);
 			this.SelectedItem = selected;
-			this.StatusText = $"{this._rootStatus} · {folder.Folders.Count:N0} folders, {folder.FileCount:N0} files here";
+			this.StatusText = $"{this._rootStatus} · {PreviewViewModel.Count(folder.Folders.Count, "folder")}, {PreviewViewModel.Count(folder.FileCount, "file")} here";
 
 			if (this.SelectedItem == null) _ = this.Preview.ShowAsync(folder);
 		}, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
@@ -528,8 +555,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		return outermost;
 	}
 
+	/// <summary>
+	/// The list is being rebuilt around the same selection (a sort, the filter): the preview stays
+	/// </summary>
+	private Boolean _rebuildingList;
+
 	partial void OnSelectedItemChanged(ItemViewModel? value)
 	{
+		if (this._rebuildingList) return;
 		if (value != null) _ = this.Preview.ShowAsync(value.Node);
 		else if (this.CurrentFolder != null && !this.IsSearchMode) _ = this.Preview.ShowAsync(this.CurrentFolder);
 	}
@@ -546,8 +579,17 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	private void GoTo(Place place)
 	{
-		this.Navigate(place.Folder, record: false, select: place.Selected);
-		if (place.Search != null) this.SearchText = place.Search;
+		if (place.Search != null)
+		{
+			// Straight back to the results, with the result that was selected
+			this._pendingSelection = place.Selected;
+			this.CurrentFolder = place.Folder;
+			this.SearchText = place.Search;
+		}
+		else
+		{
+			this.Navigate(place.Folder, record: false, select: place.Selected);
+		}
 		this.UpdateCommands();
 	}
 
@@ -614,7 +656,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		try
 		{
 			var stopwatch = Stopwatch.StartNew();
-			var folder = await container.MountAsync(cancellation.Token);
+			// The mount itself is shared and runs on if this wait is cancelled; it reads the archive, so it is watched
+			var mount = container.MountAsync();
+			BackgroundWork.Shared.Watch(mount);
+			var folder = await mount.WaitAsync(cancellation.Token);
 			this._rootStatus = $"{this._rootStatus.Split(" · ")[0]} · opened {container.Name} in {stopwatch.Elapsed.TotalSeconds:0.00} s";
 			return folder;
 		}
@@ -738,7 +783,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			{
 				node = await (this.ViewRoot ?? root).ResolveAsync(candidate) ?? await root.ResolveAsync(candidate);
 			}
-			catch (Exception ex) when (ex is IOException or InvalidDataException)
+			catch (Exception ex) when (ex is IOException or InvalidDataException or OperationCanceledException)
 			{
 			}
 
@@ -793,7 +838,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 					break;
 			}
 		}
-		catch (Exception ex) when (ex is not OperationCanceledException)
+		catch (OperationCanceledException)
+		{
+			this.StatusText = "Cancelled";
+		}
+		catch (Exception ex)
 		{
 			this.StatusText = $"Could not open {this.AddressText}: {ex.Message}";
 		}
@@ -819,8 +868,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		if (this.Settings is { } settings) { settings.SortColumn = column; settings.SortAscending = this._sortAscending; settings.Save(); }
 
 		var selected = this.SelectedItem;
+		this._rebuildingList = true;
 		this.ShowItems(this.Sorted(this._topItems.ToList()));
 		this.SelectedItem = selected;
+		this._rebuildingList = false;
 	}
 
 	/// <summary>
@@ -844,9 +895,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	partial void OnFilterTextChanged(String value)
 	{
 		var selected = this.SelectedItem;
+		this._rebuildingList = true;
 		this.Items = new BatchObservableCollection<ItemViewModel>(FileNesting.Flatten(this.Filtered(this._topItems)));
 		this.UpdateEmptyText();
-		if (selected != null && this.Items.Contains(selected)) this.SelectedItem = selected;
+		this.SelectedItem = selected != null && this.Items.Contains(selected) ? selected : null;
+		this._rebuildingList = false;
+
+		// Filtered out: the folder is previewed instead
+		if (this.SelectedItem == null && selected != null && this.CurrentFolder != null) _ = this.Preview.ShowAsync(this.CurrentFolder);
 	}
 
 	[RelayCommand]
@@ -971,8 +1027,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 			this.IsSearchMode = true;
 			this.SearchBanner = more ? $"Showing the first {MaxSearchResults:N0} results. Add words, ext:dds or type:model to narrow the search." : null;
 			this.ShowItems(this.Sorted(FileNesting.Nest(results)));
-			this.SelectedItem = null;
-			this.Preview.Clear();
+			var pending = this._pendingSelection;
+			this._pendingSelection = null;
+			this.SelectedItem = pending == null ? null : this.Items.FirstOrDefault(i => i.Node == pending);
+			if (this.SelectedItem == null) this.Preview.Clear();
 			this.StatusText = $"{(more ? "First " : String.Empty)}{results.Count:N0} results for \"{text.Trim()}\"{(scope != null ? $" in {scope.Name}" : String.Empty)} in {stopwatch.Elapsed.TotalMilliseconds:0} ms"
 				+ (query.UnknownTypes.Count > 0 ? $" · unknown type {String.Join(", ", query.UnknownTypes)} ignored (known: {String.Join(", ", SearchQuery.Types.Keys)})" : String.Empty);
 		}
@@ -1198,6 +1256,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	private CancellationTokenSource? _export;
 
+	public Boolean IsExporting => this._export != null;
+
 	private CancellationTokenSource BeginBusy(String text)
 	{
 		this._busy?.Cancel();
@@ -1255,6 +1315,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		catch (OperationCanceledException)
 		{
 			this.StatusText = "Export cancelled";
+		}
+		catch (Exception ex)
+		{
+			this.Notify($"Export failed: {ex.Message}", isError: true, details: new[] { ex.ToString() });
 		}
 		finally
 		{

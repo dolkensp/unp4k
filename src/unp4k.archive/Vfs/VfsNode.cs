@@ -142,21 +142,26 @@ namespace unp4k.archive.Vfs
 
 		/// <summary>
 		/// Opens a container file as a folder. Mounting runs once; later calls get the same folder.
+		/// Cancelling stops waiting, not the mount: it is shared by every caller, so one caller giving
+		/// up does not fail it for the others (and the next call finds it done).
 		/// </summary>
 		public Task<VfsFolder> MountAsync(CancellationToken cancellationToken = default)
 		{
 			if (!this.IsContainer) throw new InvalidOperationException($"{this.Name} is not a container");
 
+			Task<VfsFolder> mount;
 			lock (this)
 			{
-				// Retry after a failed or cancelled mount
+				// Retry after a failed mount
 				if (this._mount == null || this._mount.IsFaulted || this._mount.IsCanceled)
 				{
-					this._mount = Task.Run(() => this.Mount(cancellationToken), cancellationToken);
+					this._mount = Task.Run(() => this.Mount(CancellationToken.None));
 				}
 
-				return this._mount;
+				mount = this._mount;
 			}
+
+			return cancellationToken.CanBeCanceled ? mount.WaitAsync(cancellationToken) : mount;
 		}
 
 		protected virtual VfsFolder Mount(CancellationToken cancellationToken) => throw new NotSupportedException();

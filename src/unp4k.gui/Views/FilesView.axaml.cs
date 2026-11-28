@@ -100,9 +100,8 @@ public partial class FilesView : UserControl
 			if (index < 0) return;
 
 			e.Handled = true;
-			this._viewModel.SelectedItem = items[index];
-			this.FileList.SelectedItems?.Clear();
 			this.FileList.SelectedItem = items[index];
+			this.FileList.ScrollIntoView(index);
 		};
 
 		this.FilterBox.AddHandler(KeyDownEvent, (_, e) =>

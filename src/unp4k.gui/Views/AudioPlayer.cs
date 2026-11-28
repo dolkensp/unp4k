@@ -20,9 +20,27 @@ public static partial class AudioPlayer
 	private static Stopwatch? _windowsPlaying;
 	private static TimeSpan _windowsLength;
 
-	public static void Play(Byte[] wav, TimeSpan length)
+	private static readonly Lock Gate = new();
+	private static Int32 _generation;
+
+	/// <summary>
+	/// A ticket for the next sound: a Play with an older one (overtaken by a Stop or another Play
+	/// while its WAV was prepared) does nothing
+	/// </summary>
+	public static Int32 NextGeneration() => Interlocked.Increment(ref _generation);
+
+	public static void Play(Byte[] wav, TimeSpan length, Int32? generation = null)
 	{
-		Stop();
+		lock (Gate)
+		{
+			if (generation is { } ticket && ticket != Volatile.Read(ref _generation)) return;
+			PlayLocked(wav, length);
+		}
+	}
+
+	private static void PlayLocked(Byte[] wav, TimeSpan length)
+	{
+		StopLocked();
 
 		var file = _file = Path.Combine(Path.GetTempPath(), $"unp4k-preview-{Environment.ProcessId}.wav");
 		File.WriteAllBytes(file, wav);
@@ -41,6 +59,12 @@ public static partial class AudioPlayer
 	}
 
 	public static void Stop()
+	{
+		Interlocked.Increment(ref _generation);
+		lock (Gate) StopLocked();
+	}
+
+	private static void StopLocked()
 	{
 		if (OperatingSystem.IsWindows())
 		{

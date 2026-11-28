@@ -326,6 +326,39 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void SortingAndFilteringKeepThePreview()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			viewModel.AddressText = "Data/Libs/Config/ship_gladius.xml";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Text, "the text preview");
+
+			var loads = 0;
+			viewModel.Preview.Loaded += (_, _) => loads++;
+			var text = viewModel.Preview.Text;
+
+			viewModel.SortCommand.Execute("Size");
+			viewModel.FilterText = "glad";
+			viewModel.FilterText = String.Empty;
+			Dispatcher.UIThread.RunJobs();
+			Thread.Sleep(300);
+			Dispatcher.UIThread.RunJobs();
+
+			Assert.Equal(0, loads);
+			Assert.Same(text, viewModel.Preview.Text);
+			Assert.Equal("ship_gladius.xml", viewModel.SelectedItem?.Name);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void SearchQueryParsing()
 	{
 		var query = SearchQuery.Parse("ship  ext:dds,png gladius");
