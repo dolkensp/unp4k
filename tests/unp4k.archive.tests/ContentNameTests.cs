@@ -14,7 +14,46 @@ public sealed class ContentNameTests
 	[InlineData("12", "_12")]
 	[InlineData("Genmod Seeds", "Genmod_Seeds")]
 	[InlineData("objects", "objects")]
+	[InlineData("", "_")]
 	public void MakesInvalidXmlNamesReadable(String name, String expected) => Assert.Equal(expected, DataForgeElement.ElementName(name));
+
+	/// <summary>
+	/// A CryGUID is two little-endian 64-bit halves: these bytes from miningasteroid_006.brmp are
+	/// the EntityCryGUID of its first entity
+	/// </summary>
+	[Fact]
+	public void ReadsCryGuids()
+	{
+		var bytes = Convert.FromHexString("E2106C5266E98342A84987DD313D373B");
+		Assert.Equal(Guid.Parse("4283e966-526c-10e2-3b37-3d31dd8749a8"), CryGuid.Read(bytes));
+	}
+
+	/// <summary>
+	/// A .soc chunk file reads as XML: its CryXML entities converted, names in binary chunks listed
+	/// </summary>
+	[Fact]
+	public void ReadsSocChunkFilesAsXml()
+	{
+		var entities = Fixtures.CryXml();
+		var geometry = System.Text.Encoding.ASCII.GetBytes("\0\0\0\0objects/test/crate_a.cgf\0\x01\x02\x03");
+
+		using var file = new MemoryStream();
+		var w = new BinaryWriter(file);
+		w.Write("CrChF"u8.ToArray()); w.Write((Byte)0); w.Write((Byte)0); w.Write((Byte)0); // magic, padded to 8
+		w.BaseStream.Position = 4; w.Write(0x746); w.Write(2); w.Write(16);
+
+		// Table: [type u16][version u16][id][size][offset]
+		var data = 16 + 2 * 16;
+		w.Write((UInt16)0x0010); w.Write((UInt16)1); w.Write(1); w.Write(geometry.Length); w.Write(data);
+		w.Write((UInt16)0x0004); w.Write((UInt16)3); w.Write(2); w.Write(entities.Length); w.Write(data + geometry.Length);
+		w.Write(geometry); w.Write(entities);
+
+		var xml = SocFile.ToXml(file.ToArray());
+		Assert.Equal(ContentKind.CryXml, ContentInspector.Detect("thing.soc", file.ToArray().AsSpan(0, 16)));
+		Assert.Contains("<Name>objects/test/crate_a.cgf</Name>", xml);
+		Assert.Contains("holds=\"entities (CryXML)\"", xml);
+		Assert.Equal(2, SocFile.ReadChunks(file.ToArray()).Length);
+	}
 
 	[Fact]
 	public void UnpacksCharacterHeadFiles()

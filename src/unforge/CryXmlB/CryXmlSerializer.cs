@@ -287,7 +287,22 @@ namespace unforge
                     }
                 }
 
-                var dataMap = dataTable.ToDictionary(k => k.Offset, v => v.Value);
+                var dataMap = dataTable.ToDictionary(k => k.Offset, v => v.Value ?? String.Empty);
+
+                // The string block, for offsets that do not start a string (strings can share their tails)
+                br.BaseStream.Seek(stringTableOffset, SeekOrigin.Begin);
+                var stringBlock = br.ReadBytes((Int32)Math.Max(0, br.BaseStream.Length - stringTableOffset));
+
+                // A string by offset: empty strings are "" (not null), and an offset inside a string
+                // reads from there to its end
+                String Lookup(Int32 offset)
+                {
+                    if (dataMap.TryGetValue(offset, out var value)) return value;
+                    if (offset < 0 || offset >= stringBlock.Length) return String.Empty;
+
+                    var end = Array.IndexOf(stringBlock, (Byte)0, offset);
+                    return System.Text.Encoding.UTF8.GetString(stringBlock, offset, (end < 0 ? stringBlock.Length : end) - offset);
+                }
 
                 var attributeIndex = 0;
 
@@ -298,34 +313,18 @@ namespace unforge
                 foreach (var node in nodeTable)
                 {
                     // Names that are not valid XML ("0") are made readable, as for DataForge ("_0")
-                    XmlElement element = xmlDoc.CreateElement(DataForgeElement.ElementName(dataMap[node.NodeNameOffset]));
+                    XmlElement element = xmlDoc.CreateElement(DataForgeElement.ElementName(Lookup(node.NodeNameOffset)));
 
                     for (Int32 i = 0, j = node.AttributeCount; i < j; i++)
                     {
-                        if (dataMap.ContainsKey(attributeTable[attributeIndex].ValueOffset))
-                        {
-                            element.SetAttribute(DataForgeElement.AttributeName(dataMap[attributeTable[attributeIndex].NameOffset]), dataMap[attributeTable[attributeIndex].ValueOffset]);
-                        }
-                        else
-                        {
-                            element.SetAttribute(DataForgeElement.AttributeName(dataMap[attributeTable[attributeIndex].NameOffset]), "BUGGED");
-                        }
+                        element.SetAttribute(DataForgeElement.AttributeName(Lookup(attributeTable[attributeIndex].NameOffset)), Lookup(attributeTable[attributeIndex].ValueOffset));
                         attributeIndex++;
                     }
                     
                     xmlMap[node.NodeID] = element;
 
-                    if (dataMap.ContainsKey(node.ContentOffset))
-                    {
-                        if (!String.IsNullOrWhiteSpace(dataMap[node.ContentOffset]))
-                        {
-                            element.AppendChild(xmlDoc.CreateCDataSection(dataMap[node.ContentOffset]));
-                        }
-                    }
-                    else
-                    {
-                        element.AppendChild(xmlDoc.CreateCDataSection("BUGGED"));
-                    }
+                    var content = Lookup(node.ContentOffset);
+                    if (!String.IsNullOrWhiteSpace(content)) element.AppendChild(xmlDoc.CreateCDataSection(content));
 
                     if (xmlMap.ContainsKey(node.ParentNodeID))
                     {

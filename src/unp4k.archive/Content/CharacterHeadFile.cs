@@ -13,8 +13,10 @@ namespace unp4k.archive.Content
 	/// 8  4  compressed size (the zstd frame from offset 16)
 	/// 12 4  uncompressed size
 	/// </code>
-	/// The payload is binary: counts, pairs of 16-bit values (most likely face blend weights),
-	/// 16-byte identifiers (not DataForge record references) and floats.
+	/// The payload is binary: counts, pairs of 16-bit values (most likely face blend weights), floats,
+	/// and the items the character wears as CryGUIDs (two little-endian 64-bit halves) of DataForge
+	/// records, 28 bytes apart: body, head, eyes, hair, eyebrows, eyelashes, facial hair, piercings…
+	/// The first reference (at 8) is the tag database.
 	/// </summary>
 	public static class CharacterHeadFile
 	{
@@ -23,6 +25,23 @@ namespace unp4k.archive.Content
 
 		public static Boolean IsCharacterHead(ReadOnlySpan<Byte> data) =>
 			data.Length >= HeaderSize + 4 && data[0] == (Byte)'B' && data[1] == (Byte)'B' && BinaryPrimitives.ReadUInt32LittleEndian(data.Slice(HeaderSize)) == ZstdMagic;
+
+		/// <summary>
+		/// Every offset in the payload holding a reference that <paramref name="resolve"/> knows,
+		/// with what it resolves to
+		/// </summary>
+		public static System.Collections.Generic.List<(Int32 Offset, Guid Reference, String Record)> References(ReadOnlySpan<Byte> payload, Func<Guid, String?> resolve)
+		{
+			var found = new System.Collections.Generic.List<(Int32, Guid, String)>();
+
+			for (var offset = 0; offset + 16 <= payload.Length; offset++)
+			{
+				var reference = CryGuid.Read(payload.Slice(offset));
+				if (resolve(reference) is { } record) found.Add((offset, reference, record));
+			}
+
+			return found;
+		}
 
 		/// <summary>
 		/// The decompressed payload, or null if this is not a character head file

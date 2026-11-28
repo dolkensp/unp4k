@@ -181,6 +181,19 @@ namespace unp4k.archive.Models
 		}
 
 		/// <summary>
+		/// The game database record a reference points to, through the archive's .dcb (opened if
+		/// need be); null if there is none
+		/// </summary>
+		public static String? RecordPath(VfsNode node, Guid reference, CancellationToken cancellationToken = default) =>
+			RecordResolver(node, cancellationToken)?.Invoke(reference);
+
+		/// <summary>
+		/// Looks references up in the archive's game database (opened once); null if there is none
+		/// </summary>
+		public static Func<Guid, String?>? RecordResolver(VfsNode node, CancellationToken cancellationToken = default) =>
+			OpenDataForge(TopRoot(node), new List<String>(), cancellationToken) is { } dataForge ? reference => PathOf(dataForge, reference) : null;
+
+		/// <summary>
 		/// The path of the record a reference points to
 		/// </summary>
 		private static String? PathOf(DataForge dataForge, Guid reference)

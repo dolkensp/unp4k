@@ -64,7 +64,8 @@ namespace unforge
 		private static void Check(String name, Boolean isAttribute)
 		{
 			// The DOM accepts some names an XmlWriter rejects (a leading digit: "0"); VerifyName
-			// applies the XML rules
+			// applies the XML rules. An empty name (CryXML has them) is not valid either.
+			if (String.IsNullOrEmpty(name)) throw new XmlException("Empty name");
 			XmlConvert.VerifyName(name);
 			if (isAttribute) NameChecker.CreateAttribute(name);
 			else NameChecker.CreateElement(name);

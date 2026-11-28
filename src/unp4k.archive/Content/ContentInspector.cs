@@ -82,6 +82,9 @@ namespace unp4k.archive.Content
 		public static ContentKind Detect(String name, ReadOnlySpan<Byte> head)
 		{
 			if (head.StartsWith("CryXml"u8) || head.StartsWith("CRY3SDK"u8)) return ContentKind.CryXml;
+
+			// Object container scenes (.soc): a chunk file whose entities are CryXML; read as XML
+			if (SocFile.IsSoc(head)) return ContentKind.CryXml;
 			if (head.StartsWith("DDS "u8)) return ContentKind.Dds;
 			if (head.StartsWith("#ivo"u8) && Models.IvoModel.IsModelFile(name)) return ContentKind.Model;
 			if (IsSplitDdsPart(name)) return ContentKind.Binary;
@@ -119,6 +122,12 @@ namespace unp4k.archive.Content
 			var truncated = bytes.Length > maxBytes;
 
 			if (truncated) Array.Resize(ref bytes, maxBytes);
+
+			if (!truncated && SocFile.IsSoc(bytes))
+			{
+				try { return (SocFile.ToXml(bytes), false); }
+				catch (InvalidDataException) { }
+			}
 
 			if (!truncated && Detect(file.Name, bytes.AsSpan(0, Math.Min(bytes.Length, 16))) == ContentKind.CryXml)
 			{

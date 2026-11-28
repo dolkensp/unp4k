@@ -267,10 +267,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 					default:
 						var bytes = file.ReadAllBytes(MaxHexBytes);
 
-						// A character customizer save: show what is inside its compressed frame
+						// A character customizer save: what it is made of, then its data
 						if (file.Extension.Equals(".chf", StringComparison.OrdinalIgnoreCase) && CharacterHeadFile.Unpack(bytes) is { } payload)
 						{
-							return new Result(PreviewKind.Hex, $"Character customizer save: a {payload.Length:N0}-byte payload (zstd-compressed in a 4 KB slot), shown decompressed. Its layout is not decoded yet.", Bytes: payload);
+							return new Result(PreviewKind.Text, $"Character customizer save: {payload.Length:N0} bytes of data (zstd-compressed in a 4 KB slot)", DescribeCharacter(file, bytes, payload, token));
 						}
 
 						var note = file.Size > MaxHexBytes ? $"Showing the first {ItemViewModel.FormatSize(MaxHexBytes)}" : String.Empty;
@@ -302,6 +302,44 @@ public sealed partial class PreviewViewModel : ObservableObject
 		if (truncated) parts.Add($"XML shows the first {ItemViewModel.FormatSize(MaxTextBytes)}");
 
 		return new Result(PreviewKind.Material, String.Join(" · ", parts), text, IsXml: true, Materials: materials.Select((m, i) => (m, balls[i])).ToList());
+	}
+
+	/// <summary>
+	/// A .chf as text: its header, the items it references (named from the game database), and a
+	/// hex dump of the decompressed data
+	/// </summary>
+	private static String DescribeCharacter(VfsFile file, Byte[] bytes, Byte[] payload, CancellationToken token)
+	{
+		var text = new System.Text.StringBuilder();
+		text.AppendLine("Character customizer save (.chf)");
+		text.AppendLine($"  header: \"BB\", unknown 0x{BitConverter.ToUInt16(bytes, 2):X4}, unknown 0x{BitConverter.ToUInt32(bytes, 4):X8}, {BitConverter.ToInt32(bytes, 8):N0} bytes compressed, {payload.Length:N0} bytes of data");
+		text.AppendLine();
+
+		var resolve = unp4k.archive.Models.ModelLoader.RecordResolver(file, token);
+		if (resolve == null)
+		{
+			text.AppendLine("Items: open this from a Data.p4k with its game database to name them");
+		}
+		else
+		{
+			text.AppendLine("Items (game database records, as CryGUIDs):");
+			foreach (var (offset, reference, record) in CharacterHeadFile.References(payload, resolve))
+			{
+				text.AppendLine($"  0x{offset:X4}  {Path.GetFileNameWithoutExtension(record),-48} {reference}  {record}");
+			}
+		}
+
+		text.AppendLine();
+		text.AppendLine("Data (decompressed):");
+		for (var row = 0; row < payload.Length; row += 16)
+		{
+			var line = payload.AsSpan(row, Math.Min(16, payload.Length - row));
+			var hex = String.Join(" ", line.ToArray().Select(b => b.ToString("X2")));
+			var ascii = new String(line.ToArray().Select(b => b is >= 32 and < 127 ? (Char)b : '.').ToArray());
+			text.AppendLine($"  {row:X4}  {hex,-47}  {ascii}");
+		}
+
+		return text.ToString();
 	}
 
 	private void Apply(Result result)
