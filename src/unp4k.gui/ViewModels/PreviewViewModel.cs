@@ -48,6 +48,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[ObservableProperty] private String _message = String.Empty;
 	[ObservableProperty] private String? _text;
 	[ObservableProperty] private Boolean _isXml;
+
+	/// <summary>
+	/// The text is JSON (highlighted as such)
+	/// </summary>
+	[ObservableProperty] private Boolean _isJson;
 	[ObservableProperty] private Bitmap? _image;
 	[ObservableProperty] private HexLines? _hex;
 	[ObservableProperty] private unp4k.archive.Models.LoadedModel? _model;
@@ -151,7 +156,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
-	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null, LoadedAudio? Audio = null, FlashFile? Flash = null);
+	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null, IReadOnlyList<(unp4k.archive.Models.ModelMaterial Material, UInt32[] Ball)>? Materials = null, VfsFile? File = null, LoadedAudio? Audio = null, FlashFile? Flash = null, Byte[]? Picture = null, Boolean IsJson = false);
 
 	/// <summary>
 	/// A sound ready to play: the decoded clip, the .wem it came from (for saving as Ogg), and for a
@@ -239,7 +244,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// The .wem the clip came from: saved as Ogg when it is Wwise Vorbis
 	/// </summary>
 	public Byte[]? AudioSource { get; private set; }
-	public Boolean CanSaveOgg => this.AudioSource != null && unp4k.archive.Audio.WwiseVorbis.IsWwiseVorbis(this.AudioSource);
+	public Boolean CanSaveOgg => this.AudioSource != null && (unp4k.archive.Audio.WwiseVorbis.IsWwiseVorbis(this.AudioSource) || this.AudioSource.AsSpan().StartsWith("OggS"u8));
 
 	private Byte[]? _bank;
 	private Avalonia.Threading.DispatcherTimer? _playTimer;
@@ -251,6 +256,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private static LoadedAudio LoadAudio(VfsFile file, CancellationToken token)
 	{
 		var bytes = file.ReadAllBytes();
+
+		if (bytes.AsSpan().StartsWith("OggS"u8))
+		{
+			var ogg = unp4k.archive.Audio.WwiseAudio.DecodeOgg(bytes);
+			return new LoadedAudio(ogg, bytes, $"Ogg Vorbis · {ogg.Channels} channel{(ogg.Channels == 1 ? "" : "s")} · {ogg.SampleRate:N0} Hz · {ogg.Duration.ToString(@"m\:ss\.f")}", null, Array.Empty<BankMediaItem>());
+		}
 
 		if (bytes.AsSpan().StartsWith("BKHD"u8))
 		{
@@ -358,6 +369,22 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	#endregion
 
+	/// <summary>
+	/// JSON indented, two spaces (as written if it does not parse)
+	/// </summary>
+	private static String PrettyJson(String json)
+	{
+		try
+		{
+			using var document = System.Text.Json.JsonDocument.Parse(json, new System.Text.Json.JsonDocumentOptions { AllowTrailingCommas = true, CommentHandling = System.Text.Json.JsonCommentHandling.Skip });
+			return System.Text.Json.JsonSerializer.Serialize(document.RootElement, new System.Text.Json.JsonSerializerOptions { WriteIndented = true, Encoder = System.Text.Encodings.Web.JavaScriptEncoder.UnsafeRelaxedJsonEscaping });
+		}
+		catch (System.Text.Json.JsonException)
+		{
+			return json;
+		}
+	}
+
 	private static String Summarise(unp4k.archive.Models.LoadedModel model)
 	{
 		var textured = model.Materials.Count(m => m?.Texture != null);
@@ -459,6 +486,39 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 					case ContentKind.Audio:
 						return new Result(PreviewKind.Audio, Audio: LoadAudio(file, token));
+
+					case ContentKind.Raster:
+						return new Result(PreviewKind.Image, Image: RasterImage.Decode(file.Name, file.ReadAllBytes()));
+
+					case ContentKind.Stars:
+					{
+						var stars = StarCatalogue.Read(file.ReadAllBytes());
+						return new Result(PreviewKind.Image, Image: StarCatalogue.SkyMap(stars));
+					}
+
+					case ContentKind.Picture:
+						return new Result(PreviewKind.Image, $"{ItemViewModel.FormatSize(file.Size)} {file.Extension.TrimStart('.').ToUpperInvariant()}", Picture: file.ReadAllBytes());
+
+					case ContentKind.Svg:
+					{
+						var (png, about) = unp4k.gui.Views.ImageRendering.Svg(file.ReadAllBytes());
+						return new Result(PreviewKind.Image, about, Picture: png);
+					}
+
+					case ContentKind.Font:
+					{
+						var (png, about) = unp4k.gui.Views.ImageRendering.FontSample(file.ReadAllBytes());
+						return new Result(PreviewKind.Image, about, Picture: png);
+					}
+
+					case ContentKind.FaceRig:
+						return new Result(PreviewKind.Text, "Names inside a CIG face rig file; its layout is not decoded", FaceRigFiles.Describe(file.Name, file.ReadAllBytes()));
+
+					case ContentKind.Json:
+					{
+						var (json, jsonTruncated) = ContentInspector.ReadText(file, MaxTextBytes);
+						return new Result(PreviewKind.Text, jsonTruncated ? $"Showing the first {ItemViewModel.FormatSize(MaxTextBytes)}" : "JSON, formatted", jsonTruncated ? json : PrettyJson(json), IsJson: !jsonTruncated);
+					}
 
 					case ContentKind.Flash:
 					{
@@ -573,8 +633,14 @@ public sealed partial class PreviewViewModel : ObservableObject
 		switch (result.Kind)
 		{
 			case PreviewKind.Text:
+				this.IsJson = result.IsJson && result.Text!.Length <= MaxHighlightedChars;
 				this.IsXml = result.IsXml && result.Text!.Length <= MaxHighlightedChars;
 				this.Text = result.Text;
+				break;
+
+			case PreviewKind.Image when result.Picture != null:
+				this.Image = new Bitmap(new MemoryStream(result.Picture));
+				this.Message = $"{result.Message} · {this.Image.PixelSize.Width}×{this.Image.PixelSize.Height}".TrimStart(' ', '·');
 				break;
 
 			case PreviewKind.Image:
@@ -599,6 +665,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 			case PreviewKind.Flash:
 				this.FlashSource = result.File;
 				this.FlashImages = result.Flash!.Images;
+				this.IsJson = false;
 				this.SelectedFlashImage = result.Flash.Images.FirstOrDefault(i => i.Rgba != null || i.Encoded != null || i.ExternalFile != null);
 				this.IsXml = false;
 				this.Text = result.Text;
@@ -606,6 +673,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 			case PreviewKind.Material:
 				this.Materials = result.Materials!.Select(m => new MaterialCardViewModel(m.Material, ToBitmap(m.Ball, MaterialBallSize * 2))).ToList();
+				this.IsJson = false;
 				this.IsXml = result.Text!.Length <= MaxHighlightedChars;
 				this.Text = result.Text;
 				break;

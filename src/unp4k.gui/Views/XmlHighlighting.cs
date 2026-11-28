@@ -22,6 +22,37 @@ public static class XmlHighlighting
 
 	public static IHighlightingDefinition For(ThemeVariant? theme) => theme == ThemeVariant.Dark ? Dark.Value : Light.Value;
 
+	private static readonly Lazy<IHighlightingDefinition> JsonDark = new(() => LoadJson("#9CDCFE", "#CE9178", "#B5CEA8", "#569CD6", "#808080"));
+	private static readonly Lazy<IHighlightingDefinition> JsonLight = new(() => LoadJson("#0451A5", "#A31515", "#098658", "#0000FF", "#800000"));
+
+	/// <summary>
+	/// JSON colours for the theme (VS Code Dark+/Light+): keys, strings, numbers, true/false/null
+	/// </summary>
+	public static IHighlightingDefinition JsonFor(ThemeVariant? theme) => theme == ThemeVariant.Dark ? JsonDark.Value : JsonLight.Value;
+
+	private static IHighlightingDefinition LoadJson(String key, String text, String number, String keyword, String punctuation)
+	{
+		var xshd = $$"""
+			<SyntaxDefinition name="JSON" extensions=".json" xmlns="http://icsharpcode.net/sharpdevelop/syntaxdefinition/2008">
+			  <Color name="Key" foreground="{{key}}" />
+			  <Color name="String" foreground="{{text}}" />
+			  <Color name="Number" foreground="{{number}}" />
+			  <Color name="Keyword" foreground="{{keyword}}" />
+			  <Color name="Punctuation" foreground="{{punctuation}}" />
+			  <RuleSet>
+			    <Rule color="Key">"(?:[^"\\]|\\.)*"(?=\s*:)</Rule>
+			    <Span color="String"><Begin>"</Begin><End>"</End><RuleSet><Span begin="\\" end="." /></RuleSet></Span>
+			    <Rule color="Number">-?\b\d+(\.\d+)?([eE][+-]?\d+)?\b</Rule>
+			    <Keywords color="Keyword"><Word>true</Word><Word>false</Word><Word>null</Word></Keywords>
+			    <Rule color="Punctuation">[{}\[\],:]</Rule>
+			  </RuleSet>
+			</SyntaxDefinition>
+			""";
+
+		using var reader = XmlReader.Create(new StringReader(xshd));
+		return HighlightingLoader.Load(reader, HighlightingManager.Instance);
+	}
+
 	private sealed record Palette(String Tag, String AttributeName, String AttributeValue, String Comment, String Declaration, String CData, String Entity, String Punctuation);
 
 	private static IHighlightingDefinition Load(Palette p)

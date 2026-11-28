@@ -94,3 +94,74 @@ public sealed class ContentNameTests
 		Assert.Null(CharacterHeadFile.Unpack(new Byte[4096]));
 	}
 }
+
+public sealed class QuickPreviewTests
+{
+	/// <summary>
+	/// A big-endian 16-bit grid: a ramp from top to bottom
+	/// </summary>
+	public static Byte[] Ramp16(Int32 side = 64)
+	{
+		var data = new Byte[side * side * 2];
+		for (var y = 0; y < side; y++) for (var x = 0; x < side; x++) System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(data.AsSpan((y * side + x) * 2), (UInt16)(y * 1000));
+		return data;
+	}
+
+	public static Byte[] Stars()
+	{
+		using var stream = new MemoryStream();
+		var w = new BinaryWriter(stream);
+		w.Write("STAR"u8); w.Write((UInt16)1); w.Write((UInt16)1); w.Write(2);
+		w.Write(6.0f); w.Write(0f); w.Write(new Byte[] { 255, 255, 255, 255 }); // on the equator, 6h
+		w.Write(18.0f); w.Write(45f); w.Write(new Byte[] { 255, 0, 0, 255 });
+		return stream.ToArray();
+	}
+
+	[Fact]
+	public void ReadsPlanetGridsBigEndian()
+	{
+		var image = RasterImage.Decode("x_displ.r16", Ramp16());
+		Assert.Equal(64, image.Width);
+		Assert.Equal(0, image.Rgba[0]);                        // top row: lowest
+		Assert.Equal(255, image.Rgba[(63 * 64) * 4]);         // bottom row: highest
+		Assert.Contains("height map", image.Description);
+		Assert.Equal(ContentKind.Raster, ContentInspector.Detect("x.r16", Ramp16().AsSpan(0, 16)));
+		Assert.Null(RasterImage.Shape("x.r16", 1000));
+	}
+
+	[Fact]
+	public void ReadsTheStarCatalogue()
+	{
+		var stars = StarCatalogue.Read(Stars());
+		Assert.Equal(2, stars.Length);
+		Assert.Equal((18f, 45f), (stars[1].RightAscension, stars[1].Declination));
+
+		// 6h on the equator: three quarters across (24h at the left), half way down
+		var map = StarCatalogue.SkyMap(stars, 400);
+		var o = (100 * 400 + 300) * 4;
+		Assert.True(map.Rgba[o] > 200 && map.Rgba[o + 1] > 200);
+	}
+
+	[Fact]
+	public void SummarisesFaceRigs()
+	{
+		var rig = new List<Byte>("RIG V1.9face_a\0\0\0\0"u8.ToArray());
+		foreach (var name in new[] { "CTL_R_brow_down", "translateY", "CTL_R_brow_down", "microDown", "CTL_expressions", "blinkR" }) { rig.AddRange(System.Text.Encoding.ASCII.GetBytes(name)); rig.Add(0); }
+
+		var text = FaceRigFiles.Describe("face.RigLogic", rig.ToArray());
+		Assert.Contains("name: face_a", text);
+		Assert.Contains("CTL_R_brow_down: microDown, translateY", text);
+		Assert.Contains("Controls (2)", text);
+	}
+
+	[Fact]
+	public void ReadsObjModels()
+	{
+		var obj = "# test\nv 0 0 0\nv 1 0 0\nv 1 1 0\nv 0 1 0\nvt 0 0\nvt 1 0\nvt 1 1\nvt 0 1\nf 1/1 2/2 3/3 4/4\n"u8;
+		var mesh = unp4k.archive.Models.ObjModel.Read(obj);
+		Assert.Equal(6, mesh.Indices.Length);    // the quad as two triangles
+		Assert.Equal(4, mesh.Positions.Length);
+		Assert.Equal(new System.Numerics.Vector3(1, 0, 1), mesh.Positions[2]); // Y-up to Z-up
+		Assert.Equal(new System.Numerics.Vector2(1, 0), mesh.Uvs[2]);          // V flipped
+	}
+}

@@ -58,6 +58,7 @@ public partial class PreviewView : UserControl
 				break;
 
 			case nameof(PreviewViewModel.IsXml):
+			case nameof(PreviewViewModel.IsJson):
 				this.ApplyHighlighting();
 				break;
 
@@ -92,7 +93,9 @@ public partial class PreviewView : UserControl
 	/// XML colours for the current theme (light or dark)
 	/// </summary>
 	private void ApplyHighlighting() =>
-		this.TextPreview.SyntaxHighlighting = this._preview?.IsXml == true ? XmlHighlighting.For(this.ActualThemeVariant) : null;
+		this.TextPreview.SyntaxHighlighting = this._preview?.IsXml == true ? XmlHighlighting.For(this.ActualThemeVariant)
+			: this._preview?.IsJson == true ? XmlHighlighting.JsonFor(this.ActualThemeVariant)
+			: null;
 
 	/// <summary>
 	/// Saves the sound as WAV (decoded) or Ogg Vorbis (rebuilt from the Wwise file, not re-encoded)
@@ -113,7 +116,8 @@ public partial class PreviewView : UserControl
 
 		if (target?.TryGetLocalPath() is not { } path) return;
 
-		var bytes = ogg ? unp4k.archive.Audio.WwiseVorbis.ToOgg(preview.AudioSource!) : clip.ToWav();
+		var source = preview.AudioSource!;
+		var bytes = ogg ? (source.AsSpan().StartsWith("OggS"u8) ? source : unp4k.archive.Audio.WwiseVorbis.ToOgg(source)) : clip.ToWav();
 		await File.WriteAllBytesAsync(path, bytes);
 		preview.Message = $"Saved {Path.GetFileName(path)}";
 	}

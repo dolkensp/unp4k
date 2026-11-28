@@ -178,6 +178,18 @@ namespace unp4k.archive.Models
 			// A character definition: its skeleton's parts put together
 			if (modelFile.Name.EndsWith(".cdf", StringComparison.OrdinalIgnoreCase)) return LoadCharacter(modelFile, maxTextureSize, cancellationToken, usePalette, variant);
 
+			// Wavefront OBJ (holoviewer ships): geometry only, drawn in grey
+			if (modelFile.Name.EndsWith(".obj", StringComparison.OrdinalIgnoreCase))
+			{
+				var obj = ObjModel.Read(modelFile.ReadAllBytes());
+				var (objMin, objMax, objRadius) = VisibleBounds(obj, Array.Empty<ModelMaterial?>());
+				return new LoadedModel
+				{
+					Mesh = obj, Materials = Array.Empty<ModelMaterial?>(), Warnings = new[] { "OBJ: geometry only (no materials)" },
+					VisibleMin = objMin, VisibleMax = objMax, VisibleRadius = objRadius, Source = modelFile.FullPath,
+				};
+			}
+
 			var warnings = new List<String>();
 			var root = TopRoot(modelFile);
 			var dataForge = usePalette || variant != null ? OpenDataForge(root, warnings, cancellationToken) : null;

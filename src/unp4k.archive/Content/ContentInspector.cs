@@ -24,6 +24,27 @@ namespace unp4k.archive.Content
 
 		/// <summary>Flash (.swf) and Scaleform (.gfx) user interfaces</summary>
 		Flash,
+
+		/// <summary>Headerless planet grids (.r16, .r8, .raw)</summary>
+		Raster,
+
+		/// <summary>PNG, JPEG, GIF, BMP or WebP</summary>
+		Picture,
+
+		/// <summary>SVG vector art</summary>
+		Svg,
+
+		/// <summary>TrueType / OpenType fonts</summary>
+		Font,
+
+		/// <summary>JSON (.json, and planet/ecosystem data such as .dpl, .eco, .climasset, .geoasset, .opr)</summary>
+		Json,
+
+		/// <summary>The sky's star catalogue (stars.dat)</summary>
+		Stars,
+
+		/// <summary>Face rigs (.dna, .RigLogic)</summary>
+		FaceRig,
 	}
 
 	public static class ContentInspector
@@ -97,6 +118,27 @@ namespace unp4k.archive.Content
 			if ((head.StartsWith("RIFF"u8) || head.StartsWith("RIFX"u8)) && head.Length >= 12 && head.Slice(8).StartsWith("WAVE"u8)) return ContentKind.Audio;
 			if (head.StartsWith("BKHD"u8)) return ContentKind.Audio;
 			if (FlashFile.IsFlash(head) && (name.EndsWith(".gfx", StringComparison.OrdinalIgnoreCase) || name.EndsWith(".swf", StringComparison.OrdinalIgnoreCase))) return ContentKind.Flash;
+
+			// Ogg (music in mods/JukeboxMusic): played like Wwise sounds
+			if (head.StartsWith("OggS"u8)) return ContentKind.Audio;
+
+			if (head.StartsWith(new Byte[] { 0x89, 0x50, 0x4E, 0x47 }) || head.StartsWith(new Byte[] { 0xFF, 0xD8, 0xFF }) || head.StartsWith("GIF8"u8) || (head.StartsWith("BM"u8) && name.EndsWith(".bmp", StringComparison.OrdinalIgnoreCase))) return ContentKind.Picture;
+			if (head.StartsWith("RIFF"u8) && head.Length >= 12 && head.Slice(8).StartsWith("WEBP"u8)) return ContentKind.Picture;
+
+			if (StarCatalogue.IsCatalogue(head)) return ContentKind.Stars;
+			if (FaceRigFiles.IsFaceRig(head)) return ContentKind.FaceRig;
+			if (Models.ObjModel.IsObj(name, head)) return ContentKind.Model;
+
+			var extension = Path.GetExtension(name).ToLowerInvariant();
+			if (extension is ".ttf" or ".otf" && (head.StartsWith(new Byte[] { 0, 1, 0, 0 }) || head.StartsWith("OTTO"u8) || head.StartsWith("true"u8))) return ContentKind.Font;
+
+			// Headerless grids would pass for text (any byte can be an elevation)
+			if (RasterImage.IsRaster(name)) return ContentKind.Raster;
+
+			if (extension == ".svg") return ContentKind.Svg;
+
+			var json = SkipBom(head).TrimStart(" \t\r\n"u8);
+			if (json.Length > 0 && (json[0] == '{' || json[0] == '[') && extension is ".json" or ".dpl" or ".eco" or ".climasset" or ".geoasset" or ".opr" or ".geojson") return ContentKind.Json;
 			if (head.StartsWith("#ivo"u8) && Models.IvoModel.IsModelFile(name)) return ContentKind.Model;
 			if (IsSplitDdsPart(name)) return ContentKind.Binary;
 

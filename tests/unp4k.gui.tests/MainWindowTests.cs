@@ -524,6 +524,75 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void PreviewsPlanetDataStarsSvgObjAndJson()
+	{
+		const Int32 side = 32;
+		var grid = new Byte[side * side * 2];
+		for (var i = 0; i < side * side; i++) System.Buffers.Binary.BinaryPrimitives.WriteUInt16BigEndian(grid.AsSpan(i * 2), (UInt16)(i * 7));
+
+		using var stars = new MemoryStream();
+		var w = new BinaryWriter(stars);
+		w.Write("STAR"u8); w.Write((UInt16)1); w.Write((UInt16)1); w.Write(1); w.Write(6f); w.Write(0f); w.Write(new Byte[] { 255, 255, 255, 255 });
+
+		var svg = "<svg xmlns='http://www.w3.org/2000/svg' width='120' height='60'><rect width='120' height='60' fill='#3080ff'/></svg>";
+		var obj = "v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n";
+		var json = "{\"providerSuperGUIDString\":\"abc\",\"values\":[1,2,3]}";
+
+		var path = Path.Combine(this._directory, "Quick.p4k");
+		new P4kBuilder()
+			.Add("Data/Textures/planets/x/x_displ.r16", grid)
+			.Add("Data/Libs/Sky/stars.dat", stars.ToArray())
+			.Add("Data/UI/logo.svg", svg)
+			.Add("Data/Objects/Holo/ship.obj", obj)
+			.Add("Data/Libs/harvestabledepletion/x.dpl", json)
+			.Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			// The title changes as loading starts; wait for the loaded preview's own message too
+			void Show(String file, PreviewKind kind, String message = "")
+			{
+				viewModel.AddressText = file;
+				viewModel.GoToAddressCommand.Execute(null);
+				WaitFor(() => viewModel.Preview.Kind == kind && viewModel.Preview.Title == Path.GetFileName(file) && viewModel.Preview.Message.Contains(message), file);
+			}
+
+			Show("Data/Textures/planets/x/x_displ.r16", PreviewKind.Image, "height map");
+			Assert.Contains("16-bit height map, 32×32", viewModel.Preview.Message);
+
+			Show("Data/Libs/Sky/stars.dat", PreviewKind.Image, "stars");
+			Assert.Contains("1 stars", viewModel.Preview.Message);
+			Assert.Equal(2048, viewModel.Preview.Image!.PixelSize.Width);
+			Screenshot(window, "16-stars");
+
+			Show("Data/UI/logo.svg", PreviewKind.Image, "SVG");
+			Assert.Contains("SVG, 120×60", viewModel.Preview.Message);
+
+			Show("Data/Objects/Holo/ship.obj", PreviewKind.Model, "triangles");
+			Assert.Equal(1, viewModel.Preview.Model!.TriangleCount);
+
+			Show("Data/Libs/harvestabledepletion/x.dpl", PreviewKind.Text, "JSON");
+			Assert.True(viewModel.Preview.IsJson);
+			Assert.Contains("\n  \"values\": [", viewModel.Preview.Text);
+
+			// A font, if the system has one to borrow
+			var font = new[] { "/System/Library/Fonts/Supplemental/Arial.ttf", "C:/Windows/Fonts/arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf" }.FirstOrDefault(File.Exists);
+			if (font != null)
+			{
+				var (png, about) = unp4k.gui.Views.ImageRendering.FontSample(File.ReadAllBytes(font));
+				Assert.True(png.Length > 1000);
+				Assert.Contains("glyphs", about);
+			}
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void PreviewsScaleformWithItsImages()
 	{
 		var path = Path.Combine(this._directory, "Ui.p4k");

@@ -166,3 +166,32 @@ frame labels, fonts (e.g. Noto Sans SC with 13,918 glyphs) and text fields, and 
 embedded bitmaps (lossless decoded, JPEG/PNG/GIF as stored; 745 in all) and the textures used.
 Export images saves them to a folder. Shapes and ActionScript are listed, not drawn or run.
 
+## Planet grids (`.r16`, `.r8`, `.raw`)
+
+Headerless square grids under `Textures/planets`: `.r16` is 16-bit **big-endian** (read that way,
+neighbouring heights differ about 20 times less than little-endian), e.g. 512² displacement maps
+of whole planets (equirectangular); `.r8` is 8-bit (terrain masks, 1024²). The side is the square
+root of the size. The preview shows them in grey, stretched from the lowest to the highest value.
+
+## Star catalogue (`Libs/Sky/stars.dat`)
+
+`STAR`, two 16-bit versions (1, 1), a count (87,475), then 12 bytes per star: right ascension
+(hours, float), declination (degrees, float), and colour RGBA whose alpha reads as brightness.
+The preview draws the sky as an equirectangular map.
+
+## Face rigs (`.dna`, `.RigLogic`)
+
+`.dna` starts `DNA V1.6` and `.RigLogic` `RIG V1.9` followed by the rig's name. They are CIG
+formats, not Epic's MetaHuman DNA, though the rig controls follow MetaHuman's naming
+(`CTL_R_brow_down.translateY`, `CTL_expressions.blinkR`…). Not decoded; the preview lists the
+version, name, and the controls with the attributes they drive (RigLogic) or the names inside.
+
+## Other previews
+
+- Holoviewer ships (`Objects/Spaceships/Holoviewer_Ships/**.obj`): Wavefront OBJ from 3ds Max, one
+  object without materials, centimetres, Y-up; shown in the 3D viewer in grey.
+- SVG (4,043 UI vector images), PNG/JPEG/GIF, TrueType/OpenType fonts (a sample sheet), Ogg (the
+  jukebox music in `mods/JukeboxMusic`, played like Wwise sounds).
+- JSON planet and ecosystem data (`.dpl` harvestable depletion, `.eco`, `.climasset`,
+  `.geoasset`, `.opr` object presets, `.json`) is formatted and highlighted.
+
