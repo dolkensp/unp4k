@@ -89,7 +89,15 @@
       </ScrollViewer>
 
       <Panel IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}">
-        <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" PreferGpu="{Binding UseGpu}" Name="ModelPreview" />
+        <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" PreferGpu="{Binding UseGpu}" AutoOrbit="{Binding AutoOrbit}" Name="ModelPreview" />
+              <!-- Auto-orbit: turns around the model until the view is handled -->
+              <ToggleButton IsChecked="{Binding AutoOrbit}" Name="OrbitToggle" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="8"
+                            Padding="10,4" FontSize="11" Opacity="0.85" ToolTip.Tip="Turn slowly around the model; drag, pan or scroll to stop">
+                <StackPanel Orientation="Horizontal" Spacing="5">
+                  <TextBlock Text="⟳" FontSize="13" VerticalAlignment="Center" />
+                  <TextBlock Text="Auto-Orbit" VerticalAlignment="Center" />
+                </StackPanel>
+              </ToggleButton>
         <!-- Which renderer is in use (GPU, or the CPU fallback) -->
         <TextBlock Text="{Binding #ModelPreview.Renderer}" FontSize="10" Margin="8,4" Opacity="0.6" Foreground="White"
                    HorizontalAlignment="Left" VerticalAlignment="Bottom" IsHitTestVisible="False" />

@@ -32,6 +32,8 @@
               <NativeMenuItem Header="Wireframe" ToggleType="Radio" IsChecked="{Binding Preview.IsWireframe}" Command="{Binding Preview.SetViewModeCommand}" CommandParameter="Wireframe" />
             </NativeMenu>
           </NativeMenuItem>
+          <NativeMenuItem Header="Auto-Orbit" ToggleType="CheckBox" IsChecked="{Binding Preview.AutoOrbit}" Command="{Binding Preview.ToggleAutoOrbitCommand}" />
+          <NativeMenuItemSeparator />
           <NativeMenuItem Header="Reset Layout" Click="OnResetLayoutMenu" />
           <NativeMenuItemSeparator />
           <NativeMenuItem Header="Renderer">

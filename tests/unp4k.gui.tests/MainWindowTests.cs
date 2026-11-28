@@ -480,6 +480,22 @@ public sealed class MainWindowTests : IDisposable
 			Settle();
 			Screenshot(window, "10-model-preview");
 
+			// Auto-orbit turns the camera until the view is handled: a scroll stops it
+			var yaw = preview.Camera.Yaw;
+			viewModel.Preview.ToggleAutoOrbitCommand.Execute(null);
+			Assert.True(preview.AutoOrbit);
+			for (var frame = 0; frame < 20; frame++) { Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); Thread.Sleep(16); }
+			Assert.NotEqual(yaw, preview.Camera.Yaw);
+
+			var bounds = preview.Bounds;
+			var centre = preview.TranslatePoint(new Point(bounds.Width / 2, bounds.Height / 2), window)!.Value;
+			window.MouseWheel(centre, new Vector(0, 1));
+			Dispatcher.UIThread.RunJobs();
+			Assert.False(viewModel.Preview.AutoOrbit);
+			yaw = preview.Camera.Yaw;
+			for (var frame = 0; frame < 5; frame++) { Avalonia.Headless.AvaloniaHeadlessPlatform.ForceRenderTimerTick(); Dispatcher.UIThread.RunJobs(); }
+			Assert.Equal(yaw, preview.Camera.Yaw);
+
 			viewModel.Preview.SetViewModeCommand.Execute("Solid");
 			Assert.True(viewModel.Preview.IsSolid);
 			Assert.Equal(unp4k.archive.Models.ModelViewMode.Solid, preview.Mode);

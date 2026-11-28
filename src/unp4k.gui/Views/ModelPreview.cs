@@ -12,7 +12,8 @@ namespace unp4k.gui.Views;
 /// GPU view (<see cref="GlModelView"/>) when OpenGL works, else the CPU view (<see cref="ModelView"/>).
 /// Once OpenGL has failed, the CPU view is used for the rest of the session; UNP4K_RENDERER=cpu
 /// starts with it. Input is handled here (an OpenGL control is not hit-testable), and the camera
-/// is shared, so switching renderer or view mode keeps the view.
+/// is shared, so switching renderer or view mode keeps the view. Auto-orbit turns around the
+/// model until the view is handled by hand.
 /// </summary>
 public sealed class ModelPreview : Border
 {
@@ -24,6 +25,17 @@ public sealed class ModelPreview : Border
 	/// Use the GPU view when it works (the default); false always uses the CPU view
 	/// </summary>
 	public static readonly StyledProperty<Boolean> PreferGpuProperty = AvaloniaProperty.Register<ModelPreview, Boolean>(nameof(PreferGpu), defaultValue: true);
+
+	/// <summary>
+	/// Turn slowly around the model until the view is dragged, panned or zoomed (which turns this off)
+	/// </summary>
+	public static readonly StyledProperty<Boolean> AutoOrbitProperty =
+		AvaloniaProperty.Register<ModelPreview, Boolean>(nameof(AutoOrbit), defaultBindingMode: Avalonia.Data.BindingMode.TwoWay);
+
+	/// <summary>
+	/// Auto-orbit speed: about one turn every 18 seconds
+	/// </summary>
+	private const Double OrbitRadiansPerSecond = 0.35;
 
 	public static readonly DirectProperty<ModelPreview, String> RendererProperty =
 		AvaloniaProperty.RegisterDirect<ModelPreview, String>(nameof(Renderer), p => p.Renderer);
@@ -37,6 +49,19 @@ public sealed class ModelPreview : Border
 	private String _renderer = String.Empty;
 	private Point? _dragFrom;
 	private Boolean _panning;
+	private Boolean _orbitScheduled;
+	private TimeSpan? _lastFrame;
+
+	/// <summary>
+	/// The camera both renderers draw with
+	/// </summary>
+	public ModelCamera Camera => this._camera;
+
+	public Boolean AutoOrbit
+	{
+		get => this.GetValue(AutoOrbitProperty);
+		set => this.SetValue(AutoOrbitProperty, value);
+	}
 
 	public LoadedModel? Model
 	{
@@ -137,7 +162,8 @@ public sealed class ModelPreview : Border
 
 			case ModelView cpu:
 				cpu.Mode = this.Mode;
-				cpu.Dragging = this._dragFrom != null;
+				// Half resolution while moving keeps the CPU renderer smooth
+				cpu.Dragging = this._dragFrom != null || this.AutoOrbit;
 				cpu.Refresh();
 				break;
 		}
@@ -166,6 +192,11 @@ public sealed class ModelPreview : Border
 		{
 			this.Refresh();
 		}
+		else if (change.Property == AutoOrbitProperty)
+		{
+			if (this.AutoOrbit) this.ScheduleOrbit();
+			else this.Refresh(); // the CPU view redraws at full resolution
+		}
 		else if (change.Property == PreferGpuProperty)
 		{
 			this.ChooseRenderer();
@@ -182,12 +213,67 @@ public sealed class ModelPreview : Border
 		this._camera.Offset = fresh.Offset;
 	}
 
+	#region Auto-orbit
+
+	protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+	{
+		base.OnAttachedToVisualTree(e);
+
+		// Moved into a floating window (or back): carry on turning
+		if (this.AutoOrbit) this.ScheduleOrbit();
+	}
+
+	private void ScheduleOrbit()
+	{
+		if (this._orbitScheduled || TopLevel.GetTopLevel(this) is not { } top) return;
+
+		this._orbitScheduled = true;
+		top.RequestAnimationFrame(this.OnOrbitFrame);
+	}
+
+	private void OnOrbitFrame(TimeSpan time)
+	{
+		this._orbitScheduled = false;
+
+		if (!this.AutoOrbit || TopLevel.GetTopLevel(this) == null)
+		{
+			this._lastFrame = null;
+			return;
+		}
+
+		// Frame-rate independent: turn by the time since the last frame (capped after a stall)
+		var elapsed = this._lastFrame is { } last ? Math.Min(0.1, (time - last).TotalSeconds) : 0;
+		this._lastFrame = time;
+
+		if (this.Model != null && elapsed > 0)
+		{
+			this._camera.Orbit((Single)(-OrbitRadiansPerSecond * elapsed), 0);
+			this.Refresh();
+		}
+
+		this.ScheduleOrbit();
+	}
+
+	/// <summary>
+	/// Handling the view by hand stops the auto-orbit
+	/// </summary>
+	private void StopOrbit()
+	{
+		if (!this.AutoOrbit) return;
+
+		this.SetCurrentValue(AutoOrbitProperty, false);
+		this._lastFrame = null;
+	}
+
+	#endregion
+
 	#region Input
 
 	protected override void OnPointerPressed(PointerPressedEventArgs e)
 	{
 		base.OnPointerPressed(e);
 		this.Focus();
+		this.StopOrbit();
 
 		if (e.ClickCount == 2)
 		{
@@ -232,6 +318,7 @@ public sealed class ModelPreview : Border
 	protected override void OnPointerWheelChanged(PointerWheelEventArgs e)
 	{
 		base.OnPointerWheelChanged(e);
+		this.StopOrbit();
 		this._camera.Zoom(e.Delta.Y > 0 ? 0.9f : 1.1f);
 		this.Refresh();
 		e.Handled = true;

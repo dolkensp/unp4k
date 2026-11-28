@@ -65,6 +65,14 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[NotifyPropertyChangedFor(nameof(UseCpu))]
 	private Boolean _useGpu = true;
 
+	/// <summary>
+	/// Turn slowly around the model (View > Auto-Orbit); handling the view turns it off
+	/// </summary>
+	[ObservableProperty] private Boolean _autoOrbit;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ToggleAutoOrbit() => this.AutoOrbit = !this.AutoOrbit;
+
 	public Boolean IsTextured => this.ViewMode == unp4k.archive.Models.ModelViewMode.Textured;
 	public Boolean IsSolid => this.ViewMode == unp4k.archive.Models.ModelViewMode.Solid;
 	public Boolean IsWireframe => this.ViewMode == unp4k.archive.Models.ModelViewMode.Wireframe;
