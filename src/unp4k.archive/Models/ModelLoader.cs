@@ -8,6 +8,7 @@ using System.Numerics;
 using System.Threading;
 using System.Threading.Tasks;
 using System.Xml;
+using unforge;
 using unp4k.archive.Content;
 using unp4k.archive.Vfs;
 
@@ -40,6 +41,15 @@ namespace unp4k.archive.Models
 	}
 
 	/// <summary>
+	/// A ship/item paint scheme from the DataForge (TintPaletteTree): layers with PaletteTint 1-3
+	/// take entries A-C; tint-palette glass takes the glass colour. Colours are sRGB.
+	/// </summary>
+	public sealed record ModelPalette(String RecordPath, Vector3 EntryA, Vector3 EntryB, Vector3 EntryC, Vector3? Glass)
+	{
+		public Vector3? Entry(Int32 slot) => slot switch { 1 => this.EntryA, 2 => this.EntryB, 3 => this.EntryC, _ => null };
+	}
+
+	/// <summary>
 	/// A model with its materials and textures, ready to render
 	/// </summary>
 	public sealed class LoadedModel
@@ -52,6 +62,11 @@ namespace unp4k.archive.Models
 		public required IReadOnlyList<ModelMaterial?> Materials { get; init; }
 
 		public String? MaterialFile { get; init; }
+
+		/// <summary>
+		/// The default paint scheme found for the model, if any
+		/// </summary>
+		public ModelPalette? Palette { get; init; }
 
 		/// <summary>
 		/// Notes about anything that could not be loaded (missing .mtl, textures)
@@ -80,7 +95,8 @@ namespace unp4k.archive.Models
 		/// Loads a .cgf/.cga/.skin/.chr with its mesh companion, materials and diffuse textures
 		/// (decoded at up to <paramref name="maxTextureSize"/>)
 		/// </summary>
-		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default)
+		/// <param name="usePalette">Look up the model's default paint scheme in the archive's .dcb (mounting it if needed)</param>
+		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default, Boolean usePalette = true)
 		{
 			var warnings = new List<String>();
 			var meshFile = modelFile.Parent?.FindFile(IvoModel.MeshFileName(modelFile.Name));
@@ -92,6 +108,7 @@ namespace unp4k.archive.Models
 			cancellationToken.ThrowIfCancellationRequested();
 
 			var root = TopRoot(modelFile);
+			var palette = usePalette ? FindPalette(root, modelFile, warnings, cancellationToken) : null;
 			IReadOnlyList<ModelMaterial?> materials = Array.Empty<ModelMaterial?>();
 			String? materialFile = null;
 
@@ -108,14 +125,14 @@ namespace unp4k.archive.Models
 				else
 				{
 					materialFile = mtl.FullPath;
-					materials = ReadMaterials(mtl, root, warnings);
+					materials = ReadMaterials(mtl, root, palette, warnings);
 				}
 			}
 
 			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
 
 			var (min, max, radius) = VisibleBounds(mesh, materials);
-			return new LoadedModel { Mesh = mesh, Materials = materials, MaterialFile = materialFile, Warnings = warnings, VisibleMin = min, VisibleMax = max, VisibleRadius = radius };
+			return new LoadedModel { Mesh = mesh, Materials = materials, MaterialFile = materialFile, Palette = palette, Warnings = warnings, VisibleMin = min, VisibleMax = max, VisibleRadius = radius };
 		}
 
 		private static (Vector3 Min, Vector3 Max, Single Radius) VisibleBounds(IvoModel mesh, IReadOnlyList<ModelMaterial?> materials)
@@ -207,7 +224,44 @@ namespace unp4k.archive.Models
 				?? root.ResolveAsync(path).GetAwaiter().GetResult() as VfsFile;
 		}
 
-		private static List<ModelMaterial?> ReadMaterials(VfsFile mtl, VfsFolder root, List<String> warnings)
+		/// <summary>
+		/// The default tint palette for a model: the DataForge record
+		/// <c>libs/foundry/records/tintpalettes/**/&lt;model name&gt;_default.xml</c>. Entities pair their
+		/// geometry with a palette by reference; matching the name finds the default one without
+		/// reading every entity record.
+		/// </summary>
+		private static ModelPalette? FindPalette(VfsFolder root, VfsFile modelFile, List<String> warnings, CancellationToken cancellationToken)
+		{
+			try
+			{
+				var dcb = (root.ResolveAsync("Data", cancellationToken).GetAwaiter().GetResult() as VfsFolder)?.Containers
+					.FirstOrDefault(f => f.Name.EndsWith(".dcb", StringComparison.OrdinalIgnoreCase));
+				if (dcb == null) return null;
+
+				if (dcb.MountAsync(cancellationToken).GetAwaiter().GetResult() is not DataForgeFolder { DataForge: var dataForge }) return null;
+
+				const String prefix = "libs/foundry/records/tintpalettes/";
+				var suffix = "/" + Path.GetFileNameWithoutExtension(modelFile.Name) + "_default.xml";
+				var path = dataForge.PathToRecordMap.Keys.FirstOrDefault(p => p.StartsWith(prefix, StringComparison.OrdinalIgnoreCase) && p.EndsWith(suffix, StringComparison.OrdinalIgnoreCase));
+				if (path == null) return null;
+
+				if (dataForge.ReadRecordByPathAsXml(path)?.SelectSingleNode("root") is not XmlElement tree) return null;
+
+				Vector3 Entry(String name) => ByteColor(tree.SelectSingleNode(name + "/tintColor") as XmlElement) ?? Vector3.One;
+				return new ModelPalette(path, Entry("entryA"), Entry("entryB"), Entry("entryC"), ByteColor(tree.SelectSingleNode("glassColor") as XmlElement));
+			}
+			catch (Exception ex) when (ex is IOException or InvalidDataException or XmlException)
+			{
+				warnings.Add($"Paint scheme not loaded: {ex.Message}");
+				return null;
+			}
+		}
+
+		private static Vector3? ByteColor(XmlElement? element) =>
+			element != null && Byte.TryParse(element.GetAttribute("r"), out var r) && Byte.TryParse(element.GetAttribute("g"), out var g) && Byte.TryParse(element.GetAttribute("b"), out var b)
+				? new Vector3(r, g, b) / 255 : null;
+
+		private static List<ModelMaterial?> ReadMaterials(VfsFile mtl, VfsFolder root, ModelPalette? palette, List<String> warnings)
 		{
 			var document = LoadXml(mtl);
 			var top = document?.DocumentElement;
@@ -222,8 +276,8 @@ namespace unp4k.archive.Models
 			// A material file is either one material, or a list of sub-materials indexed by position
 			var subMaterials = top.SelectSingleNode("SubMaterials")?.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "Material").ToList();
 
-			if (subMaterials == null || subMaterials.Count == 0) materials.Add(ToMaterial(top, root, warnings));
-			else materials.AddRange(subMaterials.Select(m => ToMaterial(m, root, warnings)));
+			if (subMaterials == null || subMaterials.Count == 0) materials.Add(ToMaterial(top, root, palette, warnings));
+			else materials.AddRange(subMaterials.Select(m => ToMaterial(m, root, palette, warnings)));
 
 			return materials;
 		}
@@ -243,16 +297,20 @@ namespace unp4k.archive.Models
 			}
 		}
 
-		private static ModelMaterial ToMaterial(XmlElement element, VfsFolder root, List<String> warnings)
+		private static ModelMaterial ToMaterial(XmlElement element, VfsFolder root, ModelPalette? palette, List<String> warnings)
 		{
 			var shader = element.GetAttribute("Shader");
 			var texture = DiffuseTexture(element);
 			var color = ParseColor(element.GetAttribute("Diffuse")) ?? Vector3.One;
+			var srgbTint = Vector3.One;
 
 			// Layered materials (common on ships) take their look from the first layer's material
 			if (texture == null && element.SelectSingleNode("MatLayers/Layer") is XmlElement layer && layer.GetAttribute("Path") is { Length: > 0 } layerPath)
 			{
 				var tint = ParseColor(layer.GetAttribute("TintColor")) ?? Vector3.One;
+
+				// PaletteTint 1-3 takes the paint scheme's entry A-C (sRGB, so applied after conversion)
+				if (Int32.TryParse(layer.GetAttribute("PaletteTint"), out var slot) && palette?.Entry(slot) is { } paint) srgbTint = paint;
 				var layerFile = ResolveData(root, Path.ChangeExtension(layerPath, ".mtl"));
 				var layerMaterial = layerFile == null ? null : LoadXml(layerFile)?.DocumentElement;
 
@@ -265,6 +323,12 @@ namespace unp4k.archive.Models
 				{
 					color = tint;
 				}
+			}
+
+			// Glass tinted by the paint scheme
+			if (palette?.Glass is { } glass && shader.StartsWith("Glass", StringComparison.OrdinalIgnoreCase) && element.GetAttribute("StringGenMask").Contains("%USE_TINT_PALETTE", StringComparison.OrdinalIgnoreCase))
+			{
+				(color, srgbTint) = (Vector3.One, glass);
 			}
 
 			// Metals keep their colour in Specular (diffuse is black)
@@ -284,7 +348,7 @@ namespace unp4k.archive.Models
 				AlphaCutoff = (Byte)Math.Clamp(alphaTest * 255, 0, 255),
 				// Mesh decals without a diffuse map (stencils, paint masks) would draw as solid overlays
 				Hidden = shader.Equals("NoDraw", StringComparison.OrdinalIgnoreCase) || (texture == null && shader.Equals("MeshDecal", StringComparison.OrdinalIgnoreCase)),
-				Color = LinearToSrgb(color),
+				Color = LinearToSrgb(color) * srgbTint,
 				TexturePath = texture,
 			};
 		}
@@ -303,7 +367,12 @@ namespace unp4k.archive.Models
 			foreach (var texture in material.SelectNodes("Textures/Texture")!.OfType<XmlElement>())
 			{
 				var map = texture.GetAttribute("Map");
-				if (map.Equals("TexSlot1", StringComparison.OrdinalIgnoreCase) || map.Equals("Diffuse", StringComparison.OrdinalIgnoreCase)) return texture.GetAttribute("File");
+				if (map.Equals("TexSlot1", StringComparison.OrdinalIgnoreCase) || map.Equals("Diffuse", StringComparison.OrdinalIgnoreCase))
+				{
+					// "$RenderToTexture", "$TintPaletteDecal" and the like are made at runtime, not files
+					var file = texture.GetAttribute("File");
+					return file.StartsWith('$') ? null : file;
+				}
 			}
 
 			return null;

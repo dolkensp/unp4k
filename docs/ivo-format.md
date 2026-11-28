@@ -99,3 +99,18 @@ used as-is, ships come out almost black. Metals (`HardSurface`, raw metal) have 
 keep their colour in `Specular`. `AlphaTest` (0-1) is a cut-out threshold on the diffuse alpha;
 `%DECAL` materials are alpha-tested. `MeshDecal` entries without a diffuse map (stencils, livery
 masks) only make sense blended over the hull, so the preview skips them.
+Texture names starting with `$` (`$RenderToTexture`, `$TintPaletteDecal`) are made at runtime and
+are not files.
+
+## Paint schemes (tint palettes)
+
+Paint colours are not in the `.mtl`. Layers with `PaletteTint="1"`/`"2"`/`"3"` take the colour of
+`entryA`/`entryB`/`entryC` from a `TintPaletteTree` DataForge record. Glass with `%USE_TINT_PALETTE`
+takes `glassColor`. These colours are sRGB bytes (`<tintColor r g b>`); the `.mtl` defaults match
+them after linear-to-sRGB conversion.
+
+Ship entities (`libs/foundry/records/entities/spaceships/<ship>.xml`) pair each `<Geometry path>`
+with a `<Palette RootRecord="guid">`; the first pair is the default, and liveries add a `<Material
+path>` override. The default palette is also findable by name:
+`libs/foundry/records/tintpalettes/brand/<maker>/<ship>/<model name>_default.xml`. The preview
+uses that name lookup, which avoids reading every entity record.
