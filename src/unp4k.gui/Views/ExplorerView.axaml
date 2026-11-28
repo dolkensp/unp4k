@@ -1,0 +1,30 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:unp4k.gui.ViewModels"
+             xmlns:ae="using:AvaloniaEdit"
+             xmlns:views="using:unp4k.gui.Views"
+             x:Class="unp4k.gui.Views.ExplorerView"
+             x:DataType="vm:MainWindowViewModel">
+  <ListBox Name="FolderTree" ItemsSource="{Binding Tree.Rows}" SelectedItem="{Binding SelectedNode}"
+           Background="{DynamicResource PaneBackground}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
+    <ListBox.Styles>
+      <Style Selector="ListBoxItem">
+        <Setter Property="Padding" Value="4,0" />
+        <Setter Property="MinHeight" Value="24" />
+      </Style>
+    </ListBox.Styles>
+    <ListBox.ItemTemplate>
+      <DataTemplate DataType="vm:FolderNodeViewModel">
+        <StackPanel Orientation="Horizontal" Spacing="4" Margin="{Binding Indent}" Height="24">
+          <Panel Width="18">
+            <ToggleButton Classes="expander" IsChecked="{Binding IsExpanded}" IsVisible="{Binding HasChildren}" Focusable="False">
+              <PathIcon Data="{StaticResource Icon.Chevron}" />
+            </ToggleButton>
+          </Panel>
+          <PathIcon Data="{Binding Icon}" Foreground="{Binding IconBrush}" Width="14" Height="14" />
+          <TextBlock Text="{Binding Name}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+        </StackPanel>
+      </DataTemplate>
+    </ListBox.ItemTemplate>
+  </ListBox>
+</UserControl>

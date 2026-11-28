@@ -1,0 +1,62 @@
+using System.ComponentModel;
+using Avalonia.Controls;
+using Avalonia.Input;
+using Avalonia.Threading;
+using unp4k.gui.ViewModels;
+
+namespace unp4k.gui.Views;
+
+/// <summary>
+/// The folder tree (the "P4K Explorer" pane)
+/// </summary>
+public partial class ExplorerView : UserControl
+{
+	private MainWindowViewModel? _viewModel;
+
+	public ExplorerView()
+	{
+		this.InitializeComponent();
+
+		// Left/Right collapse and expand the selected folder, as in a tree view
+		this.FolderTree.KeyDown += (_, e) =>
+		{
+			if (this._viewModel?.SelectedNode is not { } node) return;
+
+			switch (e.Key)
+			{
+				case Key.Right when node.HasChildren && !node.IsExpanded:
+					node.IsExpanded = true;
+					e.Handled = true;
+					break;
+
+				case Key.Left when node.IsExpanded:
+					node.IsExpanded = false;
+					e.Handled = true;
+					break;
+
+				case Key.Left when node.Parent != null:
+					this._viewModel.SelectedNode = node.Parent;
+					e.Handled = true;
+					break;
+			}
+		};
+	}
+
+	protected override void OnDataContextChanged(EventArgs e)
+	{
+		base.OnDataContextChanged(e);
+
+		if (this._viewModel != null) this._viewModel.PropertyChanged -= this.OnViewModelChanged;
+		this._viewModel = this.DataContext as MainWindowViewModel;
+		if (this._viewModel != null) this._viewModel.PropertyChanged += this.OnViewModelChanged;
+	}
+
+	private void OnViewModelChanged(Object? sender, PropertyChangedEventArgs e)
+	{
+		// Scrolling forces a layout pass; do it after the navigation so it isn't paid twice
+		if (e.PropertyName == nameof(MainWindowViewModel.SelectedNode) && this._viewModel!.SelectedNode is { } node)
+		{
+			Dispatcher.UIThread.Post(() => this.FolderTree.ScrollIntoView(node), DispatcherPriority.Background);
+		}
+	}
+}

@@ -4,6 +4,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using unp4k.archive;
 using unp4k.archive.tests;
 using unp4k.archive.Vfs;
@@ -67,6 +68,12 @@ public sealed class MainWindowTests : IDisposable
 		builder.Write(path);
 		return path;
 	}
+
+	/// <summary>
+	/// A named control anywhere in the window, including inside the dock panes' views
+	/// </summary>
+	private static T? Find<T>(Window window, String name) where T : Control =>
+		window.GetVisualDescendants().OfType<T>().FirstOrDefault(c => c.Name == name);
 
 	private static void WaitFor(Func<Boolean> condition, String what, Int32 timeoutMs = 20000)
 	{
@@ -176,7 +183,7 @@ public sealed class MainWindowTests : IDisposable
 			WaitFor(() => viewModel.IsSearchMode, "search results");
 			Assert.Equal(new[] { "Gladius.lua", "ship_gladius.xml", "gladius_diff.dds", "gladius.cgf" }.OrderBy(n => n), viewModel.Items.Select(i => i.Name).OrderBy(n => n));
 			Assert.Equal(2, viewModel.Items.Single(i => i.Name == "gladius_diff.dds").Companions!.Count);
-			Assert.True(window.FindControl<Button>("LocationHeader")!.IsVisible);
+			Assert.True(Find<Button>(window, "LocationHeader")!.IsVisible);
 			Assert.All(viewModel.Items, i => Assert.True(i.ShowLocation));
 
 			// Sorting by size puts the largest last; again reverses
@@ -371,8 +378,8 @@ public sealed class MainWindowTests : IDisposable
 			Assert.Contains("1 texture file not in the archive", viewModel.Preview.Message);
 
 			// The XML is shown below the materials
-			Assert.True(window.FindControl<Avalonia.Controls.ListBox>("MaterialList")!.IsVisible);
-			Assert.Contains("SubMaterials", window.FindControl<AvaloniaEdit.TextEditor>("TextPreview")!.Text);
+			Assert.True(Find<Avalonia.Controls.ListBox>(window, "MaterialList")!.IsVisible);
+			Assert.Contains("SubMaterials", Find<AvaloniaEdit.TextEditor>(window, "TextPreview")!.Text);
 
 			// The red texture shows on the ball
 			var ball = cards[1].Ball;
@@ -380,7 +387,7 @@ public sealed class MainWindowTests : IDisposable
 			Screenshot(window, "11-material-preview");
 
 			// Dark mode switches the XML colours to the dark palette
-			var editor = window.FindControl<AvaloniaEdit.TextEditor>("TextPreview")!;
+			var editor = Find<AvaloniaEdit.TextEditor>(window, "TextPreview")!;
 			Application.Current!.RequestedThemeVariant = Avalonia.Styling.ThemeVariant.Dark;
 			try
 			{
@@ -404,6 +411,46 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void PreviewPaneFloatsInItsOwnWindowAndDocksBack()
+	{
+		var path = Path.Combine(this._directory, "Models.p4k");
+		IvoBuilder.CubeArchive().Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			var factory = window.DockFactory!;
+			factory.FloatDockable(factory.Preview!);
+			Dispatcher.UIThread.RunJobs();
+
+			// The preview now lives in a window of its own, and still previews
+			var floating = Assert.Single(factory.HostWindows);
+			Assert.Null(window.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>().FirstOrDefault());
+
+			viewModel.AddressText = "Data/Objects/test/cube.mtl";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Material, "the material preview");
+
+			var host = (Window)floating;
+			Dispatcher.UIThread.RunJobs();
+			Assert.NotNull(host.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>().FirstOrDefault());
+			Assert.Contains("SubMaterials", host.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().First().Text);
+			Screenshot(host, "13-floating-preview");
+
+			// Reset Layout docks it again
+			window.ResetLayout();
+			Dispatcher.UIThread.RunJobs();
+			Assert.Empty(window.DockFactory!.HostWindows);
+			Assert.NotNull(window.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>().FirstOrDefault());
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void PreviewsA3DModelWithItsTexture()
 	{
 		var path = Path.Combine(this._directory, "Models.p4k");
@@ -418,7 +465,7 @@ public sealed class MainWindowTests : IDisposable
 
 			Assert.Equal(12, viewModel.Preview.Model!.TriangleCount);
 			Assert.Contains("12 triangles", viewModel.Preview.Message);
-			var preview = window.FindControl<unp4k.gui.Views.ModelPreview>("ModelPreview")!;
+			var preview = Find<unp4k.gui.Views.ModelPreview>(window, "ModelPreview")!;
 			Assert.True(preview.IsEffectivelyVisible);
 			Assert.Equal("CGF file", viewModel.SelectedItem!.TypeText);
 
@@ -518,7 +565,7 @@ public sealed class MainWindowTests : IDisposable
 			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Model, "the model preview", timeoutMs: 60000);
 			WaitFor(() => viewModel.Preview.HasVariants, "the liveries", timeoutMs: 60000);
 
-			Assert.True(window.FindControl<ComboBox>("VariantPicker")!.IsEffectivelyVisible);
+			Assert.True(Find<ComboBox>(window, "VariantPicker")!.IsEffectivelyVisible);
 			var black = viewModel.Preview.Variants.Single(v => v.Name == "anvl_arrow_fleet_black");
 			viewModel.Preview.SelectedVariant = black;
 			WaitFor(() => viewModel.Preview.Model?.Variant == black, "the livery to load", timeoutMs: 60000);

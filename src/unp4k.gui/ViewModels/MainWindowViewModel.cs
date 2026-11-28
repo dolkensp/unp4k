@@ -41,6 +41,11 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	private List<ItemViewModel> _topItems = new();
 	[ObservableProperty] private ItemViewModel? _selectedItem;
+
+	/// <summary>
+	/// Every selected row in the file list (what Extract extracts)
+	/// </summary>
+	public IReadOnlyList<ItemViewModel> SelectedItems { get; set; } = Array.Empty<ItemViewModel>();
 	[ObservableProperty] private String _addressText = String.Empty;
 	[ObservableProperty] private String _searchText = String.Empty;
 	[ObservableProperty] private Boolean _isSearchMode;
