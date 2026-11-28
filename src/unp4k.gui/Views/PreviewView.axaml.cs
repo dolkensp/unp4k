@@ -298,30 +298,37 @@ public partial class PreviewView : UserControl
 		if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } folder) return;
 
 		var sounds = preview.BankSounds().ToList();
-		MainWindow.Current?.Notify($"Exporting {sounds.Count:N0} sounds…", null);
+		if (MainWindow.Current?.ViewModel is not { } main) return;
 
-		var (written, failed) = await BackgroundWork.Shared.Run(() =>
+		await main.RunExportAsync("Exporting sounds", async (token, progress) =>
 		{
-			var errors = new List<String>();
-			var count = 0;
-			foreach (var (id, wem) in sounds)
+			var (written, failed) = await BackgroundWork.Shared.Run(() =>
 			{
-				try
+				var errors = new List<String>();
+				var count = 0;
+				for (var i = 0; i < sounds.Count; i++)
 				{
-					if (unp4k.archive.Audio.WwiseVorbis.IsWwiseVorbis(wem)) File.WriteAllBytes(Path.Combine(folder, $"{id}.ogg"), unp4k.archive.Audio.WwiseVorbis.ToOgg(wem));
-					else File.WriteAllBytes(Path.Combine(folder, $"{id}.wav"), unp4k.archive.Audio.WwiseAudio.Decode(wem).ToWav());
-					count++;
-				}
-				catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
-				{
-					errors.Add($"{id}: {ex.Message}");
-				}
-			}
+					token.ThrowIfCancellationRequested();
+					var (id, wem) = sounds[i];
+					try
+					{
+						if (unp4k.archive.Audio.WwiseVorbis.IsWwiseVorbis(wem)) File.WriteAllBytes(Path.Combine(folder, $"{id}.ogg"), unp4k.archive.Audio.WwiseVorbis.ToOgg(wem));
+						else File.WriteAllBytes(Path.Combine(folder, $"{id}.wav"), unp4k.archive.Audio.WwiseAudio.Decode(wem).ToWav());
+						count++;
+					}
+					catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
+					{
+						errors.Add($"{id}: {ex.Message}");
+					}
 
-			return (count, errors);
+					progress.Report((i + 1, sounds.Count));
+				}
+
+				return (count, errors);
+			}, token);
+
+			MainWindow.Current?.Notify($"Exported {written:N0} of {sounds.Count:N0} sounds to {folder}", folder, isError: failed.Count > 0, details: failed);
 		});
-
-		MainWindow.Current?.Notify($"Exported {written:N0} of {sounds.Count:N0} sounds to {folder}", folder, isError: failed.Count > 0, details: failed);
 	}
 
 	private async Task CopyHexAsync()
@@ -401,48 +408,54 @@ public partial class PreviewView : UserControl
 		if (folders.FirstOrDefault()?.TryGetLocalPath() is not { } folder) return;
 
 		var images = preview.FlashImages;
-		MainWindow.Current?.Notify($"Exporting {images.Count} image(s)…", null);
+		if (MainWindow.Current?.ViewModel is not { } main) return;
 
-		var (written, missing) = await BackgroundWork.Shared.Run(() =>
+		await main.RunExportAsync("Exporting images", async (token, progress) =>
 		{
-			Int32 count = 0, notFound = 0;
-			foreach (var image in images)
+			var (written, missing) = await BackgroundWork.Shared.Run(() =>
 			{
-				try
+				Int32 count = 0, notFound = 0, done = 0;
+				foreach (var image in images)
 				{
-					var name = $"{Path.GetFileNameWithoutExtension(source.Name)}_{image.CharacterId}";
-					if (image.Rgba != null)
+					token.ThrowIfCancellationRequested();
+					progress.Report((++done, images.Count));
+
+					try
 					{
-						File.WriteAllBytes(Path.Combine(folder, name + ".png"), unp4k.archive.Models.PngWriter.Encode(image.Rgba, image.Width, image.Height));
+						var name = $"{Path.GetFileNameWithoutExtension(source.Name)}_{image.CharacterId}";
+						if (image.Rgba != null)
+						{
+							File.WriteAllBytes(Path.Combine(folder, name + ".png"), unp4k.archive.Models.PngWriter.Encode(image.Rgba, image.Width, image.Height));
+						}
+						else if (image.Encoded != null)
+						{
+							var extension = image.Kind.StartsWith("PNG") ? ".png" : image.Kind.StartsWith("GIF") ? ".gif" : ".jpg";
+							File.WriteAllBytes(Path.Combine(folder, name + extension), image.Encoded);
+						}
+						else if (image.ExternalFile != null && unp4k.archive.Content.FlashFile.ResolveExternal(source, image.ExternalFile) is { } texture)
+						{
+							var dds = unp4k.archive.Content.DdsDecoder.Decode(texture, 8192);
+							File.WriteAllBytes(Path.Combine(folder, Path.GetFileNameWithoutExtension(texture.Name) + ".png"), unp4k.archive.Models.PngWriter.Encode(dds.Rgba, dds.Width, dds.Height));
+						}
+						else
+						{
+							notFound++;
+							continue;
+						}
+
+						count++;
 					}
-					else if (image.Encoded != null)
-					{
-						var extension = image.Kind.StartsWith("PNG") ? ".png" : image.Kind.StartsWith("GIF") ? ".gif" : ".jpg";
-						File.WriteAllBytes(Path.Combine(folder, name + extension), image.Encoded);
-					}
-					else if (image.ExternalFile != null && unp4k.archive.Content.FlashFile.ResolveExternal(source, image.ExternalFile) is { } texture)
-					{
-						var dds = unp4k.archive.Content.DdsDecoder.Decode(texture, 8192);
-						File.WriteAllBytes(Path.Combine(folder, Path.GetFileNameWithoutExtension(texture.Name) + ".png"), unp4k.archive.Models.PngWriter.Encode(dds.Rgba, dds.Width, dds.Height));
-					}
-					else
+					catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException or UnauthorizedAccessException)
 					{
 						notFound++;
-						continue;
 					}
-
-					count++;
 				}
-				catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
-				{
-					notFound++;
-				}
-			}
 
-			return (count, notFound);
+				return (count, notFound);
+			}, token);
+
+			MainWindow.Current?.Notify($"Exported {written} image(s) to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}", folder, isError: missing > 0 && written == 0);
 		});
-
-		MainWindow.Current?.Notify($"Exported {written} image(s) to {folder}{(missing > 0 ? $"; {missing} not available" : String.Empty)}", folder, isError: missing > 0 && written == 0);
 	}
 
 	/// <summary>

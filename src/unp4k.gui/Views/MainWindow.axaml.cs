@@ -63,6 +63,8 @@ public partial class MainWindow : Window
 		this.SetUpShortcuts();
 	}
 
+	public MainWindowViewModel? ViewModel => this._viewModel;
+
 	/// <summary>
 	/// The dock layout (explorer, files, preview)
 	/// </summary>

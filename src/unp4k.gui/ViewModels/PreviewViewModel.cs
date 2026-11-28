@@ -822,27 +822,33 @@ public sealed partial class PreviewViewModel : ObservableObject
 	{
 		if (this._settingMedia || value == null || this._bank is not { } bank) return;
 
-		// Another sound in the bank
+		// Another sound in the bank, decoded off the UI thread
 		this.StopAudio();
 		var source = bank.AsSpan(value.Media.Offset, value.Media.Size).ToArray();
+		var about = this.AudioDescription.Split('\n')[0];
+		this.AudioDescription = $"{about}\nDecoding…";
 
-		try
+		BackgroundWork.Shared.Run(() => unp4k.archive.Audio.WwiseAudio.Decode(source)).ContinueWith(task =>
 		{
+			if (this.SelectedMedia != value) return;
+
 			this.AudioSource = source;
-			this.AudioClip = unp4k.archive.Audio.WwiseAudio.Decode(source);
-			var about = this.AudioDescription.Split('\n')[0];
-			this.AudioDescription = $"{about}\n{Describe(this.AudioClip, source)}";
-		}
-		catch (Exception ex) when (ex is InvalidDataException or NotSupportedException)
-		{
-			this.AudioClip = null;
-			this.AudioDescription = $"{this.AudioDescription.Split('\n')[0]}\nThis sound could not be decoded: {ex.Message}";
-		}
+			if (task.IsCompletedSuccessfully)
+			{
+				this.AudioClip = task.Result;
+				this.AudioDescription = $"{about}\n{Describe(task.Result, source)}";
+			}
+			else
+			{
+				this.AudioClip = null;
+				this.AudioDescription = $"{about}\nThis sound could not be decoded: {task.Exception?.GetBaseException().Message}";
+			}
 
-		this.OnPropertyChanged(nameof(CanSaveOgg));
+			this.OnPropertyChanged(nameof(CanSaveOgg));
 
-		// Stepping through a bank with autoplay on plays each sound
-		if (this.AutoPlayAudio && this.AudioClip != null) this.PlayAudio();
+			// Stepping through a bank with autoplay on plays each sound
+			if (this.AutoPlayAudio && this.AudioClip != null) this.PlayAudio();
+		}, TaskScheduler.FromCurrentSynchronizationContext());
 	}
 
 	/// <summary>

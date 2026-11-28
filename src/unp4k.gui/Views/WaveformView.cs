@@ -50,7 +50,34 @@ public sealed class WaveformView : Control
 		AffectsRender<WaveformView>(ClipProperty, PositionProperty);
 	}
 
-	public WaveformView() => this.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+	public WaveformView()
+	{
+		this.Cursor = new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.Hand);
+		this.Focusable = true;
+	}
+
+	/// <summary>
+	/// Left/Right seek by a twentieth, Home/End to the start or near the end
+	/// </summary>
+	protected override void OnKeyDown(Avalonia.Input.KeyEventArgs e)
+	{
+		base.OnKeyDown(e);
+		if (this.Clip == null || e.Handled) return;
+
+		var at = Math.Max(0, this.Position);
+		Double? to = e.Key switch
+		{
+			Avalonia.Input.Key.Left => at - 0.05,
+			Avalonia.Input.Key.Right => at + 0.05,
+			Avalonia.Input.Key.Home => 0,
+			Avalonia.Input.Key.End => 0.95,
+			_ => null,
+		};
+
+		if (to is not { } fraction) return;
+		this.Seek?.Invoke(Math.Clamp(fraction, 0, 0.999));
+		e.Handled = true;
+	}
 
 	protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change)
 	{

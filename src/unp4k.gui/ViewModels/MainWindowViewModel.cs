@@ -1233,6 +1233,35 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		return cancellation;
 	}
 
+	/// <summary>
+	/// Runs an export started elsewhere (a soundbank's sounds, a Flash file's images) with the
+	/// status bar's progress and Cancel: <paramref name="work"/> reports (done, total)
+	/// </summary>
+	public async Task RunExportAsync(String text, Func<CancellationToken, IProgress<(Int32 Done, Int32 Total)>, Task> work)
+	{
+		if (this.BeginExport(text) is not { } cancellation) return;
+
+		var progress = new Progress<(Int32 Done, Int32 Total)>(p =>
+		{
+			this.BusyIsIndeterminate = false;
+			this.BusyProgress = p.Total == 0 ? 0 : 100.0 * p.Done / p.Total;
+			this.BusyText = $"{text} {p.Done:N0} of {p.Total:N0}";
+		});
+
+		try
+		{
+			await work(cancellation.Token, progress);
+		}
+		catch (OperationCanceledException)
+		{
+			this.StatusText = "Export cancelled";
+		}
+		finally
+		{
+			this.EndBusy(cancellation);
+		}
+	}
+
 	private void EndBusy(CancellationTokenSource cancellation)
 	{
 		if (this._export == cancellation) this._export = null;
