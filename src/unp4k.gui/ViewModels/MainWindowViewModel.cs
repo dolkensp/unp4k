@@ -765,7 +765,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this._topItems = top;
 		foreach (var item in top) if (item.HasCompanions) item.ExpandedChanged += this.OnItemExpandedChanged;
 
-		this.Items = FileNesting.Flatten(this.Filtered(top));
+		this.Items = new BatchObservableCollection<ItemViewModel>(FileNesting.Flatten(this.Filtered(top)));
 		this.UpdateEmptyText();
 	}
 
@@ -776,7 +776,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	partial void OnFilterTextChanged(String value)
 	{
 		var selected = this.SelectedItem;
-		this.Items = FileNesting.Flatten(this.Filtered(this._topItems));
+		this.Items = new BatchObservableCollection<ItemViewModel>(FileNesting.Flatten(this.Filtered(this._topItems)));
 		this.UpdateEmptyText();
 		if (selected != null && this.Items.Contains(selected)) this.SelectedItem = selected;
 	}
@@ -812,7 +812,18 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	private void OnItemExpandedChanged(ItemViewModel item)
 	{
 		var selected = this.SelectedItem;
-		this.Items = FileNesting.Flatten(this._topItems);
+
+		// Insert or remove the related files in place, so the list keeps its scroll position and selection
+		if (this.Items is BatchObservableCollection<ItemViewModel> rows && item.Companions is { } companions && rows.IndexOf(item) is var at and >= 0)
+		{
+			var shown = at + 1 < rows.Count && rows[at + 1].NestedUnder == item;
+			if (item.IsExpanded && !shown) rows.InsertRange(at + 1, companions);
+			else if (!item.IsExpanded && shown) rows.RemoveRange(at + 1, companions.Count);
+		}
+		else
+		{
+			this.Items = new BatchObservableCollection<ItemViewModel>(FileNesting.Flatten(this.Filtered(this._topItems)));
+		}
 
 		// Collapsing hides a selected companion: select its parent instead
 		this.SelectedItem = selected?.NestedUnder is { IsExpanded: false } parent ? parent : selected;

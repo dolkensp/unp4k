@@ -126,6 +126,10 @@ public sealed class FolderTreeViewModel
 /// </summary>
 public sealed class BatchObservableCollection<T> : ObservableCollection<T>
 {
+	public BatchObservableCollection() { }
+
+	public BatchObservableCollection(IEnumerable<T> items) : base(items) { }
+
 	public void InsertRange(Int32 index, IReadOnlyList<T> items)
 	{
 		if (items.Count == 0) return;
