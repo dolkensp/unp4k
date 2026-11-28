@@ -23,6 +23,7 @@
     <!-- Synthetic archive builders shared with the archive tests -->
     <Compile Include="..\unp4k.archive.tests\P4kBuilder.cs" Link="Shared\P4kBuilder.cs" />
     <Compile Include="..\unp4k.archive.tests\Fixtures.cs" Link="Shared\Fixtures.cs" />
+    <Compile Include="..\unp4k.archive.tests\IvoBuilder.cs" Link="Shared\IvoBuilder.cs" />
   </ItemGroup>
 
 </Project>

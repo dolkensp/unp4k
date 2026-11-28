@@ -10,6 +10,7 @@ public sealed class PreviewKindIs : IValueConverter
 {
 	public static readonly PreviewKindIs Text = new(PreviewKind.Text);
 	public static readonly PreviewKindIs Image = new(PreviewKind.Image);
+	public static readonly PreviewKindIs Model = new(PreviewKind.Model);
 	public static readonly PreviewKindIs Hex = new(PreviewKind.Hex);
 	public static readonly PreviewKindIs Error = new(PreviewKind.Error);
 

@@ -15,6 +15,7 @@ public enum PreviewKind
 	Info,
 	Text,
 	Image,
+	Model,
 	Hex,
 	Error,
 }
@@ -46,6 +47,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[ObservableProperty] private Boolean _isXml;
 	[ObservableProperty] private Bitmap? _image;
 	[ObservableProperty] private HexLines? _hex;
+	[ObservableProperty] private unp4k.archive.Models.LoadedModel? _model;
 
 	/// <summary>
 	/// Raised (on the UI thread) when a preview has finished loading
@@ -104,7 +106,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
-	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null);
+	private sealed record Result(PreviewKind Kind, String Message = "", String? Text = null, Boolean IsXml = false, DdsImage? Image = null, Byte[]? Bytes = null, unp4k.archive.Models.LoadedModel? Model = null);
 
 	private static Result Load(VfsNode node, CancellationToken token)
 	{
@@ -127,6 +129,13 @@ public sealed partial class PreviewViewModel : ObservableObject
 				{
 					case ContentKind.Dds:
 						return new Result(PreviewKind.Image, Image: DdsDecoder.Decode(file));
+
+					case ContentKind.Model:
+						var model = unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token);
+						var textured = model.Materials.Count(m => m?.Texture != null);
+						var summary = $"{model.TriangleCount:N0} triangles, {model.Mesh.Submeshes.Length} parts, {model.Materials.Count} materials ({textured} textured). Drag to orbit, scroll to zoom, double-click to reset.";
+						if (model.Warnings.Count > 0) summary += " " + String.Join(" ", model.Warnings);
+						return new Result(PreviewKind.Model, summary, Model: model);
 
 					case ContentKind.Text:
 					case ContentKind.Xml:
@@ -164,6 +173,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 			case PreviewKind.Hex:
 				this.Hex = new HexLines(result.Bytes!);
 				break;
+
+			case PreviewKind.Model:
+				this.Model = result.Model;
+				break;
 		}
 	}
 
@@ -173,6 +186,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.Message = message;
 		this.Text = null;
 		this.Hex = null;
+		this.Model = null;
 
 		var image = this.Image;
 		this.Image = null;

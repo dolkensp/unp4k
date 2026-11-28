@@ -1,0 +1,130 @@
+using System.Buffers.Binary;
+using System.Numerics;
+using System.Text;
+
+namespace unp4k.archive.tests;
+
+/// <summary>
+/// Writes minimal Star Citizen "#ivo" models for tests (the layout read by IvoModel): a model
+/// file with the material path chunk, and a mesh file with the mesh chunk.
+/// </summary>
+public static class IvoBuilder
+{
+	/// <summary>
+	/// A cube of 6 quads (24 vertices, 12 triangles), each face mapped to the whole texture
+	/// </summary>
+	public static (Vector3[] Positions, Vector2[] Uvs, UInt16[] Indices) Cube(Single size)
+	{
+		var positions = new List<Vector3>();
+		var uvs = new List<Vector2>();
+		var indices = new List<UInt16>();
+		var h = size / 2;
+
+		void Face(Vector3 normal, Vector3 u, Vector3 v)
+		{
+			var start = (UInt16)positions.Count;
+			var center = normal * h;
+			positions.AddRange(new[] { center - u * h - v * h, center + u * h - v * h, center + u * h + v * h, center - u * h + v * h });
+			uvs.AddRange(new[] { new Vector2(0, 1), new Vector2(1, 1), new Vector2(1, 0), new Vector2(0, 0) });
+			indices.AddRange(new[] { start, (UInt16)(start + 1), (UInt16)(start + 2), start, (UInt16)(start + 2), (UInt16)(start + 3) });
+		}
+
+		Face(Vector3.UnitX, Vector3.UnitY, Vector3.UnitZ);
+		Face(-Vector3.UnitX, -Vector3.UnitY, Vector3.UnitZ);
+		Face(Vector3.UnitY, -Vector3.UnitX, Vector3.UnitZ);
+		Face(-Vector3.UnitY, Vector3.UnitX, Vector3.UnitZ);
+		Face(Vector3.UnitZ, Vector3.UnitX, Vector3.UnitY);
+		Face(-Vector3.UnitZ, Vector3.UnitX, -Vector3.UnitY);
+
+		return (positions.ToArray(), uvs.ToArray(), indices.ToArray());
+	}
+
+	public static Byte[] ModelFile(String materialPath) => File(new[] { (0x83353333u, Encoding.UTF8.GetBytes(materialPath + "\0\0\0\0")) });
+
+	/// <param name="materialIndex">Low half of the submesh's first field</param>
+	/// <param name="node">High half of the submesh's first field</param>
+	public static Byte[] MeshFile(Vector3[] positions, Vector2[] uvs, UInt16[] indices, Int32 materialIndex, Int32 node = 0)
+	{
+		var min = positions.Aggregate(Vector3.Min);
+		var max = positions.Aggregate(Vector3.Max);
+		var center = (min + max) / 2;
+		var extent = (max - min) / 2;
+
+		using var mesh = new MemoryStream();
+		var w = new BinaryWriter(mesh);
+
+		w.Write(0); w.Write(1); w.Write(positions.Length); w.Write(indices.Length); w.Write(1); w.Write(0f);
+		w.Write(min.X); w.Write(min.Y); w.Write(min.Z); w.Write(max.X); w.Write(max.Y); w.Write(max.Z);
+		w.Write(new Byte[168 - 48]);
+
+		// One submesh: packed material/node, first index, index count, first vertex, 0, vertex count, 6 floats
+		w.Write((UInt32)materialIndex | (UInt32)node << 16); w.Write(0); w.Write(indices.Length); w.Write(0); w.Write(0); w.Write(positions.Length);
+		for (var i = 0; i < 6; i++) w.Write(0f);
+
+		void Pad() { while (mesh.Position % 8 != 0) w.Write((Byte)0); }
+
+		w.Write(0xEECDC168u); w.Write(2);
+		foreach (var index in indices) w.Write(index);
+		Pad();
+
+		w.Write(0xB3A70D5Eu); w.Write(16);
+		for (var i = 0; i < positions.Length; i++)
+		{
+			var snorm = (positions[i] - center) / new Vector3(Math.Max(extent.X, 1e-6f), Math.Max(extent.Y, 1e-6f), Math.Max(extent.Z, 1e-6f)) * 32767;
+			w.Write((Int16)MathF.Round(snorm.X)); w.Write((Int16)MathF.Round(snorm.Y)); w.Write((Int16)MathF.Round(snorm.Z)); w.Write((Int16)32767);
+			w.Write(0xFFFFFFFFu);
+			w.Write(BitConverter.HalfToUInt16Bits((Half)uvs[i].X)); w.Write(BitConverter.HalfToUInt16Bits((Half)uvs[i].Y));
+		}
+		Pad();
+
+		return File(new[] { (0xB8757777u, mesh.ToArray()) });
+	}
+
+	private static Byte[] File((UInt32 Type, Byte[] Data)[] chunks)
+	{
+		using var output = new MemoryStream();
+		var w = new BinaryWriter(output);
+		var tableOffset = 16;
+		var dataOffset = tableOffset + chunks.Length * 16;
+
+		w.Write(0x6F766923u); w.Write(0x900u); w.Write(chunks.Length); w.Write(tableOffset);
+
+		var offset = (Int64)dataOffset;
+		foreach (var (type, data) in chunks)
+		{
+			w.Write(type); w.Write(0x900u); w.Write(offset);
+			offset += data.Length;
+		}
+
+		foreach (var (_, data) in chunks) w.Write(data);
+		return output.ToArray();
+	}
+
+	/// <summary>
+	/// A textured cube: Data/Objects/test/cube.cgf (+ .cgfm), its material and a red texture.
+	/// Material index 1 is used, with node 3 packed into the high half of the submesh field.
+	/// </summary>
+	public static P4kBuilder CubeArchive()
+	{
+		var (positions, uvs, indices) = Cube(2);
+		var (header, levels) = Fixtures.Bc1Texture(64);
+
+		var mtl = """
+			<Material MtlFlags="256">
+			  <SubMaterials>
+			    <Material Name="proxy" Shader="NoDraw" Diffuse="1,0,0" />
+			    <Material Name="painted" Shader="Illum" Diffuse="1,1,1">
+			      <Textures><Texture Map="TexSlot1" File="Objects/test/textures/red_diff.tif" /></Textures>
+			    </Material>
+			  </SubMaterials>
+			</Material>
+			""";
+
+		return new P4kBuilder()
+			.Add("Data/Objects/test/cube.cgf", ModelFile("objects/test/cube"))
+			.Add("Data/Objects/test/cube.cgfm", MeshFile(positions, uvs, indices, materialIndex: 1, node: 3), P4kArchive.MethodZstd)
+			.Add("Data/Objects/test/cube.mtl", mtl)
+			.Add("Data/Objects/test/textures/red_diff.dds", header.Concat(levels.SelectMany(l => l)).ToArray());
+	}
+
+}

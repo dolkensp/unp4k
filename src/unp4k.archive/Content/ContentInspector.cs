@@ -17,6 +17,7 @@ namespace unp4k.archive.Content
 		Dds,
 		DataForge,
 		Archive,
+		Model,
 	}
 
 	public static class ContentInspector
@@ -82,6 +83,7 @@ namespace unp4k.archive.Content
 		{
 			if (head.StartsWith("CryXml"u8) || head.StartsWith("CRY3SDK"u8)) return ContentKind.CryXml;
 			if (head.StartsWith("DDS "u8)) return ContentKind.Dds;
+			if (head.StartsWith("#ivo"u8) && Models.IvoModel.IsModelFile(name)) return ContentKind.Model;
 			if (IsSplitDdsPart(name)) return ContentKind.Binary;
 
 			// The gloss/alpha companion (name.dds.a) is a DDS without the "DDS " magic

@@ -1,0 +1,307 @@
+using System;
+using System.Collections.Concurrent;
+using System.Collections.Generic;
+using System.Globalization;
+using System.IO;
+using System.Linq;
+using System.Numerics;
+using System.Threading;
+using System.Threading.Tasks;
+using System.Xml;
+using unp4k.archive.Content;
+using unp4k.archive.Vfs;
+
+namespace unp4k.archive.Models
+{
+	/// <summary>
+	/// What a submesh is drawn with: a texture (RGBA, top row first) and/or a colour
+	/// </summary>
+	public sealed class ModelMaterial
+	{
+		public String Name { get; init; } = String.Empty;
+		public String Shader { get; init; } = String.Empty;
+
+		/// <summary>
+		/// Not drawn (NoDraw shader: proxies, placeholders)
+		/// </summary>
+		public Boolean Hidden { get; init; }
+
+		public Vector3 Color { get; init; } = Vector3.One;
+		public String? TexturePath { get; init; }
+
+		public UInt32[]? Texture { get; internal set; }
+		public Int32 TextureWidth { get; internal set; }
+		public Int32 TextureHeight { get; internal set; }
+	}
+
+	/// <summary>
+	/// A model with its materials and textures, ready to render
+	/// </summary>
+	public sealed class LoadedModel
+	{
+		public required IvoModel Mesh { get; init; }
+
+		/// <summary>
+		/// Materials by submesh material index (null where the .mtl has no such entry)
+		/// </summary>
+		public required IReadOnlyList<ModelMaterial?> Materials { get; init; }
+
+		public String? MaterialFile { get; init; }
+
+		/// <summary>
+		/// Notes about anything that could not be loaded (missing .mtl, textures)
+		/// </summary>
+		public required IReadOnlyList<String> Warnings { get; init; }
+
+		public Int32 TriangleCount => this.Mesh.Indices.Length / 3;
+
+		/// <summary>
+		/// Bounds of the geometry that is drawn (the stored bounds also cover hidden parts)
+		/// </summary>
+		public Vector3 VisibleMin { get; init; }
+		public Vector3 VisibleMax { get; init; }
+
+		public ModelMaterial? MaterialFor(in IvoSubmesh submesh) => submesh.MaterialIndex >= 0 && submesh.MaterialIndex < this.Materials.Count ? this.Materials[submesh.MaterialIndex] : null;
+	}
+
+	public static class ModelLoader
+	{
+		/// <summary>
+		/// Loads a .cgf/.cga/.skin/.chr with its mesh companion, materials and diffuse textures
+		/// (decoded at up to <paramref name="maxTextureSize"/>)
+		/// </summary>
+		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default)
+		{
+			var warnings = new List<String>();
+			var meshFile = modelFile.Parent?.FindFile(IvoModel.MeshFileName(modelFile.Name));
+
+			var modelBytes = modelFile.ReadAllBytes();
+			var mesh = IvoModel.Read(modelBytes, meshFile != null ? meshFile.ReadAllBytes() : modelBytes);
+			NormaliseIndices(mesh);
+
+			cancellationToken.ThrowIfCancellationRequested();
+
+			var root = TopRoot(modelFile);
+			IReadOnlyList<ModelMaterial?> materials = Array.Empty<ModelMaterial?>();
+			String? materialFile = null;
+
+			if (!String.IsNullOrEmpty(mesh.MaterialPath))
+			{
+				// Paths are relative to Data; a bare name is next to the model
+				var mtlName = Path.ChangeExtension(mesh.MaterialPath, ".mtl");
+				var mtl = ResolveData(root, mtlName) ?? modelFile.Parent?.FindFile(Path.GetFileName(mtlName));
+
+				if (mtl == null)
+				{
+					warnings.Add($"Material not found: {mesh.MaterialPath}");
+				}
+				else
+				{
+					materialFile = mtl.FullPath;
+					materials = ReadMaterials(mtl, root, warnings);
+				}
+			}
+
+			LoadTextures(materials, root, maxTextureSize, warnings, cancellationToken);
+
+			var (min, max) = VisibleBounds(mesh, materials);
+			return new LoadedModel { Mesh = mesh, Materials = materials, MaterialFile = materialFile, Warnings = warnings, VisibleMin = min, VisibleMax = max };
+		}
+
+		private static (Vector3 Min, Vector3 Max) VisibleBounds(IvoModel mesh, IReadOnlyList<ModelMaterial?> materials)
+		{
+			var min = new Vector3(Single.MaxValue);
+			var max = new Vector3(Single.MinValue);
+
+			foreach (var submesh in mesh.Submeshes)
+			{
+				var material = submesh.MaterialIndex >= 0 && submesh.MaterialIndex < materials.Count ? materials[submesh.MaterialIndex] : null;
+				if (material?.Hidden == true) continue;
+
+				var end = Math.Min(mesh.Indices.Length, submesh.FirstIndex + submesh.IndexCount);
+
+				for (var i = submesh.FirstIndex; i < end; i++)
+				{
+					var index = mesh.Indices[i];
+					if ((UInt32)index >= (UInt32)mesh.Positions.Length) continue;
+
+					min = Vector3.Min(min, mesh.Positions[index]);
+					max = Vector3.Max(max, mesh.Positions[index]);
+				}
+			}
+
+			return min.X <= max.X ? (min, max) : (mesh.BoundsMin, mesh.BoundsMax);
+		}
+
+		/// <summary>
+		/// Indices are usually global; a few models store them relative to each submesh's first vertex
+		/// </summary>
+		private static void NormaliseIndices(IvoModel mesh)
+		{
+			foreach (var submesh in mesh.Submeshes)
+			{
+				if (submesh.FirstVertex == 0) continue;
+
+				var end = Math.Min(mesh.Indices.Length, submesh.FirstIndex + submesh.IndexCount);
+				var local = false;
+
+				for (var i = submesh.FirstIndex; i < end; i++)
+				{
+					if (mesh.Indices[i] < submesh.FirstVertex) { local = true; break; }
+				}
+
+				if (local) for (var i = submesh.FirstIndex; i < end; i++) mesh.Indices[i] += submesh.FirstVertex;
+			}
+		}
+
+		/// <summary>
+		/// The outermost root (a model inside an opened .socpak still refers to Data paths in Data.p4k)
+		/// </summary>
+		private static VfsFolder TopRoot(VfsNode node)
+		{
+			var folder = node as VfsFolder ?? node.Parent!;
+			while (folder.Parent != null) folder = folder.Parent;
+			return folder;
+		}
+
+		/// <summary>
+		/// Finds a path relative to the game's Data folder (with or without the "Data/" prefix)
+		/// </summary>
+		private static VfsFile? ResolveData(VfsFolder root, String path)
+		{
+			path = path.Replace('\\', '/').TrimStart('/');
+
+			return root.ResolveAsync("Data/" + path).GetAwaiter().GetResult() as VfsFile
+				?? root.ResolveAsync(path).GetAwaiter().GetResult() as VfsFile;
+		}
+
+		private static List<ModelMaterial?> ReadMaterials(VfsFile mtl, VfsFolder root, List<String> warnings)
+		{
+			var document = LoadXml(mtl);
+			var top = document?.DocumentElement;
+			var materials = new List<ModelMaterial?>();
+
+			if (top == null)
+			{
+				warnings.Add($"Could not read {mtl.Name}");
+				return materials;
+			}
+
+			// A material file is either one material, or a list of sub-materials indexed by position
+			var subMaterials = top.SelectSingleNode("SubMaterials")?.ChildNodes.OfType<XmlElement>().Where(e => e.Name == "Material").ToList();
+
+			if (subMaterials == null || subMaterials.Count == 0) materials.Add(ToMaterial(top, root, warnings));
+			else materials.AddRange(subMaterials.Select(m => ToMaterial(m, root, warnings)));
+
+			return materials;
+		}
+
+		private static XmlDocument? LoadXml(VfsFile file)
+		{
+			try
+			{
+				var (text, _) = ContentInspector.ReadText(file);
+				var document = new XmlDocument();
+				document.LoadXml(text);
+				return document;
+			}
+			catch (Exception ex) when (ex is XmlException or InvalidDataException or FormatException)
+			{
+				return null;
+			}
+		}
+
+		private static ModelMaterial ToMaterial(XmlElement element, VfsFolder root, List<String> warnings)
+		{
+			var shader = element.GetAttribute("Shader");
+			var texture = DiffuseTexture(element);
+			var color = ParseColor(element.GetAttribute("Diffuse")) ?? Vector3.One;
+
+			// Layered materials (common on ships) take their look from the first layer's material
+			if (texture == null && element.SelectSingleNode("MatLayers/Layer") is XmlElement layer && layer.GetAttribute("Path") is { Length: > 0 } layerPath)
+			{
+				var tint = ParseColor(layer.GetAttribute("TintColor")) ?? Vector3.One;
+				var layerFile = ResolveData(root, Path.ChangeExtension(layerPath, ".mtl"));
+				var layerMaterial = layerFile == null ? null : LoadXml(layerFile)?.DocumentElement;
+
+				if (layerMaterial != null)
+				{
+					texture = DiffuseTexture(layerMaterial);
+					color = (ParseColor(layerMaterial.GetAttribute("Diffuse")) ?? Vector3.One) * tint;
+				}
+				else
+				{
+					color = tint;
+				}
+			}
+
+			return new ModelMaterial
+			{
+				Name = element.GetAttribute("Name"),
+				Shader = shader,
+				Hidden = shader.Equals("NoDraw", StringComparison.OrdinalIgnoreCase),
+				Color = color,
+				TexturePath = texture,
+			};
+		}
+
+		private static String? DiffuseTexture(XmlElement material)
+		{
+			foreach (var texture in material.SelectNodes("Textures/Texture")!.OfType<XmlElement>())
+			{
+				var map = texture.GetAttribute("Map");
+				if (map.Equals("TexSlot1", StringComparison.OrdinalIgnoreCase) || map.Equals("Diffuse", StringComparison.OrdinalIgnoreCase)) return texture.GetAttribute("File");
+			}
+
+			return null;
+		}
+
+		private static Vector3? ParseColor(String value)
+		{
+			var parts = value.Split(',');
+			if (parts.Length < 3) return null;
+
+			return Single.TryParse(parts[0], NumberStyles.Float, CultureInfo.InvariantCulture, out var r)
+				&& Single.TryParse(parts[1], NumberStyles.Float, CultureInfo.InvariantCulture, out var g)
+				&& Single.TryParse(parts[2], NumberStyles.Float, CultureInfo.InvariantCulture, out var b)
+				? new Vector3(r, g, b) : null;
+		}
+
+		/// <summary>
+		/// Decodes each distinct diffuse texture once, in parallel
+		/// </summary>
+		private static void LoadTextures(IReadOnlyList<ModelMaterial?> materials, VfsFolder root, Int32 maxSize, List<String> warnings, CancellationToken cancellationToken)
+		{
+			var paths = materials.Where(m => m is { Hidden: false, TexturePath: not null }).Select(m => m!.TexturePath!).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+			var decoded = new ConcurrentDictionary<String, DdsImage?>(StringComparer.OrdinalIgnoreCase);
+			var missing = new ConcurrentBag<String>();
+
+			Parallel.ForEach(paths, new ParallelOptions { CancellationToken = cancellationToken }, path =>
+			{
+				try
+				{
+					var file = ResolveData(root, Path.ChangeExtension(path, ".dds"));
+					decoded[path] = file == null ? null : DdsDecoder.Decode(file, maxSize);
+					if (file == null) missing.Add(path);
+				}
+				catch (Exception ex) when (ex is InvalidDataException or NotSupportedException or IOException)
+				{
+					decoded[path] = null;
+					missing.Add(path);
+				}
+			});
+
+			foreach (var material in materials)
+			{
+				if (material?.TexturePath == null || !decoded.TryGetValue(material.TexturePath, out var image) || image == null) continue;
+
+				material.Texture = new UInt32[image.Width * image.Height];
+				Buffer.BlockCopy(image.Rgba, 0, material.Texture, 0, image.Rgba.Length);
+				material.TextureWidth = image.Width;
+				material.TextureHeight = image.Height;
+			}
+
+			if (!missing.IsEmpty) warnings.Add($"{missing.Count} texture(s) could not be loaded");
+		}
+	}
+}

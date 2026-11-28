@@ -7,6 +7,7 @@
     <Nullable>enable</Nullable>
     <ImplicitUsings>enable</ImplicitUsings>
     <AvaloniaUseCompiledBindingsByDefault>true</AvaloniaUseCompiledBindingsByDefault>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
     <AssemblyName>unp4k.gui</AssemblyName>
     <RootNamespace>unp4k.gui</RootNamespace>
     <!-- Workstation GC keeps the memory footprint small for an interactive app -->

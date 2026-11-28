@@ -67,7 +67,7 @@ You can also drag a file onto the window, or use **Open**.
 
 - **Browse** with the folder tree, the file list (click a column header to sort), the address bar (type a path and press Enter), and Back / Forward / Up (`Alt+Left`, `Alt+Right`, `Alt+Up` or `Backspace`).
 - **Open containers** such as `Game.dcb` or nested `.pak`/`.socpak` archives by double-clicking them. They open in place, so their contents appear in the tree and you can type paths through them (e.g. `Data/Game.dcb/libs/foundry/records/...`).
-- **Preview** the selected file: CryXML is shown as XML, DataForge records as XML, text with syntax highlighting, DDS textures as images (including Star Citizen's split `.dds.N` mip files), and anything else as hex.
+- **Preview** the selected file: CryXML is shown as XML, DataForge records as XML, text with syntax highlighting, DDS textures as images (including Star Citizen's split `.dds.N` mip files), 3D models (`.cgf`, `.cga`, `.skin`, `.chr`) with their materials and textures (drag to orbit, scroll to zoom, double-click to reset), and anything else as hex.
 - **Search** all file names with the search box (`Ctrl+F`). It also searches containers you have opened.
 - **Extract** the selected files and folders, or the current folder, with **Extract**. CryXML is converted to readable XML.
 - **Decode** (on by default) converts CryXML and opens containers as folders. Untick it to see and extract every file exactly as stored in the archive, e.g. to get original files for validation or testing.

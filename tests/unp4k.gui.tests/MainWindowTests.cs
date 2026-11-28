@@ -338,6 +338,36 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void PreviewsA3DModelWithItsTexture()
+	{
+		var path = Path.Combine(this._directory, "Models.p4k");
+		IvoBuilder.CubeArchive().Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.AddressText = "Data/Objects/test/cube.cgf";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Model, "the model preview");
+
+			Assert.Equal(12, viewModel.Preview.Model!.TriangleCount);
+			Assert.Contains("12 triangles", viewModel.Preview.Message);
+			Assert.True(window.FindControl<unp4k.gui.Views.ModelView>("ModelPreview")!.IsVisible);
+			Assert.Equal("CGF file", viewModel.SelectedItem!.TypeText);
+
+			// Let the background render land, then capture it
+			var stopwatch = Stopwatch.StartNew();
+			while (stopwatch.ElapsedMilliseconds < 500) { Dispatcher.UIThread.RunJobs(); Thread.Sleep(20); }
+			Screenshot(window, "10-model-preview");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void ExtractsSelection()
 	{
 		var (window, viewModel) = this.Open(this.BuildArchive());
