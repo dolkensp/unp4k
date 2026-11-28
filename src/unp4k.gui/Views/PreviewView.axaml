@@ -6,6 +6,21 @@
              x:Class="unp4k.gui.Views.PreviewView"
              x:DataType="vm:PreviewViewModel"
              Focusable="True">
+  <!-- One size for the preview's text buttons (toolbars, audio, hex); icon buttons keep the tool style -->
+  <UserControl.Styles>
+    <Style Selector="Button:not(.tool), ToggleButton:not(.scope)">
+      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.overlay Button, Border.overlay ToggleButton">
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+  </UserControl.Styles>
+
   <DockPanel Background="{DynamicResource PaneBackground}">
     <StackPanel DockPanel.Dock="Top" Margin="12,10,12,6" Spacing="2">
       <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
@@ -120,12 +135,12 @@
             <TextBlock Text="{Binding #ImageView.ZoomText}" VerticalAlignment="Center" FontSize="12" MinWidth="64" TextAlignment="Center" />
             <Button Classes="tool" Name="ZoomInButton" ToolTip.Tip="Zoom in (+)" AutomationProperties.Name="Zoom in"><PathIcon Data="{StaticResource Icon.ZoomIn}" /></Button>
             <Button Classes="tool" Name="FitButton" ToolTip.Tip="Fit (F) · double-click the image for 100%" AutomationProperties.Name="Fit"><PathIcon Data="{StaticResource Icon.Fit}" /></Button>
-            <Button Content="100%" Name="ActualSizeButton" Padding="8,3" FontSize="12" ToolTip.Tip="Actual pixels (1)" />
+            <Button Content="100%" Name="ActualSizeButton" ToolTip.Tip="Actual pixels (1)" />
             <ComboBox ItemsSource="{x:Static vm:PreviewViewModel.ChannelChoices}" SelectedItem="{Binding SelectedChannel}" IsVisible="{Binding HasChannels}"
                       FontSize="12" MinWidth="76" ToolTip.Tip="Show all channels, colour without alpha, or one channel as grey" AutomationProperties.Name="Channels" />
             <ComboBox ItemsSource="{Binding MipChoices}" SelectedItem="{Binding SelectedMip}" IsVisible="{Binding HasMips}"
                       FontSize="12" ToolTip.Tip="Mip level: the texture at another size" AutomationProperties.Name="Mip level" />
-            <Button Name="SaveImageButton" Padding="8,3" FontSize="12" ToolTip.Tip="Save as PNG (the channels shown)">
+            <Button Name="SaveImageButton" ToolTip.Tip="Save as PNG (the channels shown)">
               <StackPanel Orientation="Horizontal" Spacing="5">
                 <PathIcon Data="{StaticResource Icon.Save}" Width="12" Height="12" />
                 <TextBlock Text="Save as PNG…" VerticalAlignment="Center" />
@@ -219,7 +234,7 @@
           <ComboBox Grid.Column="1" ItemsSource="{Binding BankMedia}" SelectedItem="{Binding SelectedMedia}"
                     HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" ToolTip.Tip="The sounds embedded in this soundbank" AutomationProperties.Name="Sound" />
           <Button Grid.Column="2" Classes="tool" Command="{Binding NextMediaCommand}" ToolTip.Tip="Next sound" AutomationProperties.Name="Next sound"><PathIcon Data="{StaticResource Icon.Next}" Width="12" Height="12" /></Button>
-          <Button Grid.Column="3" Content="Export all…" Name="ExportSoundsButton" FontSize="12" ToolTip.Tip="Saves every sound in the bank to a folder (Ogg Vorbis, or WAV for PCM)" />
+          <Button Grid.Column="3" Content="Export all…" Name="ExportSoundsButton" ToolTip.Tip="Saves every sound in the bank to a folder (Ogg Vorbis, or WAV for PCM)" />
         </Grid>
         <Border BorderBrush="{DynamicResource PaneBorder}" BorderThickness="1" CornerRadius="4" Height="160" ClipToBounds="True">
           <views:WaveformView Clip="{Binding AudioClip}" Position="{Binding PlayPosition}" Name="Waveform" ToolTip.Tip="Click to play from there" />
@@ -254,8 +269,8 @@
           <StackPanel Orientation="Horizontal" Spacing="8">
             <TextBlock Text="Go to offset" VerticalAlignment="Center" FontSize="12" />
             <TextBox Name="HexOffsetBox" Width="120" FontFamily="{StaticResource MonoFont}" FontSize="12" PlaceholderText="0x1A0" AutomationProperties.Name="Go to offset" />
-            <Button Content="Back to preview" Command="{Binding ShowPreviewAgainCommand}" IsVisible="{Binding IsForcedHex}" FontSize="12" />
-            <Button Content="Copy selected lines" Name="CopyHexButton" FontSize="12" ToolTip.Tip="Copies the selected lines (or all, up to 64 KB of data, if none are selected)" />
+            <Button Content="Back to preview" Command="{Binding ShowPreviewAgainCommand}" IsVisible="{Binding IsForcedHex}" />
+            <Button Content="Copy selected lines" Name="CopyHexButton" ToolTip.Tip="Copies the selected lines (or all, up to 64 KB of data, if none are selected)" />
           </StackPanel>
         </Border>
         <ListBox Name="HexList" ItemsSource="{Binding Hex}" FontFamily="{StaticResource MonoFont}" FontSize="11" Background="Transparent"
