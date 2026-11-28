@@ -73,6 +73,14 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
 	private void ToggleAutoOrbit() => this.AutoOrbit = !this.AutoOrbit;
 
+	/// <summary>
+	/// Keep the preview's floating window above other windows (View > Preview Always on Top)
+	/// </summary>
+	[ObservableProperty] private Boolean _alwaysOnTop;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ToggleAlwaysOnTop() => this.AlwaysOnTop = !this.AlwaysOnTop;
+
 	public Boolean IsTextured => this.ViewMode == unp4k.archive.Models.ModelViewMode.Textured;
 	public Boolean IsSolid => this.ViewMode == unp4k.archive.Models.ModelViewMode.Solid;
 	public Boolean IsWireframe => this.ViewMode == unp4k.archive.Models.ModelViewMode.Wireframe;

@@ -34,6 +34,7 @@
           </NativeMenuItem>
           <NativeMenuItem Header="Auto-Orbit" ToggleType="CheckBox" IsChecked="{Binding Preview.AutoOrbit}" Command="{Binding Preview.ToggleAutoOrbitCommand}" />
           <NativeMenuItemSeparator />
+          <NativeMenuItem Header="Preview Always on Top" ToggleType="CheckBox" IsChecked="{Binding Preview.AlwaysOnTop}" Command="{Binding Preview.ToggleAlwaysOnTopCommand}" />
           <NativeMenuItem Header="Reset Layout" Click="OnResetLayoutMenu" />
           <NativeMenuItemSeparator />
           <NativeMenuItem Header="Renderer">

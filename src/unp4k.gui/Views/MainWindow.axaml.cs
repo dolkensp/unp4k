@@ -41,10 +41,22 @@ public partial class MainWindow : Window
 	protected override void OnDataContextChanged(EventArgs e)
 	{
 		base.OnDataContextChanged(e);
+		if (this._viewModel != null) this._viewModel.Preview.PropertyChanged -= this.OnPreviewChanged;
 		this._viewModel = this.DataContext as MainWindowViewModel;
 		if (this._viewModel == null) return;
 
+		this._viewModel.Preview.PropertyChanged += this.OnPreviewChanged;
 		this.ResetLayout();
+	}
+
+	private void OnPreviewChanged(Object? sender, PropertyChangedEventArgs e)
+	{
+		if (e.PropertyName != nameof(PreviewViewModel.AlwaysOnTop) || this.DockFactory is not { } factory) return;
+
+		// Always on top is for the preview's own window: float it out if it is docked
+		if (this._viewModel!.Preview.AlwaysOnTop && !factory.IsPreviewFloating && factory.Preview != null) factory.FloatDockable(factory.Preview);
+
+		factory.ApplyAlwaysOnTop();
 	}
 
 	/// <summary>
@@ -54,8 +66,9 @@ public partial class MainWindow : Window
 	{
 		if (this._viewModel == null) return;
 
-		// Close any floating panes of the old layout first
+		// Close any floating panes of the old layout first; the preview docks again, so it is not on top
 		if (this.DockFactory is { } old) foreach (var window in old.HostWindows.ToList()) window.Exit();
+		this._viewModel.Preview.AlwaysOnTop = false;
 
 		var factory = this.DockFactory = new DockFactory(this._viewModel);
 		var layout = factory.CreateLayout();

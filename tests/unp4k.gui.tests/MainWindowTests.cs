@@ -437,11 +437,30 @@ public sealed class MainWindowTests : IDisposable
 			Assert.Contains("SubMaterials", host.GetVisualDescendants().OfType<AvaloniaEdit.TextEditor>().First().Text);
 			Screenshot(host, "13-floating-preview");
 
+			// Always on top: the preview's window stays above others, the main window does not
+			viewModel.Preview.ToggleAlwaysOnTopCommand.Execute(null);
+			Dispatcher.UIThread.RunJobs();
+			Assert.True(host.Topmost);
+			Assert.False(window.Topmost);
+			viewModel.Preview.ToggleAlwaysOnTopCommand.Execute(null);
+			Dispatcher.UIThread.RunJobs();
+			Assert.False(host.Topmost);
+
 			// Reset Layout docks it again
 			window.ResetLayout();
 			Dispatcher.UIThread.RunJobs();
 			Assert.Empty(window.DockFactory!.HostWindows);
 			Assert.NotNull(window.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>().FirstOrDefault());
+
+			// Turning Always on Top on while docked floats the preview out, on top
+			viewModel.Preview.ToggleAlwaysOnTopCommand.Execute(null);
+			Dispatcher.UIThread.RunJobs();
+			Assert.True(window.DockFactory.IsPreviewFloating);
+			Assert.True(window.DockFactory.PreviewHost()!.Topmost);
+
+			window.ResetLayout();
+			Dispatcher.UIThread.RunJobs();
+			Assert.False(viewModel.Preview.AlwaysOnTop);
 		}
 		finally
 		{

@@ -118,6 +118,59 @@ public sealed class DockFactory : Factory
 		return root;
 	}
 
+	/// <summary>
+	/// Whether the preview is in a floating window of its own (or tabbed into one)
+	/// </summary>
+	public Boolean IsPreviewFloating => this.PreviewHost() != null;
+
+	/// <summary>
+	/// The floating window holding the preview, if it floats
+	/// </summary>
+	public Avalonia.Controls.Window? PreviewHost()
+	{
+		if (this.Preview == null) return null;
+
+		foreach (var host in this.HostWindows)
+		{
+			if (host is Avalonia.Controls.Window window && host.Window?.Layout is IDock root && this.FindDockable(root, d => d == this.Preview) != null) return window;
+		}
+
+		return null;
+	}
+
+	/// <summary>
+	/// Puts the preview's floating window above other windows when Always on Top is on (and only
+	/// that window: the others are not)
+	/// </summary>
+	public void ApplyAlwaysOnTop()
+	{
+		var preview = this.PreviewHost();
+
+		foreach (var host in this.HostWindows)
+		{
+			if (host is Avalonia.Controls.Window window) window.Topmost = window == preview && this._main.Preview.AlwaysOnTop;
+		}
+	}
+
+	// The preview may float out, move between windows or dock back: keep Always on Top on its window
+	public override void OnWindowOpened(IDockWindow? window)
+	{
+		base.OnWindowOpened(window);
+		Avalonia.Threading.Dispatcher.UIThread.Post(this.ApplyAlwaysOnTop);
+	}
+
+	public override void OnDockableMoved(IDockable? dockable)
+	{
+		base.OnDockableMoved(dockable);
+		Avalonia.Threading.Dispatcher.UIThread.Post(this.ApplyAlwaysOnTop);
+	}
+
+	public override void OnDockableDocked(IDockable? dockable, DockOperation operation)
+	{
+		base.OnDockableDocked(dockable, operation);
+		Avalonia.Threading.Dispatcher.UIThread.Post(this.ApplyAlwaysOnTop);
+	}
+
 	public override void InitLayout(IDockable layout)
 	{
 		// Floating panes get a window of their own
