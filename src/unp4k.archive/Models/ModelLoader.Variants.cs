@@ -49,6 +49,8 @@ namespace unp4k.archive.Models
 			if (dataForge == null) return Array.Empty<ModelVariant>();
 
 			// What entity records may call this model: its own path, and the .cdf files that use it
+			// (a level of detail goes by its base model)
+			modelFile = LevelOfDetailBase(modelFile) ?? modelFile;
 			var geometries = new HashSet<String>(StringComparer.OrdinalIgnoreCase) { GeometryKey(modelFile.RelativePath) };
 			foreach (var cdf in CharacterDefinitionsUsing(modelFile)) geometries.Add(GeometryKey(cdf.RelativePath));
 

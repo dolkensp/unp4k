@@ -66,6 +66,28 @@ public sealed class ModelTests : IDisposable
 	}
 
 	[Fact]
+	public void LevelsOfDetailTakeTheirMaterialsFromTheBaseModel()
+	{
+		var path = Path.Combine(this._directory, "Lod.p4k");
+		IvoBuilder.CubeArchive().Write(path);
+		var root = P4kFolder.OpenFile(path);
+
+		try
+		{
+			var lod = ModelLoader.Load((VfsFile)root.ResolveAsync("Data/Objects/test/cube_lod1.cgf").Result!);
+
+			Assert.Equal("objects/test/cube", lod.Mesh.MaterialPath);
+			Assert.EndsWith("cube.mtl", lod.MaterialFile);
+			Assert.Equal("painted", lod.MaterialFor(lod.Mesh.Submeshes[0])!.Name);
+			Assert.Empty(lod.Warnings);
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
+
+	[Fact]
 	public void ReadsASkeleton()
 	{
 		var skeleton = IvoSkeleton.Read(IvoBuilder.SkeletonFile(("root", -1, Vector3.Zero), ("muzzle", 0, new Vector3(0, 5, 0))))!;

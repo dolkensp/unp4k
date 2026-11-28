@@ -196,6 +196,17 @@ namespace unp4k.archive.Models
 			};
 		}
 
+		[System.Text.RegularExpressions.GeneratedRegex(@"^(?<base>.+)_lod\d+(?<ext>\.(cgf|cga|skin|chr))$", System.Text.RegularExpressions.RegexOptions.IgnoreCase | System.Text.RegularExpressions.RegexOptions.CultureInvariant)]
+		private static partial System.Text.RegularExpressions.Regex LevelOfDetailName();
+
+		/// <summary>
+		/// For a level of detail (x_lod1.cga), the base model beside it (x.cga)
+		/// </summary>
+		internal static VfsFile? LevelOfDetailBase(VfsFile modelFile) =>
+			LevelOfDetailName().Match(modelFile.Name) is { Success: true } lod
+				? modelFile.Parent?.FindFile(lod.Groups["base"].Value + lod.Groups["ext"].Value)
+				: null;
+
 		/// <summary>
 		/// A model's mesh and materials (textures not yet loaded)
 		/// </summary>
@@ -209,8 +220,11 @@ namespace unp4k.archive.Models
 		{
 			var meshFile = modelFile.Parent?.FindFile(IvoModel.MeshFileName(modelFile.Name));
 
-			var modelBytes = modelFile.ReadAllBytes();
-			var mesh = IvoModel.Read(modelBytes, meshFile != null ? meshFile.ReadAllBytes() : modelBytes);
+			// A level of detail (x_lod1.cga) has only its mesh: the material path and the nodes that
+			// place its parts are in the base model (x.cga)
+			var baseModel = LevelOfDetailBase(modelFile);
+			var modelBytes = (baseModel ?? modelFile).ReadAllBytes();
+			var mesh = IvoModel.Read(modelBytes, meshFile != null ? meshFile.ReadAllBytes() : modelFile.ReadAllBytes());
 			NormaliseIndices(mesh);
 
 			cancellationToken.ThrowIfCancellationRequested();
@@ -225,7 +239,7 @@ namespace unp4k.archive.Models
 				mtl = ResolveData(root, mtlName) ?? modelFile.Parent?.FindFile(Path.GetFileName(mtlName));
 			}
 
-			mtl ??= MaterialFromCharacterDefinition(root, modelFile);
+			mtl ??= MaterialFromCharacterDefinition(root, baseModel ?? modelFile);
 
 			// Last resort: a .mtl of that name anywhere (armour and clothing keep theirs in variant
 			// folders), the one sharing most of the model's path

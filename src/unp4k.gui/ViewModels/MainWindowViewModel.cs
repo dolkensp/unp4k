@@ -209,6 +209,16 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// <summary>
 	/// Selects the folder in the tree, expanding its ancestors
 	/// </summary>
+	/// <summary>
+	/// Selects a node in the current listing, showing it if it is nested under another file
+	/// </summary>
+	private void SelectInListing(VfsNode node)
+	{
+		var item = this._topItems.SelectMany(i => i.Companions is { } c ? c.Prepend(i) : new[] { i }).FirstOrDefault(i => i.Node == node);
+		if (item?.NestedUnder is { } nestedUnder) nestedUnder.IsExpanded = true;
+		if (item != null) this.SelectedItem = item;
+	}
+
 	private void SyncTree(VfsFolder folder)
 	{
 		var node = this.Tree.Reveal(folder);
@@ -221,7 +231,21 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	partial void OnSelectedNodeChanged(FolderNodeViewModel? value)
 	{
-		if (this._syncingTree || value == null || (value.Folder != null && value.Folder == this.CurrentFolder)) return;
+		if (this._syncingTree || value == null) return;
+
+		// A file in the tree: show its folder with it selected (and previewed), keeping the tree on it
+		if (value.File is { Parent: { } fileFolder } file)
+		{
+			if (fileFolder != this.CurrentFolder || this.IsSearchMode) this.Navigate(fileFolder, select: file);
+			else this.SelectInListing(file);
+
+			this._syncingTree = true;
+			this.SelectedNode = value;
+			this._syncingTree = false;
+			return;
+		}
+
+		if (value.Folder != null && value.Folder == this.CurrentFolder) return;
 
 		// A container that has not been opened yet: open it, then show it
 		if (value.Folder == null)

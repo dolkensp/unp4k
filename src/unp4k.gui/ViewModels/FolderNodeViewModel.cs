@@ -27,11 +27,18 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 
 	public FolderNodeViewModel? Parent { get; }
 	public Int32 Depth { get; }
-	public String Name => this.Container?.Name ?? this.Folder!.Name;
+	/// <summary>
+	/// The file this row stands for, if it is a plain file (a leaf: not a folder or container)
+	/// </summary>
+	public VfsFile? File { get; }
+
+	public Boolean IsLeaf => this.File != null;
+
+	public String Name => this.File?.Name ?? this.Container?.Name ?? this.Folder!.Name;
 
 	public Thickness Indent => new(this.Depth * 16, 0, 0, 0);
-	public Geometry? Icon => this.Container != null ? Icons.Geometry(this.Container) : Icons.Geometry(this.Folder!);
-	public IBrush? IconBrush => this.Container != null ? Icons.Brush(this.Container) : Icons.Brush(this.Folder!);
+	public Geometry? Icon => Icons.Geometry((VfsNode?)this.File ?? (VfsNode?)this.Container ?? this.Folder!);
+	public IBrush? IconBrush => Icons.Brush((VfsNode?)this.File ?? (VfsNode?)this.Container ?? this.Folder!);
 
 	[ObservableProperty]
 	private Boolean _isExpanded;
@@ -42,7 +49,18 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 	internal FolderNodeViewModel(FolderTreeViewModel tree, VfsFolder folder, FolderNodeViewModel? parent) : this(tree, parent)
 	{
 		this.Folder = folder;
-		this._hasChildren = folder.HasFolders || folder.Containers.Any();
+		this._hasChildren = folder.HasFolders || folder.FileCount > 0;
+	}
+
+	/// <summary>
+	/// A row for a file: a container (opens in place) or a plain file (a leaf)
+	/// </summary>
+	internal static FolderNodeViewModel ForFile(FolderTreeViewModel tree, VfsFile file, FolderNodeViewModel? parent) =>
+		file.IsContainer ? new FolderNodeViewModel(tree, file, parent) : new FolderNodeViewModel(tree, parent, file);
+
+	private FolderNodeViewModel(FolderTreeViewModel tree, FolderNodeViewModel? parent, VfsFile file) : this(tree, parent)
+	{
+		this.File = file;
 	}
 
 	internal FolderNodeViewModel(FolderTreeViewModel tree, VfsFile container, FolderNodeViewModel? parent) : this(tree, parent)
@@ -51,7 +69,7 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 		this.Folder = container.IsMounted ? container.MountAsync().Result : null;
 
 		// Shown as expandable until opened; a container almost always has contents
-		this._hasChildren = this.Folder == null || this.Folder.HasFolders || this.Folder.Containers.Any();
+		this._hasChildren = this.Folder == null || this.Folder.HasFolders || this.Folder.FileCount > 0;
 	}
 
 	private FolderNodeViewModel(FolderTreeViewModel tree, FolderNodeViewModel? parent)
@@ -64,16 +82,36 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 	internal Boolean ChildrenCreated => this._children != null;
 
 	/// <summary>
-	/// Sub-folders, then containers (in folder order)
+	/// Sub-folders, then files by name (containers open in place; other files are leaves)
 	/// </summary>
 	internal List<FolderNodeViewModel> Children => this._children ??= this.CreateChildren();
 
 	private List<FolderNodeViewModel> CreateChildren()
 	{
-		if (this.Folder == null) return new List<FolderNodeViewModel>();
+		if (this.Folder == null || this.IsLeaf) return new List<FolderNodeViewModel>();
 
-		var children = this.Folder.Folders.Select(f => new FolderNodeViewModel(this._tree, f, this)).ToList();
-		children.AddRange(this.Folder.Containers.OrderBy(c => c.Name, StringComparer.OrdinalIgnoreCase).Select(c => new FolderNodeViewModel(this._tree, c, this)));
+		var children = new List<FolderNodeViewModel>(this.Folder.Folders.Count + this.Folder.FileCount);
+		children.AddRange(this.Folder.Folders.Select(f => new FolderNodeViewModel(this._tree, f, this)));
+		// Companion files (geometry, LODs, texture parts) nest under their model or texture, as in the list
+		var files = this.Folder.Files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
+
+		foreach (var (file, companions) in FileNesting.Group(files, f => f))
+		{
+			var node = ForFile(this._tree, file, this);
+			children.Add(node);
+
+			if (companions == null) continue;
+
+			if (node.IsLeaf)
+			{
+				node._children = companions.Select(c => ForFile(this._tree, c, node)).ToList();
+				node._hasChildren = true;
+			}
+			else
+			{
+				children.AddRange(companions.Select(c => ForFile(this._tree, c, this)));
+			}
+		}
 
 		return children;
 	}
@@ -87,11 +125,20 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 
 		this.Folder = folder;
 		this._children = null;
-		this.HasChildren = folder.HasFolders || folder.Containers.Any();
+		this.HasChildren = folder.HasFolders || folder.FileCount > 0;
 	}
 
 	partial void OnIsExpandedChanged(Boolean value)
 	{
+		// A file with nested companions expands to show them
+		if (this.IsLeaf)
+		{
+			if (!this.HasChildren) return;
+			if (value) this._tree.ShowChildren(this);
+			else this._tree.HideChildren(this);
+			return;
+		}
+
 		if (!value) this._tree.HideChildren(this);
 		else if (this.Folder == null) this._tree.OpenContainer(this);
 		else this._tree.ShowChildren(this);

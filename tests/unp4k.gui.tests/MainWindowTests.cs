@@ -381,8 +381,27 @@ public sealed class MainWindowTests : IDisposable
 			Assert.True(Find<Avalonia.Controls.ListBox>(window, "MaterialList")!.IsVisible);
 			Assert.Contains("SubMaterials", Find<AvaloniaEdit.TextEditor>(window, "TextPreview")!.Text);
 
+			// The tree lists files too, with companions (geometry, LODs) nested under their model;
+			// selecting one there selects it in the list
+			var folder = viewModel.Tree.Rows.Single(r => r.Name == "test");
+			var cube = folder.Children.Single(c => c.Name == "cube.cgf");
+			Assert.True(cube.IsLeaf);
+			Assert.Equal(new[] { "cube.cgfm", "cube_lod1.cgf", "cube_lod1.cgfm" }, cube.Children.Select(c => c.Name));
+			Assert.Contains(folder.Children, c => c.Name == "cube.mtl");
+			folder.IsExpanded = true;
+			cube.IsExpanded = true;
+			viewModel.SelectedNode = cube.Children[1];
+			WaitFor(() => viewModel.SelectedItem?.Name == "cube_lod1.cgf", "the LOD selected in the list");
+			Assert.Same(cube.Children[1], viewModel.SelectedNode);
+
+			// The list nests them the same way
+			Assert.Equal(new[] { "cube.cgfm", "cube_lod1.cgf", "cube_lod1.cgfm" }, viewModel.SelectedItem!.NestedUnder!.Companions!.Select(c => c.Name));
+			viewModel.AddressText = "Data/Objects/test/cube.mtl";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Material, "the material preview again");
+
 			// The red texture shows on the ball
-			var ball = cards[1].Ball;
+			var ball = viewModel.Preview.Materials![1].Ball;
 			Assert.Equal(PreviewViewModel.MaterialBallSize * 2, ball.PixelSize.Width);
 			Screenshot(window, "11-material-preview");
 
@@ -685,8 +704,19 @@ public sealed class FileNestingTests
 	[InlineData("hull_diff.dds.10", "hull_diff.dds")]
 	[InlineData("hull_ddna.dds.a", "hull_ddna.dds")]
 	[InlineData("hull_ddna.dds.3a", "hull_ddna.dds")]
+	[InlineData("ANVL_Arrow_lod1.cga", "ANVL_Arrow.cga")]
+	[InlineData("body_LOD3.skin", "body.skin")]
+	[InlineData("ship_lod2.cgfm", "ship_lod2.cgf")]
 	[InlineData("hull_diff.dds", null)]
 	[InlineData("ship.cgf", null)]
 	[InlineData("notes.dds.txt", null)]
 	public void FindsTheParentFile(String name, String? parent) => Assert.Equal(parent, FileNesting.ParentName(name));
+
+	[Fact]
+	public void SortsNumbersNaturally()
+	{
+		var names = new[] { "x.dds.10", "x.dds.2", "x_lod10.cgf", "x_lod2.cgf", "x.cgfm", "x_lod2.cgfm" }.ToList();
+		names.Sort(FileNesting.NaturalCompare);
+		Assert.Equal(new[] { "x.cgfm", "x.dds.2", "x.dds.10", "x_lod2.cgf", "x_lod2.cgfm", "x_lod10.cgf" }, names);
+	}
 }

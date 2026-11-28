@@ -192,6 +192,9 @@ public static class IvoBuilder
 			.Add("Data/Objects/test/cube.cgf", ModelFile("objects/test/cube"))
 			.Add("Data/Objects/test/cube.cgfm", MeshFile(positions, uvs, indices, materialIndex: 1, node: 3), P4kArchive.MethodZstd)
 			.Add("Data/Objects/test/cube.mtl", mtl)
+			// A level of detail: like the game's, only a summary chunk; material and nodes come from cube.cgf
+			.Add("Data/Objects/test/cube_lod1.cgf", File(new[] { (0x92914444u, new Byte[16]) }))
+			.Add("Data/Objects/test/cube_lod1.cgfm", MeshFile(positions, uvs, indices, materialIndex: 1), P4kArchive.MethodZstd)
 			.Add("Data/Objects/test/textures/red_diff.dds", header.Concat(levels.SelectMany(l => l)).ToArray());
 	}
 
