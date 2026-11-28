@@ -56,6 +56,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	public MainWindowViewModel()
 	{
+		this.Tree.OpenContainerAsync = this.MountAsync;
 		this._memoryTimer = new DispatcherTimer(TimeSpan.FromSeconds(2), DispatcherPriority.Background, (_, _) => this.UpdateMemory());
 		this._memoryTimer.Start();
 		this.UpdateMemory();
@@ -128,6 +129,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		var folder = this.CurrentFolder;
 		var outermost = OutermostContainer(folder);
 		var selected = this.SelectedItem?.Node;
+
+		// The tree lists containers only while decoding, so rebuild it
+		this.Tree.SetRoot(this.Root);
 
 		if (!value && outermost?.Parent != null) this.Navigate(outermost.Parent, select: outermost);
 		else this.Navigate(folder, record: false, select: selected);
@@ -203,7 +207,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	partial void OnSelectedNodeChanged(FolderNodeViewModel? value)
 	{
-		if (this._syncingTree || value == null || value.Folder == this.CurrentFolder) return;
+		if (this._syncingTree || value == null || (value.Folder != null && value.Folder == this.CurrentFolder)) return;
+
+		// A container that has not been opened yet: open it, then show it
+		if (value.Folder == null)
+		{
+			_ = this.OpenContainerNodeAsync(value);
+			return;
+		}
 
 		// Containers opened earlier stay in the tree; with decoding off, show the container file instead
 		if (!this.DecodeContents && OutermostContainer(value.Folder) is { Parent: { } parent } container)
@@ -213,6 +224,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		}
 
 		this.Navigate(value.Folder);
+	}
+
+	private async Task OpenContainerNodeAsync(FolderNodeViewModel node)
+	{
+		var folder = await this.MountAsync(node.Container!);
+
+		if (folder != null) this.Navigate(folder);
+		else this.SyncTree(this.CurrentFolder!);
 	}
 
 	/// <summary>

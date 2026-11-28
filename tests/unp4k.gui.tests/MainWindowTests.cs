@@ -256,9 +256,8 @@ public sealed class MainWindowTests : IDisposable
 			Dispatcher.UIThread.RunJobs();
 			Assert.Equal("ObjectContainers", viewModel.CurrentFolder!.Name);
 
-			// Clicking the opened container in the tree shows the container file, not its contents
-			viewModel.SelectedNode = viewModel.Tree.Rows.Single(r => r.Name == "objects");
-			WaitFor(() => viewModel.CurrentFolder!.Name == "ObjectContainers" && viewModel.SelectedItem?.Name == "station.socpak", "the tree click in raw mode");
+			// The tree no longer lists containers (or what was opened inside them)
+			Assert.DoesNotContain(viewModel.Tree.Rows, r => r.Name == "station.socpak" || r.Name == "objects");
 
 			// CryXML previews as its raw bytes
 			viewModel.AddressText = "Data/Libs/Config/ship_gladius.xml";
@@ -270,6 +269,66 @@ public sealed class MainWindowTests : IDisposable
 			viewModel.DecodeContents = true;
 			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Text, "the converted preview");
 			Assert.Contains("<Root version=\"1\">", viewModel.Preview.Text);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
+	public void TreeListsContainersAndOpensThemWhenExpanded()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			// Expand Data > ObjectContainers in the tree: the .socpak is listed without opening it
+			var data = viewModel.Tree.Rows.Single(r => r.Name == "Data");
+			data.IsExpanded = true;
+			var containers = viewModel.Tree.Rows.Single(r => r.Name == "ObjectContainers");
+			Assert.True(containers.HasChildren);
+			containers.IsExpanded = true;
+
+			var socpak = viewModel.Tree.Rows.Single(r => r.Name == "station.socpak");
+			Assert.NotNull(socpak.Container);
+			Assert.Null(socpak.Folder);
+			Assert.False(socpak.Container!.IsMounted);
+			Assert.True(socpak.HasChildren);
+
+			// Expanding opens it in place and shows its folders
+			socpak.IsExpanded = true;
+			WaitFor(() => viewModel.Tree.Rows.Any(r => r.Name == "objects" && r.Parent == socpak), "the container to open in the tree");
+			Assert.True(socpak.Container.IsMounted);
+			Screenshot(window, "9-tree-containers");
+
+			// Selecting it shows its contents in the list
+			viewModel.SelectedNode = socpak;
+			WaitFor(() => viewModel.CurrentFolder?.MountedFrom == socpak.Container, "navigating into the container");
+			Assert.Same(socpak, viewModel.SelectedNode);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
+	public void SelectingAnUnopenedContainerInTheTreeOpensIt()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			viewModel.Tree.Rows.Single(r => r.Name == "Data").IsExpanded = true;
+			viewModel.Tree.Rows.Single(r => r.Name == "ObjectContainers").IsExpanded = true;
+			var socpak = viewModel.Tree.Rows.Single(r => r.Name == "station.socpak");
+
+			viewModel.SelectedNode = socpak;
+			WaitFor(() => viewModel.CurrentFolder?.Name == "station.socpak" && viewModel.Items.Any(i => i.Name == "objects"), "the container to open and list");
+			Assert.Same(socpak, viewModel.SelectedNode);
 		}
 		finally
 		{

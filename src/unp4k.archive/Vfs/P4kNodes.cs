@@ -47,6 +47,22 @@ namespace unp4k.archive.Vfs
 		public Boolean HasBuiltFiles => this._files != null;
 
 		public override Boolean HasFolders => this.Directory.Directories.Count > 0;
+
+		/// <summary>
+		/// Finds containers by the extension of each entry's name, without building the file list
+		/// </summary>
+		public override IEnumerable<VfsFile> Containers
+		{
+			get
+			{
+				if (!this.Archive.Options.Decode) yield break;
+
+				foreach (var index in this.Directory.FileIndexes)
+				{
+					if (ContainerKinds.IsContainerName(this.Archive.GetNameBytes(index))) yield return this.GetFile(index);
+				}
+			}
+		}
 		public override Int32 FileCount => this.Directory.FileIndexes.Count;
 
 		public override IReadOnlyList<VfsFolder> Folders => this._folders ??= this.Directory.Directories
@@ -158,6 +174,15 @@ namespace unp4k.archive.Vfs
 
 	public static class ContainerKinds
 	{
+		/// <summary>
+		/// Whether a name (UTF-8 bytes) ends in a container extension, ignoring ASCII case
+		/// </summary>
+		public static Boolean IsContainerName(ReadOnlySpan<Byte> name) =>
+			EndsWith(name, ".dcb"u8) || EndsWith(name, ".p4k"u8) || EndsWith(name, ".pak"u8) || EndsWith(name, ".zip"u8) || EndsWith(name, ".socpak"u8);
+
+		private static Boolean EndsWith(ReadOnlySpan<Byte> name, ReadOnlySpan<Byte> suffix) =>
+			name.Length >= suffix.Length && System.Text.Ascii.EqualsIgnoreCase(name.Slice(name.Length - suffix.Length), suffix);
+
 		public static ContainerKind Get(String name) => Path.GetExtension(name).ToLowerInvariant() switch
 		{
 			".dcb" => ContainerKind.DataForge,

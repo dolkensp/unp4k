@@ -15,6 +15,11 @@ public sealed class FolderTreeViewModel
 
 	public FolderNodeViewModel? Root { get; private set; }
 
+	/// <summary>
+	/// Opens a container for a row that is expanded (returns null if it could not be opened)
+	/// </summary>
+	public Func<VfsFile, Task<VfsFolder?>>? OpenContainerAsync { get; set; }
+
 	public FolderNodeViewModel SetRoot(VfsFolder folder)
 	{
 		this.Rows.Clear();
@@ -52,6 +57,23 @@ public sealed class FolderTreeViewModel
 		}
 
 		return node;
+	}
+
+	/// <summary>
+	/// Opens an expanded container row, then shows its contents
+	/// </summary>
+	internal async void OpenContainer(FolderNodeViewModel node)
+	{
+		var folder = node.Container == null || this.OpenContainerAsync == null ? null : await this.OpenContainerAsync(node.Container);
+
+		if (folder == null)
+		{
+			node.IsExpanded = false;
+			return;
+		}
+
+		node.Bind(folder);
+		if (node.IsExpanded) this.ShowChildren(node);
 	}
 
 	internal void ShowChildren(FolderNodeViewModel node)

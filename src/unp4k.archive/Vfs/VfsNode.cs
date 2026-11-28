@@ -56,6 +56,11 @@ namespace unp4k.archive.Vfs
 		public virtual Int32 FileCount => this.Files.Count;
 
 		/// <summary>
+		/// Files in this folder that can be opened as folders (.dcb, nested archives)
+		/// </summary>
+		public virtual IEnumerable<VfsFile> Containers => this.Files.Where(f => f.IsContainer);
+
+		/// <summary>
 		/// The container file this folder is the mounted contents of, if any
 		/// </summary>
 		public VfsFile? MountedFrom { get; init; }
