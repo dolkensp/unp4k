@@ -21,9 +21,15 @@ namespace unp4k.archive.Models
 		/// A part that moves: its rig, where its vertices sit in the model's mesh and how it is placed
 		/// there, and its clips by action name
 		/// </summary>
-		public sealed record Member(String Name, CharacterRig Rig, Int32 Offset, Matrix4x4 World, IReadOnlyDictionary<String, IvoAnimation> Clips);
+		public sealed record Member(String Name, CharacterRig Rig, Int32 Offset, Matrix4x4 World, IReadOnlyDictionary<String, IvoAnimation> Clips, Int32 Attachment = -1);
 
 		private readonly Vector3[] _bind;
+
+		/// <summary>
+		/// The model's own nodes (for fitted items to follow), and what is fitted to which node
+		/// </summary>
+		private readonly CharacterRig? _baseRig;
+		private readonly IReadOnlyList<ModelAttachment> _attachments;
 
 		public IReadOnlyList<Member> Members { get; }
 
@@ -32,10 +38,12 @@ namespace unp4k.archive.Models
 		/// </summary>
 		public IReadOnlyList<String> Actions { get; }
 
-		internal ShipAnimator(Vector3[] bind, IReadOnlyList<Member> members)
+		internal ShipAnimator(Vector3[] bind, IReadOnlyList<Member> members, CharacterRig? baseRig = null, IReadOnlyList<ModelAttachment>? attachments = null)
 		{
 			this._bind = bind;
 			this.Members = members;
+			this._baseRig = baseRig;
+			this._attachments = attachments ?? Array.Empty<ModelAttachment>();
 			this.Actions = members.SelectMany(m => m.Clips.Keys).GroupBy(k => k, StringComparer.OrdinalIgnoreCase)
 				.OrderByDescending(g => g.Count()).ThenBy(g => g.Key, StringComparer.OrdinalIgnoreCase)
 				.Select(g => g.Key).ToList();
@@ -59,16 +67,77 @@ namespace unp4k.archive.Models
 		{
 			var result = (Vector3[])this._bind.Clone();
 
-			foreach (var member in this.Members)
+			// The model's own moving parts first: their nodes carry what is fitted to them
+			Matrix4x4[]? nodeMoves = null;
+			foreach (var member in this.Members.Where(m => m.Attachment < 0))
 			{
 				if (!member.Clips.TryGetValue(action, out var clip)) continue;
 
-				var frame = clip.StartFrame + Math.Min(seconds * clip.FramesPerSecond, clip.EndFrame - clip.StartFrame);
-				member.Rig.ApplyInto(clip.Pose(member.Rig.Skeleton, frame), this._bind, result, member.Offset, member.World);
+				var pose = member.Rig.Skeleton.Bones.Count > 0 ? clip.Pose(member.Rig.Skeleton, Frame(clip, seconds)) : Array.Empty<Matrix4x4>();
+				member.Rig.ApplyInto(pose, this._bind, result, member.Offset, member.World);
+				if (ReferenceEquals(member.Rig, this._baseRig)) nodeMoves = Moves(member.Rig.Skeleton, pose);
+			}
+
+			// Each fitted item: its own animation in place, then carried by the node it hangs from
+			// (gear on a folding wing goes up with the wing)
+			var carried = new Matrix4x4?[this._attachments.Count];
+			for (var a = 0; a < this._attachments.Count; a++)
+			{
+				var attachment = this._attachments[a];
+
+				if (this.Members.FirstOrDefault(m => m.Attachment == a) is { } member && member.Clips.TryGetValue(action, out var clip))
+				{
+					member.Rig.ApplyInto(clip.Pose(member.Rig.Skeleton, Frame(clip, seconds)), this._bind, result, member.Offset, member.World);
+				}
+
+				// The node it hangs from (on the model, or carried with its parent item)
+				Matrix4x4? move = attachment.Parent >= 0 && attachment.Parent < a ? carried[attachment.Parent] : null;
+				if (attachment.Parent < 0 && nodeMoves != null && this._baseRig != null)
+				{
+					var node = IndexOf(this._baseRig.Skeleton, attachment.Entry.Helper);
+					if (node >= 0 && !nodeMoves[node].IsIdentity) move = nodeMoves[node];
+				}
+
+				carried[a] = move;
+				if (move is not { } by) continue;
+
+				var end = Math.Min(result.Length, attachment.FirstVertex + attachment.VertexCount);
+				for (var v = attachment.FirstVertex; v < end; v++) result[v] = Vector3.Transform(result[v], by);
 			}
 
 			return result;
 		}
+
+		private static Single Frame(IvoAnimation clip, Single seconds) => clip.StartFrame + Math.Min(seconds * clip.FramesPerSecond, clip.EndFrame - clip.StartFrame);
+
+		/// <summary>
+		/// Each node's move from the bind pose to the pose (model space)
+		/// </summary>
+		private static Matrix4x4[] Moves(IvoSkeleton skeleton, Matrix4x4[] pose)
+		{
+			var moves = new Matrix4x4[skeleton.Bones.Count];
+			for (var i = 0; i < moves.Length; i++)
+			{
+				moves[i] = i < pose.Length && Matrix4x4.Invert(skeleton.Bones[i].World, out var unbind) ? unbind * pose[i] : Matrix4x4.Identity;
+
+				// Rounding: nearly still is still
+				if (IsNearIdentity(moves[i])) moves[i] = Matrix4x4.Identity;
+			}
+
+			return moves;
+		}
+
+		private static Boolean IsNearIdentity(Matrix4x4 m) =>
+			MathF.Abs(m.M11 - 1) < 1e-5f && MathF.Abs(m.M22 - 1) < 1e-5f && MathF.Abs(m.M33 - 1) < 1e-5f
+			&& MathF.Abs(m.M12) < 1e-5f && MathF.Abs(m.M13) < 1e-5f && MathF.Abs(m.M21) < 1e-5f && MathF.Abs(m.M23) < 1e-5f && MathF.Abs(m.M31) < 1e-5f && MathF.Abs(m.M32) < 1e-5f
+			&& m.Translation.LengthSquared() < 1e-8f;
+
+		private static Int32 IndexOf(IvoSkeleton skeleton, String name)
+		{
+			for (var i = 0; i < skeleton.Bones.Count; i++) if (skeleton.Bones[i].Name.Equals(name, StringComparison.OrdinalIgnoreCase)) return i;
+			return -1;
+		}
+
 	}
 
 	public static partial class ModelLoader
@@ -83,6 +152,7 @@ namespace unp4k.archive.Models
 			var sets = AnimationSetsByRoot.GetValue(root, r => new Lazy<AnimationSets>(() => BuildAnimationSets(r, null, CancellationToken.None), LazyThreadSafetyMode.ExecutionAndPublication)).Value;
 			var databases = new ConcurrentDictionary<String, IReadOnlyList<IvoAnimation>>(StringComparer.OrdinalIgnoreCase);
 			var members = new List<ShipAnimator.Member>();
+			CharacterRig? baseRig = null;
 
 			// The model's own moving parts: its submeshes before the first fitted item's
 			var baseFile = LevelOfDetailBase(modelFile) ?? modelFile;
@@ -92,13 +162,15 @@ namespace unp4k.archive.Models
 				var nodes = model.Mesh.Nodes.Count > 0 ? model.Mesh.Nodes : IvoModel.ReadNodes(baseFile.ReadAllBytes());
 				if (BaseRig(model.Mesh, nodes, firstItemSubmesh) is { } rig && Clips(root, own, databases) is { Count: > 0 } clips)
 				{
+					baseRig = rig;
 					members.Add(new ShipAnimator.Member(baseFile.Name, rig, 0, Matrix4x4.Identity, clips));
 				}
 			}
 
 			// Each fitted item with an animation list (gear legs, canopies, doors, dashboards)
-			foreach (var attachment in model.Attachments)
+			for (var index = 0; index < model.Attachments.Count; index++)
 			{
+				var attachment = model.Attachments[index];
 				cancellationToken.ThrowIfCancellationRequested();
 				if (ResolveData(root, attachment.Model) is not { } file) continue;
 
@@ -112,7 +184,7 @@ namespace unp4k.archive.Models
 					var item = Load(file, maxTextureSize: 0, cancellationToken, usePalette: false);
 					if (item.Rig is { } rig && item.Mesh.Positions.Length == attachment.VertexCount)
 					{
-						members.Add(new ShipAnimator.Member(attachment.Port, rig, attachment.FirstVertex, attachment.World, clips));
+						members.Add(new ShipAnimator.Member(attachment.Port, rig, attachment.FirstVertex, attachment.World, clips, index));
 					}
 				}
 				catch (InvalidDataException)
@@ -120,7 +192,7 @@ namespace unp4k.archive.Models
 				}
 			}
 
-			return members.Count == 0 ? null : new ShipAnimator(model.Mesh.Positions, members);
+			return members.Count == 0 ? null : new ShipAnimator(model.Mesh.Positions, members, baseRig, model.Attachments);
 		}
 
 		/// <summary>

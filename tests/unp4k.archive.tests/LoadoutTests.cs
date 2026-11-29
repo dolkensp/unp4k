@@ -276,4 +276,34 @@ public sealed class LoadoutTests : IDisposable
 			VfsOpen.Close(root);
 		}
 	}
+
+	/// <summary>
+	/// What is fitted to a moving node goes with it: the Eclipse's main gear hangs from its wingtips,
+	/// which fold up as the gear extends (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[Fact]
+	public void FittedItemsFollowTheNodesTheyHangFrom()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var root = P4kFolder.OpenFile(path);
+		try
+		{
+			var file = (VfsFile)root.ResolveAsync("Data/Objects/Spaceships/Ships/AEGS/Eclipse/AEGS_Eclipse.cga").Result!;
+			var model = ModelLoader.Load(file, includeLoadout: true, maxTextureSize: 0, usePalette: false);
+			var animations = ModelLoader.FindShipAnimations(model, file)!;
+			var left = model.Attachments.Single(a => a.Port == "landinggear_left");
+
+			// Extended, the leg is as loaded in itself, but the folded wing has carried it inboard
+			var end = animations.Apply("landing_gear_extend", 99f);
+			var before = model.Mesh.Positions.Skip(left.FirstVertex).Take(left.VertexCount).Average(p => p.X);
+			var after = end.Skip(left.FirstVertex).Take(left.VertexCount).Average(p => p.X);
+			Assert.True(Math.Abs(after - before) > 0.5, $"the left gear stayed at x {before:0.00} (now {after:0.00})");
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
 }
