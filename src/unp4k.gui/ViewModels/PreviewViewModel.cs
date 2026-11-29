@@ -262,6 +262,74 @@ public sealed partial class PreviewViewModel : ObservableObject
 	partial void OnIncludeLoadoutChanged(Boolean value)
 	{
 		this.SaveSettings();
+		if (this._settingLoadouts) return;
+
+		// The toolbar's toggle: the first loadout (the ship's own), or none
+		if (this.Loadouts.Count > 1)
+		{
+			this._settingLoadouts = true;
+			this.SelectedLoadout = value ? this.Loadouts[1] : this.Loadouts[0];
+			this._settingLoadouts = false;
+		}
+
+		this.ApplyModelOptions();
+	}
+
+	/// <summary>
+	/// What a model can be fitted with (View > Include Default Loadout chooses the first): none,
+	/// or each ship record using the model (the ship, and variants fitted out differently)
+	/// </summary>
+	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(HasLoadouts))]
+	private IReadOnlyList<LoadoutOption> _loadouts = Array.Empty<LoadoutOption>();
+
+	[ObservableProperty] private LoadoutOption? _selectedLoadout;
+
+	public Boolean HasLoadouts => this.Loadouts.Count > 1;
+
+	public sealed record LoadoutOption(String Label, unp4k.archive.Models.LoadoutChoice? Choice)
+	{
+		public override String ToString() => this.Label;
+	}
+
+	private Boolean _settingLoadouts;
+	private CancellationTokenSource? _loadoutLookup;
+
+	/// <summary>
+	/// The record of the loadout chosen (null: the model's own record, or none)
+	/// </summary>
+	private String? LoadoutEntity => this.SelectedLoadout?.Choice?.EntityPath;
+
+	/// <summary>
+	/// Looks up the loadouts a model can be shown with, after it is shown (it reads game database records)
+	/// </summary>
+	private void FindLoadouts(VfsFile file)
+	{
+		this._loadoutLookup?.Cancel();
+		var token = (this._loadoutLookup = new CancellationTokenSource()).Token;
+
+		BackgroundWork.Shared.Run(() => unp4k.archive.Models.ModelLoader.FindLoadouts(file, token), token).ContinueWith(task =>
+		{
+			if (!task.IsCompletedSuccessfully || token.IsCancellationRequested || this._modelFile != file || task.Result.Count == 0) return;
+
+			var options = new List<LoadoutOption> { new("None (the model only)", null) };
+			options.AddRange(task.Result.Select(c => new LoadoutOption(c.ToString(), c)));
+
+			this._settingLoadouts = true;
+			this.Loadouts = options;
+			this.SelectedLoadout = this.IncludeLoadout ? options[1] : options[0];
+			this._settingLoadouts = false;
+		}, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	partial void OnSelectedLoadoutChanged(LoadoutOption? value)
+	{
+		if (this._settingLoadouts || value == null) return;
+
+		// Choosing one fits it (and remembers that loadouts are wanted); None shows the model alone
+		this._settingLoadouts = true;
+		this.IncludeLoadout = value.Choice != null;
+		this._settingLoadouts = false;
 		this.ApplyModelOptions();
 	}
 
@@ -1204,6 +1272,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// The model file shown (for exporting it from the preview)
 	/// </summary>
 	public VfsFile? ModelFile => this._modelFile;
+
+	/// <summary>
+	/// The loadout record chosen for the model shown (exports use it)
+	/// </summary>
+	public String? ChosenLoadoutEntity => this.LoadoutEntity;
 	private Boolean _settingVariants;
 	private CancellationTokenSource? _variantCancellation;
 
@@ -1245,12 +1318,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 		var variant = value == this.Variants.FirstOrDefault() ? null : value;
 		this._variantCancellation?.Cancel();
 		var token = (this._variantCancellation = new CancellationTokenSource()).Token;
-		var extras = String.Join(" and ", new[] { this.IncludeLoadout ? "loadout" : null, this.IncludeInteriors ? "interior" : null }.Where(x => x != null));
+		var extras = String.Join(" and ", new[] { this.IncludeLoadout ? (this.SelectedLoadout?.Choice is { } chosen ? $"{chosen.DisplayName ?? chosen.RecordName} loadout" : "loadout") : null, this.IncludeInteriors ? "interior" : null }.Where(x => x != null));
 		this.ReloadingText = extras.Length > 0 ? $"Loading {value?.Name ?? file.Name} with its {extras}…" : $"Loading {value?.Name ?? file.Name}…";
 		this.IsReloading = true;
 
-		var (loadout, interiors) = (this.IncludeLoadout, this.IncludeInteriors);
-		BackgroundWork.Shared.Run(() => unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token, variant: variant, includeLoadout: loadout, includeInteriors: interiors), token).ContinueWith(task =>
+		var (loadout, interiors, entity) = (this.IncludeLoadout, this.IncludeInteriors, this.LoadoutEntity);
+		BackgroundWork.Shared.Run(() => unp4k.archive.Models.ModelLoader.Load(file, cancellationToken: token, variant: variant, includeLoadout: loadout, includeInteriors: interiors, loadoutEntity: entity), token).ContinueWith(task =>
 		{
 			if (token.IsCancellationRequested || this._modelFile != file) return;
 
@@ -1504,6 +1577,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 				if (result.File != null)
 				{
 					this.FindVariants(result.File);
+					this.FindLoadouts(result.File);
 					this.FindShipAnimations(result.File, result.Model!);
 				}
 
@@ -1563,6 +1637,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this._settingClips = false;
 		this._variantCancellation?.Cancel();
 		this._variantLookup?.Cancel();
+		this._loadoutLookup?.Cancel();
+		this._settingLoadouts = true;
+		this.Loadouts = Array.Empty<LoadoutOption>();
+		this.SelectedLoadout = null;
+		this._settingLoadouts = false;
 		this._settingVariants = true;
 		this.Variants = Array.Empty<unp4k.archive.Models.ModelVariant>();
 		this.SelectedVariant = null;

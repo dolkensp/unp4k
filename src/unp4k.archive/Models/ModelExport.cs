@@ -44,9 +44,9 @@ namespace unp4k.archive.Models
 		/// materials and textures of the items its default loadout puts on it too
 		/// </summary>
 		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
-		public static IReadOnlyList<VfsFile> RelatedFiles(VfsFile model, ModelVariant? variant = null, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false)
+		public static IReadOnlyList<VfsFile> RelatedFiles(VfsFile model, ModelVariant? variant = null, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null)
 		{
-			var loaded = ModelLoader.Load(model, maxTextureSize: 0, cancellationToken, usePalette: false, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors);
+			var loaded = ModelLoader.Load(model, maxTextureSize: 0, cancellationToken, usePalette: false, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors, loadoutEntity: loadoutEntity);
 			var root = ModelLoader.TopRoot(model);
 			var files = new List<VfsFile> { model };
 
@@ -139,9 +139,9 @@ namespace unp4k.archive.Models
 		/// moved or hidden on their own.
 		/// </summary>
 		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
-		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false)
+		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null)
 		{
-			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors);
+			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors, loadoutEntity: loadoutEntity);
 			var root = ModelLoader.TopRoot(model);
 			var warnings = new List<String>(loaded.Warnings);
 			var binary = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);

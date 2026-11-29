@@ -38,9 +38,30 @@ namespace unp4k.archive.Models
 				? FindLoadout(EntityRecordSource.FromDataForge(dataForge), modelFile, variant, cancellationToken)
 				: null;
 
-		private static Loadout? FindLoadout(EntityRecordSource records, VfsFile modelFile, ModelVariant? variant, CancellationToken cancellationToken)
+		/// <summary>
+		/// The loadouts a model can be shown with: each entity record using it (the ship, and variants
+		/// of it fitted out differently), named as the game names them
+		/// </summary>
+		public static IReadOnlyList<LoadoutChoice> FindLoadouts(VfsFile modelFile, CancellationToken cancellationToken = default)
 		{
-			var entity = variant is { Entity.Length: > 0 } ? variant.Entity : LoadoutResolver.FindEntity(records, (LevelOfDetailBase(modelFile) ?? modelFile).RelativePath, cancellationToken);
+			var root = TopRoot(modelFile);
+			if (OpenDataForge(root, new List<String>(), cancellationToken) is not { } dataForge) return Array.Empty<LoadoutChoice>();
+
+			var records = EntityRecordSource.FromDataForge(dataForge);
+			return LoadoutResolver.FindEntities(records, (LevelOfDetailBase(modelFile) ?? modelFile).RelativePath, cancellationToken)
+				.Select(path =>
+				{
+					// The game's name for the ship (VehicleComponentParams vehicleName), else the item's
+					var record = records.Read(path);
+					var key = (record?.SelectSingleNode(".//VehicleComponentParams/@vehicleName") ?? record?.SelectSingleNode(".//AttachDef/Localization/@Name"))?.Value;
+					return new LoadoutChoice(Localization.Text(root, key), path);
+				})
+				.ToList();
+		}
+
+		private static Loadout? FindLoadout(EntityRecordSource records, VfsFile modelFile, ModelVariant? variant, CancellationToken cancellationToken, String? entityPath = null)
+		{
+			var entity = entityPath ?? (variant is { Entity.Length: > 0 } ? variant.Entity : LoadoutResolver.FindEntity(records, (LevelOfDetailBase(modelFile) ?? modelFile).RelativePath, cancellationToken));
 			return entity != null ? LoadoutResolver.Resolve(records, entity, cancellationToken: cancellationToken) : null;
 		}
 

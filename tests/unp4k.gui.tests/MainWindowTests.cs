@@ -1131,6 +1131,51 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	/// <summary>
+	/// The Loadout picker lists the ship records using a model, named as the game names them, and
+	/// fits the one chosen (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[AvaloniaFact]
+	public void PicksALoadoutLikeAPaint()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			var preview = viewModel.Preview;
+			preview.IncludeLoadout = false;
+			viewModel.AddressText = "Data/Objects/Spaceships/Ships/ANVL/Arrow/ANVL_Arrow.cga";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => preview.HasLoadouts, "the loadouts", timeoutMs: 120000);
+
+			Assert.Equal("None (the model only)", preview.Loadouts[0].Label);
+			Assert.Same(preview.Loadouts[0], preview.SelectedLoadout);
+			Assert.Contains(preview.Loadouts, l => l.Label.StartsWith("Anvil Arrow") && l.Choice!.RecordName == "anvl_arrow");
+			Assert.True(Find<ComboBox>(window, "LoadoutPicker")!.IsEffectivelyVisible);
+
+			// A variant's loadout: fitted, and the toggle follows
+			var blacjac = preview.Loadouts.First(l => l.Choice?.RecordName == "anvl_arrow_pu_ai_sec_blacjac");
+			preview.SelectedLoadout = blacjac;
+			Assert.True(preview.IncludeLoadout);
+			WaitFor(() => !preview.IsReloading && preview.Model is { Attachments.Count: > 10 }, "the Blacjac loadout", timeoutMs: 120000);
+			Assert.Equal("libs/foundry/records/entities/spaceships/anvl_arrow_pu_ai_sec_blacjac.xml", preview.Model!.Loadout!.EntityPath, ignoreCase: true);
+
+			// None: the hull alone
+			preview.SelectedLoadout = preview.Loadouts[0];
+			Assert.False(preview.IncludeLoadout);
+			WaitFor(() => !preview.IsReloading && preview.Model is { Attachments.Count: 0 }, "the hull alone", timeoutMs: 120000);
+		}
+		finally
+		{
+			viewModel.Preview.IncludeLoadout = false;
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	/// <summary>
 	/// A ship with its loadout plays its moving parts: the landing gear retracts on every leg
 	/// (UNP4K_LARGE_ARCHIVE: a Data.p4k)
 	/// </summary>

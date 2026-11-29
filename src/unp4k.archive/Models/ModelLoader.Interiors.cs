@@ -23,9 +23,9 @@ namespace unp4k.archive.Models
 		/// entity record hangs from the model's nodes) put in place. Each distinct model is read once.
 		/// </summary>
 		private static LoadedModel WithInteriors(LoadedModel model, VfsFile modelFile, VfsFolder root, EntityRecordSource records, ModelVariant? variant,
-			Int32 maxTextureSize, List<String> warnings, CancellationToken cancellationToken)
+			Int32 maxTextureSize, List<String> warnings, CancellationToken cancellationToken, String? entityOverride = null)
 		{
-			var entityPath = variant is { Entity.Length: > 0 } ? variant.Entity : LoadoutResolver.FindEntity(records, (LevelOfDetailBase(modelFile) ?? modelFile).RelativePath, cancellationToken);
+			var entityPath = entityOverride ?? (variant is { Entity.Length: > 0 } ? variant.Entity : null) ?? LoadoutResolver.FindEntity(records, (LevelOfDetailBase(modelFile) ?? modelFile).RelativePath, cancellationToken);
 			if (entityPath == null || records.Read(entityPath) is not { } record)
 			{
 				warnings.Add("Interiors not loaded: no entity record found for this model");

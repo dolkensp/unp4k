@@ -34,11 +34,18 @@
         </TextBlock.IsVisible>
       </TextBlock>
       <!-- Liveries / paints the game defines for this model -->
-      <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="0,6,0,0" IsVisible="{Binding HasVariants}">
+      <Grid ColumnDefinitions="56,*" ColumnSpacing="8" Margin="0,6,0,0" IsVisible="{Binding HasVariants}">
         <TextBlock Text="Paint" VerticalAlignment="Center" FontSize="12" />
         <ComboBox Grid.Column="1" Name="VariantPicker" ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant}"
                   HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" AutomationProperties.Name="Paint"
                   ToolTip.Tip="Liveries and paints from the game database: a palette, and some with their own material" />
+      </Grid>
+      <!-- Loadouts: the ship records using this model, each fitted out its own way -->
+      <Grid ColumnDefinitions="56,*" ColumnSpacing="8" Margin="0,4,0,0" IsVisible="{Binding HasLoadouts}">
+        <TextBlock Text="Loadout" VerticalAlignment="Center" FontSize="12" />
+        <ComboBox Grid.Column="1" Name="LoadoutPicker" ItemsSource="{Binding Loadouts}" SelectedItem="{Binding SelectedLoadout}"
+                  HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" AutomationProperties.Name="Loadout"
+                  ToolTip.Tip="What the model is fitted with: none, or the default loadout of each ship using it (variants fitted out differently)" />
       </Grid>
     </StackPanel>
 

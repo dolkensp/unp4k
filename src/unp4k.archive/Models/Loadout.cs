@@ -41,6 +41,16 @@ namespace unp4k.archive.Models
 	/// </summary>
 	/// <param name="EntityPath">The entity record it comes from</param>
 	/// <param name="Geometry">The entity's own model (relative to Data)</param>
+	/// <summary>
+	/// A loadout a model can be shown with: an entity record using it, and the game's name for it
+	/// </summary>
+	public sealed record LoadoutChoice(String? DisplayName, String EntityPath)
+	{
+		public String RecordName => System.IO.Path.GetFileNameWithoutExtension(this.EntityPath);
+
+		public override String ToString() => this.DisplayName is { } name ? $"{name} · {this.RecordName}" : this.RecordName;
+	}
+
 	public sealed record Loadout(String EntityPath, String? Geometry, IReadOnlyList<LoadoutEntry> Entries)
 	{
 		/// <summary>
@@ -375,6 +385,37 @@ namespace unp4k.archive.Models
 		/// name first and then shorter ones ("anvl_arrow_ext" -> "anvl_arrow"); among several, the one
 		/// with the shortest name. Null if none is found.
 		/// </summary>
+		/// <summary>
+		/// Every entity record with a loadout that uses the model (a ship and its variants: the same
+		/// hull fitted out differently), shortest name (the base ship) first
+		/// </summary>
+		public static IReadOnlyList<String> FindEntities(EntityRecordSource records, String geometry, CancellationToken cancellationToken = default)
+		{
+			const Int32 MaxRecords = 200;
+			var key = GeometryKey(geometry);
+			var name = Path.GetFileName(key);
+			var found = new List<String>();
+
+			foreach (var candidate in NameCandidates(name))
+			{
+				foreach (var path in records.EntityPathsStartingWith(candidate).Take(MaxRecords))
+				{
+					cancellationToken.ThrowIfCancellationRequested();
+					if (found.Contains(path, StringComparer.OrdinalIgnoreCase)) continue;
+
+					if (records.Record(path) is { Loadout.Count: > 0 } record && record.Geometries.Any(g => GeometryKey(g).Equals(key, StringComparison.OrdinalIgnoreCase)))
+					{
+						found.Add(path);
+					}
+				}
+
+				// The model's own name found its ship; shorter candidates would only find other ships
+				if (found.Count > 0) break;
+			}
+
+			return found.OrderBy(p => Path.GetFileNameWithoutExtension(p).Length).ThenBy(p => p, StringComparer.OrdinalIgnoreCase).ToList();
+		}
+
 		public static String? FindEntity(EntityRecordSource records, String geometry, CancellationToken cancellationToken = default)
 		{
 			const Int32 MaxRecords = 80;

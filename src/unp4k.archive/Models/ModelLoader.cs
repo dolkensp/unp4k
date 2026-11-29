@@ -208,7 +208,7 @@ namespace unp4k.archive.Models
 		/// at their hardpoints (models, not character definitions); see <see cref="LoadedModel.Attachments"/></param>
 		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
 		public static LoadedModel Load(VfsFile modelFile, Int32 maxTextureSize = 512, CancellationToken cancellationToken = default, Boolean usePalette = true, ModelVariant? variant = null,
-			Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false)
+			Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null)
 		{
 			// A character definition: its skeleton's parts put together
 			if (modelFile.Name.EndsWith(".cdf", StringComparison.OrdinalIgnoreCase)) return LoadCharacter(modelFile, maxTextureSize, cancellationToken, usePalette, variant);
@@ -248,7 +248,7 @@ namespace unp4k.archive.Models
 			LoadedModel? result = null;
 			if (includeLoadout)
 			{
-				var loadout = records != null ? FindLoadout(records, modelFile, variant, cancellationToken) : null;
+				var loadout = records != null ? FindLoadout(records, modelFile, variant, cancellationToken, loadoutEntity) : null;
 
 				if (loadout != null) result = WithLoadout(modelFile, root, part, palette, variant, loadout, records!, maxTextureSize, warnings, cancellationToken);
 				else warnings.Add(records == null ? "Loadout not loaded: no game database" : "No default loadout found for this model");
@@ -271,7 +271,7 @@ namespace unp4k.archive.Models
 
 			if (includeInteriors)
 			{
-				if (records != null) result = WithInteriors(result, modelFile, root, records, variant, maxTextureSize, warnings, cancellationToken);
+				if (records != null) result = WithInteriors(result, modelFile, root, records, variant, maxTextureSize, warnings, cancellationToken, loadoutEntity);
 				else warnings.Add("Interiors not loaded: no game database");
 			}
 

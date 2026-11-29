@@ -1253,8 +1253,10 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 	private (String Summary, IReadOnlyList<String> Warnings) ExportOne(VfsFile file, ModelExportKind kind, String target, CancellationToken token)
 	{
-		// The paint chosen in the preview, if this is the model shown there
-		var variant = this.Preview.Model is { } shown && shown.Source == file.FullPath ? shown.Variant : null;
+		// The paint and loadout chosen in the preview, if this is the model shown there
+		var isShown = this.Preview.Model is { } shown && shown.Source == file.FullPath;
+		var variant = isShown ? this.Preview.Model!.Variant : null;
+		var loadoutEntity = isShown ? this.Preview.ChosenLoadoutEntity : null;
 
 		switch (kind)
 		{
@@ -1264,12 +1266,12 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 				return ("1 file", Array.Empty<String>());
 
 			case ModelExportKind.Zip:
-				var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors);
+				var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors, loadoutEntity: loadoutEntity);
 				using (var output = File.Create(target)) unp4k.archive.Models.ModelExport.WriteZip(files, output, token);
 				return ($"{files.Count:N0} files", Array.Empty<String>());
 
 			default:
-				var result = unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors);
+				var result = unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors, loadoutEntity: loadoutEntity);
 				return ($"{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}", result.Warnings);
 		}
 	}
