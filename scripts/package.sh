@@ -3,7 +3,7 @@
 #
 #   scripts/package.sh <rid> [version]
 #
-#   rid      win-x64, win-x86, linux-x64, linux-arm64, osx-arm64 or osx-x64
+#   rid      win-x64, win-x86, win-arm64, linux-x64, linux-arm64, osx-arm64 or osx-x64
 #   version  used in the file names (default: git describe)
 #
 # Writes artifacts/<rid>/:
@@ -24,7 +24,7 @@ version="${2:-$(git -C "$root" describe --tags --always 2>/dev/null || echo dev)
 framework=net10.0
 
 case "$rid" in
-	win-x64|win-x86|linux-x64|linux-arm64|osx-arm64|osx-x64) ;;
+	win-x64|win-x86|win-arm64|linux-x64|linux-arm64|osx-arm64|osx-x64) ;;
 	*) echo "Unknown platform: $rid" >&2; exit 1 ;;
 esac
 

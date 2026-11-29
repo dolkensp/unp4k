@@ -68,6 +68,7 @@ jobs:
           # Windows builds on Windows, so the executables get their icons
           - { rid: win-x64,     runner: windows-latest }
           - { rid: win-x86,     runner: windows-latest }
+          - { rid: win-arm64,   runner: windows-latest }
           - { rid: linux-x64,   runner: ubuntu-latest }
           - { rid: linux-arm64, runner: ubuntu-latest }
           # macOS builds on macOS: the explorer is an app, signed with codesign

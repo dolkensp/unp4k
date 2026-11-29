@@ -111,18 +111,6 @@ namespace unforge
 				}
 			}
 
-			private UInt16 UInt16At(Int64 offset)
-			{
-				if (this._view != null) return this._view.ReadUInt16(offset);
-
-				lock (this._reader.BaseStream)
-				{
-					var position = this._reader.Position;
-					try { this._reader.Position = offset; return this._reader.ReadUInt16(); }
-					finally { this._reader.Position = position; }
-				}
-			}
-
 			private Int64 InstanceAt(UInt32 structIndex, UInt32 variant) =>
 				this._reader.StructToDataOffsetMap.TryGetValue(structIndex, out var data) ? this._reader.DataOffset + data + this._reader.ReadStructDefinitionAtIndex(structIndex).RecordSize * variant : -1;
 
@@ -253,7 +241,7 @@ namespace unforge
 										break;
 									}
 								case Strong:
-									if (this.UInt32At(at) == s) Set(this.UInt16At(at + 4), new Owner((UInt16)slot.Owner, v, (UInt16)slotIndex, -1));
+									if (this.UInt32At(at) == s) Set(this.UInt32At(at + 4), new Owner((UInt16)slot.Owner, v, (UInt16)slotIndex, -1));
 									break;
 								case StrongArray:
 									{
@@ -262,7 +250,7 @@ namespace unforge
 										for (var i = 0; i < count; i++)
 										{
 											var entry = this._reader.StrongValueOffset + (start + i) * DataForgePointer.RecordSizeInBytes;
-											if (this.UInt32At(entry) == s) Set(this.UInt16At(entry + 4), new Owner((UInt16)slot.Owner, v, (UInt16)slotIndex, i));
+											if (this.UInt32At(entry) == s) Set(this.UInt32At(entry + 4), new Owner((UInt16)slot.Owner, v, (UInt16)slotIndex, i));
 										}
 
 										break;

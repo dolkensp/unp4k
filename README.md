@@ -9,6 +9,7 @@ Every [release](https://github.com/dolkensp/unp4k/releases) has each tool on its
 |----------|--------------------|--------------------|
 | Windows (64-bit) | `unp4k-suite-win-x64` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
 | Windows (32-bit) | `unp4k-suite-win-x86` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
+| Windows (ARM64) | `unp4k-suite-win-arm64` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
 | Linux (x64) | `unp4k-suite-linux-x64` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
 | Linux (ARM64) | `unp4k-suite-linux-arm64` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
 | macOS (Apple Silicon) | `unp4k-suite-osx-arm64` | `unp4k`, `unforge`, `unp4k.gui` (`unp4k.app`), `unp4k.fs` |
@@ -111,6 +112,7 @@ You can also drag a file onto the window, use **File ▸ Open**, or pick one fro
   - the **raw file with its related files** as a `.zip`: geometry, levels of detail, materials (with their layers) and every texture they use, at their archive paths;
   - **glTF 2.0** for **Blender** or **Godot** (`.glb`), **Unreal Engine 5** (`.gltf` with the textures beside it: drag it into the Content Browser), or **Unity** (`.glb`, with Unity's glTFast package). The model is put together and converted to Y-up, with full-size diffuse and normal textures, the chosen paint, and cut-out or blended transparency for decals and glass.
   - **With animations** (on by default; the export menu's **Include animations**): the model is rigged (one skeleton: skinned parts' bones, and a bone for each part that moves rigidly, placed where it turns) and every animation it has goes in by name: the game's actions (*Canopy · Open*, *Landing Gear · Deploy*) and then each clip, baked at 30 fps. Each animation's sounds are mixed into a `.wav` beside the model, to place on a timeline. Blender imports them as actions, Godot into an AnimationPlayer, Unity (glTFast) as clips and Unreal 5 as animation sequences. For Blender, Godot and Unity, fitted items stay meshes of their own, each under the bone it hangs from (an item that moves by itself, like a gear leg, is skinned); for Unreal every mesh is skinned to the skeleton, which its importer takes best. Untick it for a still model with each item nested under its port. Exporting a `.caf` or `.dba` gives the character (or part) its clips play on, with them. **Export Composition…** (in the animation heading's `⋯` menu) exports your composer timeline as one animation.
+  - **Importing into Blender**: Blender's glTF importer draws every bone as a sphere (with *Bone Dir* left at *Blender*), so an animated ship comes in covered in orbs; a ship can have a few hundred bones. Under *Bones & Skin* in the import dialog, tick *Disable Bone Shape* (or choose *Temperance* or *Fortune* for *Bone Dir*, which draws ordinary bones). On a model already imported, hide the armature, or turn off *Bones* in the viewport's *Overlays*; the animations still play. Each animation comes in as an action on the armature, and as a track in the NLA editor: choose one in the Action Editor to play it.
 - **Decode** (on by default) converts CryXML and opens containers as folders. Untick it to see and extract every file exactly as stored in the archive, e.g. to get original files for validation or testing.
 
 Everything is read through memory-mapped files. The index stores one 8-byte offset per entry and the folder tree is built in a single pass, so a million-entry archive takes about 70 MB of managed memory. File contents are only read when you preview or extract them. A compressed `.dcb` inside a `.p4k` is unpacked to a temporary file and memory-mapped, rather than held in RAM.
@@ -131,15 +133,15 @@ dotnet run --project src/unp4k.gui -c Release -- path/to/Data.p4k
 Packaging for a platform (each tool, and the suite, in `artifacts/<platform>/`):
 
 ```
-scripts/package.sh win-x64        # also win-x86, linux-x64, linux-arm64, osx-arm64, osx-x64
+scripts/package.sh win-x64        # also win-x86, win-arm64, linux-x64, linux-arm64, osx-arm64, osx-x64
 scripts/package-macos.sh          # just unp4k.app, for this Mac
 ```
 
-Releases are built by GitHub Actions (`.github/workflows/release.yaml`): every push builds and tests all six platforms in parallel, and a push to `main` publishes the release.
+Releases are built by GitHub Actions (`.github/workflows/release.yaml`): every push builds and tests all seven platforms in parallel, and a push to `main` publishes the release.
 
 **Tests**: `dotnet test tests/unp4k.archive.tests` and `dotnet test tests/unp4k.gui.tests` (the explorer's run headless). Tests against the real game files run when `UNP4K_LARGE_ARCHIVE` points at a `Data.p4k`, and `UNP4K_GAME_DCB` at a `Game2.dcb` (by default the one beside that `Data.p4k`); the game's files are never part of the repo, and the tests that need them skip without them. Synthetic fixtures (`tests/unp4k.archive.tests/Fixtures`: an encrypted archive, and a database holding every DataForge type) run everywhere; set `UNP4K_SCREENSHOTS` to a folder to save the explorer's screenshots there.
 
-**Formats**: `docs/p4k-format.md` (the archive), `docs/ivo-format.md` (models, skeletons and animations) and `docs/other-formats.md` (textures, audio, materials, loadouts and more).
+**Formats**: `docs/p4k-format.md` (the archive), `docs/ivo-format.md` (models, skeletons and animations), `docs/dcb-format.md` (the game database) and `docs/other-formats.md` (textures, audio, materials, loadouts and more).
 
 # File Format Overview:
 
