@@ -156,9 +156,17 @@ namespace unp4k.archive.Models
 			var tracks = new Dictionary<UInt32, IvoAnimationTrack>(this.Tracks.Count);
 			foreach (var track in this.Tracks) tracks[track.BoneHash] = track;
 
-			for (var i = 0; i < bones.Count; i++)
+			// Parents first: a skeleton lists them first, but a model's node table need not
+			var done = new Boolean[bones.Count];
+
+			void Compose(Int32 i, Int32 depth)
 			{
+				if (done[i]) return;
+
 				var bone = bones[i];
+				var parent = bone.Parent >= 0 && bone.Parent < bones.Count && bone.Parent != i && depth < bones.Count ? bone.Parent : -1;
+				if (parent >= 0) Compose(parent, depth + 1);
+
 				var rotation = bone.LocalRotation;
 				var position = bone.LocalPosition;
 				if (tracks.TryGetValue(bone.Id, out var track))
@@ -168,9 +176,11 @@ namespace unp4k.archive.Models
 				}
 
 				var local = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);
-				world[i] = bone.Parent >= 0 && bone.Parent < i ? local * world[bone.Parent] : local;
+				world[i] = parent >= 0 ? local * world[parent] : local;
+				done[i] = true;
 			}
 
+			for (var i = 0; i < bones.Count; i++) Compose(i, 0);
 			return world;
 		}
 

@@ -260,6 +260,22 @@ public sealed class ModelTests : IDisposable
 	}
 
 	[Fact]
+	public void PosesBonesListedBeforeTheirParents()
+	{
+		// A model's node table can list a child before its parent (the Gladius's ladder does):
+		// the pose still composes each bone on its parent's
+		var skeleton = IvoSkeleton.Read(IvoBuilder.SkeletonFile(("hand", 1, new Vector3(1, 5, 0)), ("arm", 2, new Vector3(0, 5, 0)), ("root", -1, Vector3.Zero)))!;
+		var clip = IvoAnimation.ReadCaf(IvoBuilder.AnimationFile())!;
+
+		var pose = clip.Pose(skeleton, 10);
+		Assert.True(Vector3.Distance(new Vector3(0, 7, 0), pose[1].Translation) < 1e-3f);
+		Assert.True(Vector3.Distance(new Vector3(0, 8, 0), pose[0].Translation) < 1e-3f);
+
+		// At frame 0, the bind pose
+		Assert.True(Vector3.Distance(new Vector3(1, 5, 0), clip.Pose(skeleton, 0)[0].Translation) < 1e-3f);
+	}
+
+	[Fact]
 	public void AModelsNodesActAsASkeleton()
 	{
 		var nodes = IvoModel.ReadNodes(SocBuilder.NodeModel(("ship", Vector3.Zero), ("canopy", new Vector3(0, 2, 1))));
