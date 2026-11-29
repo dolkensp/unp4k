@@ -107,11 +107,12 @@ public sealed class P4kArchiveTests : IDisposable
 	public void MatchesExistingSharpZipLibReader()
 	{
 		// The repo's existing p4k reader is the reference for how encryption is laid out
+		var originals = new[] { Sample(3000, 3), Sample(50_000, 4), Sample(20_000, 5), Sample(40_000, 6) };
 		var builder = new P4kBuilder()
-			.Add("Data/stored.txt", Sample(3000, 3))
-			.Add("Data/deflate.txt", Sample(50_000, 4), P4kArchive.MethodDeflate)
-			.Add("Data/encrypted.txt", Sample(20_000, 5), P4kArchive.MethodStored, encrypt: true, encryptedSignature: true)
-			.Add("Data/encrypted-deflate.txt", Sample(40_000, 6), P4kArchive.MethodDeflate, encrypt: true, encryptedSignature: true);
+			.Add("Data/stored.txt", originals[0])
+			.Add("Data/deflate.txt", originals[1], P4kArchive.MethodDeflate)
+			.Add("Data/encrypted.txt", originals[2], P4kArchive.MethodStored, encrypt: true, encryptedSignature: true)
+			.Add("Data/encrypted-deflate.txt", originals[3], P4kArchive.MethodDeflate, encrypt: true, encryptedSignature: true);
 		var path = this.Write(builder);
 
 		using var archive = P4kArchive.Open(path);
@@ -124,7 +125,19 @@ public sealed class P4kArchiveTests : IDisposable
 			var reference = zip[i];
 			Assert.Equal(reference.Name, archive.GetName(i));
 			Assert.Equal(reference.IsAesCrypted, archive.GetEntry(i).IsEncrypted);
-			Assert.Equal(ReadAll(zip.GetInputStream(reference)), ReadAll(archive.Open(i)));
+
+			// Ours reads back exactly what went in
+			var ours = ReadAll(archive.Open(i));
+			Assert.Equal(originals[i], ours);
+
+			// The reference agrees, where it can read the entry: after decrypting it strips every
+			// trailing zero byte (meant for the cipher's padding), so compressed data that ends in a
+			// zero byte (as zlib's output may: Linux's zlib differs from macOS's) is cut short there
+			Byte[] theirs;
+			try { theirs = ReadAll(zip.GetInputStream(reference)); }
+			catch (ICSharpCode.SharpZipLib.SharpZipBaseException) when (reference.IsAesCrypted && reference.CompressionMethod == CompressionMethod.Deflated) { continue; }
+
+			Assert.Equal(theirs, ours);
 		}
 	}
 
