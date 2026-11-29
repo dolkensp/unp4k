@@ -681,7 +681,9 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	public Boolean IsFindingSounds => this.SoundStatus.EndsWith('…');
 
-	public String SoundTip => $"Play the clips' sounds (their audio events){(this.SoundStatus.Length > 0 ? $": {this.SoundStatus}" : String.Empty)}";
+	public String SoundTip => (this.AnimationSound ? "Sound on: the clips' sounds play with them (click to mute)" : "Sound off: click to hear the clips' sounds")
+		+ (this.SoundStatus.Length > 0 ? $" · {this.SoundStatus}" : String.Empty)
+		+ (this.AnimationSound && Math.Abs(this.AnimationSpeed - 1) > 1e-6 ? " · sounds play at 1× speed only" : String.Empty);
 
 	partial void OnSoundStatusChanged(String value)
 	{
@@ -1140,6 +1142,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	partial void OnAnimationSpeedChanged(Double value)
 	{
 		if (this._settings is { } settings) { settings.AnimationSpeed = value; settings.Save(); }
+		this.OnPropertyChanged(nameof(this.SoundTip));
 
 		// The sound is recorded at normal speed
 		this.StopSound();
@@ -1158,6 +1161,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	partial void OnAnimationSoundChanged(Boolean value)
 	{
 		if (this._settings is { } settings) { settings.AnimationSound = value; settings.Save(); }
+		this.OnPropertyChanged(nameof(this.SoundTip));
 		this.StopSound();
 		if (value && this.IsAnimating) this.StartSound();
 	}

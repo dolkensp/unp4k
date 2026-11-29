@@ -263,9 +263,13 @@
               <TextBlock Text="{Binding CompositionSummary}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
             </StackPanel>
           </ToggleButton>
+          <!-- Sound on (a speaker) or off (crossed out): the state shows in the icon -->
           <ToggleButton Grid.Column="2" IsChecked="{Binding AnimationSound}" ToolTip.Tip="{Binding SoundTip}" AutomationProperties.Name="Sound" Classes="accordion">
             <StackPanel Orientation="Horizontal" Spacing="4">
-              <TextBlock Text="♪" />
+              <Panel Width="14" Height="14">
+                <PathIcon Data="{StaticResource Icon.Audio}" Width="14" Height="14" IsVisible="{Binding AnimationSound}" Foreground="{DynamicResource AccentButtonBackground}" />
+                <PathIcon Data="{StaticResource Icon.Muted}" Width="14" Height="14" IsVisible="{Binding !AnimationSound}" Classes="muted" Opacity="0.7" />
+              </Panel>
               <TextBlock Text="{Binding SoundStatus}" FontSize="11" IsVisible="{Binding IsFindingSounds}" />
             </StackPanel>
           </ToggleButton>
