@@ -1,0 +1,400 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:unp4k.gui.ViewModels"
+             xmlns:ae="using:AvaloniaEdit"
+             xmlns:views="using:unp4k.gui.Views"
+             x:Class="unp4k.gui.Views.PreviewView"
+             x:DataType="vm:PreviewViewModel"
+             Focusable="True">
+  <!-- One size for the preview's text buttons (toolbars, audio, hex); icon buttons keep the tool style -->
+  <UserControl.Styles>
+    <Style Selector="Button:not(.tool), ToggleButton:not(.scope)">
+      <Setter Property="Padding" Value="9,4" />
+      <Setter Property="FontSize" Value="12" />
+      <Setter Property="MinHeight" Value="26" />
+      <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.overlay Button, Border.overlay ToggleButton">
+      <Setter Property="Padding" Value="8,3" />
+      <Setter Property="FontSize" Value="11" />
+      <Setter Property="MinHeight" Value="0" />
+    </Style>
+  </UserControl.Styles>
+
+  <DockPanel Background="{DynamicResource PaneBackground}">
+    <StackPanel DockPanel.Dock="Top" Margin="12,10,12,6" Spacing="2">
+      <SelectableTextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="14" TextTrimming="CharacterEllipsis" />
+      <TextBlock Text="{Binding Subtitle}" Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" />
+      <TextBlock Text="{Binding Message}" Classes="muted" FontSize="12" TextWrapping="Wrap">
+        <TextBlock.IsVisible>
+          <MultiBinding Converter="{x:Static BoolConverters.And}">
+            <Binding Path="!IsError" />
+            <Binding Path="Message" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
+          </MultiBinding>
+        </TextBlock.IsVisible>
+      </TextBlock>
+      <!-- Loadouts: the ship records using this model, each fitted out its own way -->
+      <Grid ColumnDefinitions="56,*" ColumnSpacing="8" Margin="0,6,0,0" IsVisible="{Binding HasLoadouts}">
+        <TextBlock Text="Loadout" VerticalAlignment="Center" FontSize="12" />
+        <ComboBox Grid.Column="1" Name="LoadoutPicker" ItemsSource="{Binding Loadouts}" SelectedItem="{Binding SelectedLoadout}"
+                  HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" AutomationProperties.Name="Loadout"
+                  ToolTip.Tip="What the model is fitted with: none, or the default loadout of each ship using it (variants fitted out differently)" />
+      </Grid>
+      <!-- Liveries / paints the game defines for this model -->
+      <Grid ColumnDefinitions="56,*" ColumnSpacing="8" Margin="0,4,0,0" IsVisible="{Binding HasVariants}">
+        <TextBlock Text="Paint" VerticalAlignment="Center" FontSize="12" />
+        <ComboBox Grid.Column="1" Name="VariantPicker" ItemsSource="{Binding Variants}" SelectedItem="{Binding SelectedVariant}"
+                  HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" AutomationProperties.Name="Paint"
+                  ToolTip.Tip="Liveries and paints from the game database: a palette, and some with their own material" />
+      </Grid>
+
+    </StackPanel>
+
+    <!-- A file cut short (shown in part) -->
+    <Border DockPanel.Dock="Top" Classes="banner" IsVisible="{Binding Banner, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+      <TextBlock Text="{Binding Banner}" />
+    </Border>
+
+    <Panel Margin="0,4,0,0">
+      <!-- Text; for a .mtl, its materials above the XML (row heights set in code: the materials rows collapse for plain text) -->
+      <Grid Name="TextSplit" RowDefinitions="0,0,*" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.TextOrMaterial}}">
+        <ListBox Grid.Row="0" ItemsSource="{Binding Materials}" Background="Transparent" ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                 IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Material}}" Name="MaterialList">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="12,6" />
+            </Style>
+          </ListBox.Styles>
+          <ListBox.ItemTemplate>
+            <DataTemplate DataType="vm:MaterialCardViewModel">
+              <Grid ColumnDefinitions="96,*" ColumnSpacing="12">
+                <Image Source="{Binding Ball}" Width="96" Height="96" Stretch="Uniform" VerticalAlignment="Top" RenderOptions.BitmapInterpolationMode="HighQuality" />
+                <StackPanel Grid.Column="1" Spacing="3">
+                  <TextBlock Text="{Binding Title}" FontWeight="SemiBold" TextTrimming="CharacterEllipsis" />
+                  <TextBlock Text="{Binding Shader}" Classes="muted" FontSize="12" TextTrimming="CharacterEllipsis" />
+                  <StackPanel Orientation="Horizontal" Spacing="6">
+                    <Border Width="14" Height="14" CornerRadius="3" Background="{Binding Swatch}" BorderBrush="{DynamicResource PaneBorder}" BorderThickness="1" />
+                    <TextBlock Text="{Binding ColorText}" FontSize="12" FontFamily="{StaticResource MonoFont}" VerticalAlignment="Center" />
+                  </StackPanel>
+                  <ItemsControl ItemsSource="{Binding Layers}" IsVisible="{Binding HasLayers}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:MaterialCardViewModel+LayerRow">
+                        <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,1">
+                          <Border Width="10" Height="10" CornerRadius="2" Background="{Binding Swatch}" BorderBrush="{DynamicResource PaneBorder}" BorderThickness="1" VerticalAlignment="Center" />
+                          <TextBlock FontSize="12" TextTrimming="CharacterEllipsis">
+                            <Run Text="{Binding Name}" FontWeight="SemiBold" />
+                            <Run Text="{Binding File}" />
+                            <Run Text="{Binding Tint}" Foreground="{DynamicResource MutedText}" />
+                          </TextBlock>
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <ItemsControl ItemsSource="{Binding Textures}">
+                    <ItemsControl.ItemTemplate>
+                      <DataTemplate DataType="vm:MaterialCardViewModel+TextureRow">
+                        <StackPanel Margin="0,1" ToolTip.Tip="{Binding File}">
+                          <TextBlock FontSize="12" Classes="muted">
+                            <Run Text="{Binding Slot}" />
+                            <Run Text="{Binding Status}" Foreground="{DynamicResource ErrorText}" FontWeight="SemiBold" />
+                          </TextBlock>
+                          <TextBlock Text="{Binding File}" FontSize="12" FontFamily="{StaticResource MonoFont}" TextTrimming="LeadingCharacterEllipsis" />
+                        </StackPanel>
+                      </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                  </ItemsControl>
+                  <TextBlock Text="{Binding Flags}" IsVisible="{Binding HasFlags}" FontSize="11" Classes="muted" TextWrapping="Wrap" />
+                </StackPanel>
+              </Grid>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+
+        <!-- Flash / Scaleform: its images (embedded, or the textures it uses) above the structure report -->
+        <DockPanel Grid.Row="0" Margin="12,4,12,8" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Flash}}">
+          <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" ColumnSpacing="8" Margin="0,0,0,6">
+            <ComboBox ItemsSource="{Binding FlashImages}" SelectedItem="{Binding SelectedFlashImage}" IsVisible="{Binding HasFlashImages}"
+                      HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" Name="FlashImagePicker" AutomationProperties.Name="Image" />
+            <Button Grid.Column="1" Content="Export images…" Name="ExportFlashImagesButton" IsVisible="{Binding HasFlashImages}"
+                    ToolTip.Tip="Saves every image to a folder: embedded ones as PNG/JPEG, the textures it uses as PNG" />
+          </Grid>
+          <TextBlock DockPanel.Dock="Bottom" Text="{Binding FlashImageNote}" Classes="muted" FontSize="11" TextTrimming="CharacterEllipsis" Margin="0,4,0,0" />
+          <Border Name="FlashChecker" CornerRadius="3" ClipToBounds="True">
+            <Image Source="{Binding FlashBitmap}" Stretch="Uniform" StretchDirection="DownOnly" RenderOptions.BitmapInterpolationMode="HighQuality" />
+          </Border>
+        </DockPanel>
+
+        <GridSplitter Grid.Row="1" ResizeDirection="Rows" Background="{DynamicResource PaneBorder}"
+                      IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Material}}" />
+        <Button Grid.Row="2" Name="FindTextButton" HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="0,0,22,22" Padding="6,3" ZIndex="1"
+                ToolTip.Tip="Find in this text" AutomationProperties.Name="Find in text">
+          <PathIcon Data="{StaticResource Icon.Search}" Width="12" Height="12" />
+        </Button>
+        <ae:TextEditor Grid.Row="2" Name="TextPreview" IsReadOnly="True" ShowLineNumbers="True" WordWrap="{Binding WordWrap}"
+                       FontFamily="{StaticResource MonoFont}" FontSize="12"
+                       HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" />
+      </Grid>
+
+      <!-- Images: zoom and pan, channels, mip levels, save -->
+      <DockPanel IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Image}}">
+        <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource PaneBorder}" Padding="8,4">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="4">
+            <Button Classes="tool" Name="ZoomOutButton" ToolTip.Tip="Zoom out (-)" AutomationProperties.Name="Zoom out"><PathIcon Data="{StaticResource Icon.ZoomOut}" /></Button>
+            <TextBlock Text="{Binding #ImageView.ZoomText}" VerticalAlignment="Center" FontSize="12" MinWidth="64" TextAlignment="Center" />
+            <Button Classes="tool" Name="ZoomInButton" ToolTip.Tip="Zoom in (+)" AutomationProperties.Name="Zoom in"><PathIcon Data="{StaticResource Icon.ZoomIn}" /></Button>
+            <Button Classes="tool" Name="FitButton" ToolTip.Tip="Fit (F) · double-click the image for 100%" AutomationProperties.Name="Fit"><PathIcon Data="{StaticResource Icon.Fit}" /></Button>
+            <Button Content="100%" Name="ActualSizeButton" ToolTip.Tip="Actual pixels (1)" />
+            <ComboBox ItemsSource="{x:Static vm:PreviewViewModel.ChannelChoices}" SelectedItem="{Binding SelectedChannel}" IsVisible="{Binding HasChannels}"
+                      FontSize="12" MinWidth="76" ToolTip.Tip="Show all channels, colour without alpha, or one channel as grey" AutomationProperties.Name="Channels" />
+            <ComboBox ItemsSource="{Binding MipChoices}" SelectedItem="{Binding SelectedMip}" IsVisible="{Binding HasMips}"
+                      FontSize="12" ToolTip.Tip="Mip level: the texture at another size" AutomationProperties.Name="Mip level" />
+            <Button Name="SaveImageButton" ToolTip.Tip="Save as PNG (the channels shown)">
+              <StackPanel Orientation="Horizontal" Spacing="5">
+                <PathIcon Data="{StaticResource Icon.Save}" Width="12" Height="12" />
+                <TextBlock Text="Save as PNG…" VerticalAlignment="Center" />
+              </StackPanel>
+            </Button>
+          </WrapPanel>
+        </Border>
+        <views:ZoomImage Name="ImageView" Source="{Binding Image}" />
+      </DockPanel>
+
+      <!-- 3D models, with the animation composer under them (shown with Compose; resizable) -->
+      <Grid Name="ModelArea" RowDefinitions="*,Auto,Auto" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}">
+      <Panel>
+        <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" PreferGpu="{Binding UseGpu}" AutoOrbit="{Binding AutoOrbit}" Name="ModelPreview"
+                            AutomationProperties.Name="3D view" />
+
+        <!-- View controls on the model: the view mode top left, the rest top right (wrapping when narrow) -->
+        <Border Classes="overlay" HorizontalAlignment="Left" VerticalAlignment="Top" Margin="8">
+          <StackPanel Orientation="Horizontal" Spacing="3">
+            <RadioButton Classes="segment" GroupName="ViewMode" Content="Textured" IsChecked="{Binding IsTextured, Mode=OneWay}" Command="{Binding SetViewModeCommand}" CommandParameter="Textured" ToolTip.Tip="Textured (1)" />
+            <RadioButton Classes="segment" GroupName="ViewMode" Content="Solid" IsChecked="{Binding IsSolid, Mode=OneWay}" Command="{Binding SetViewModeCommand}" CommandParameter="Solid" ToolTip.Tip="Solid (2)" />
+            <RadioButton Classes="segment" GroupName="ViewMode" Content="Wireframe" IsChecked="{Binding IsWireframe, Mode=OneWay}" Command="{Binding SetViewModeCommand}" CommandParameter="Wireframe" ToolTip.Tip="Wireframe (3)" />
+          </StackPanel>
+        </Border>
+        <Border Classes="overlay" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8,46,8,8" MaxWidth="320">
+          <WrapPanel Orientation="Horizontal" ItemSpacing="3" LineSpacing="3" HorizontalAlignment="Right">
+            <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" IsVisible="{Binding !IsAnimationFile}" />
+            <ToggleButton IsChecked="{Binding IncludeInteriors}" ToolTip.Tip="Put the interior, hangars and bays in place (ships' object containers); large ships take a while" Content="Interior" IsVisible="{Binding !IsAnimationFile}" />
+            <ToggleButton IsChecked="{Binding AutoOrbit, Mode=OneWay}" Command="{Binding ToggleAutoOrbitCommand}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning">
+              <StackPanel Orientation="Horizontal" Spacing="4">
+                <PathIcon Data="{StaticResource Icon.Loop}" Width="10" Height="10" />
+                <TextBlock Text="Orbit" />
+              </StackPanel>
+            </ToggleButton>
+            <Button Name="ResetCameraButton" ToolTip.Tip="Reset the view (F, or double-click)" AutomationProperties.Name="Reset view">
+              <PathIcon Data="{StaticResource Icon.Reset}" Width="12" Height="12" />
+            </Button>
+            <Button Name="ExportModelButton" ToolTip.Tip="Export this model" Content="Export…" IsVisible="{Binding !IsAnimationFile}" />
+          </WrapPanel>
+        </Border>
+
+        <!-- Loading another paint or the loadout -->
+        <Border Classes="overlay" HorizontalAlignment="Center" VerticalAlignment="Center" Padding="14,8" IsVisible="{Binding IsReloading}">
+          <StackPanel Orientation="Horizontal" Spacing="10">
+            <ProgressBar IsIndeterminate="True" Width="80" MinWidth="80" VerticalAlignment="Center" />
+            <TextBlock Text="{Binding ReloadingText}" VerticalAlignment="Center" />
+          </StackPanel>
+        </Border>
+
+        <!-- Animation: transport, timeline with its sound cues, and how it plays -->
+        <Border Classes="overlay" VerticalAlignment="Bottom" Margin="8,8,8,34" Padding="8,4" IsVisible="{Binding HasAnimation}">
+          <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="3">
+            <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+              <Button Command="{Binding RewindAnimationCommand}" ToolTip.Tip="To the start" AutomationProperties.Name="Rewind">
+                <PathIcon Data="{StaticResource Icon.Previous}" Width="10" Height="10" />
+              </Button>
+              <Button Command="{Binding PlayPauseAnimationCommand}" ToolTip.Tip="Play or pause (Space)" AutomationProperties.Name="Play or pause the animation">
+                <Panel>
+                  <PathIcon Data="{StaticResource Icon.Play}" Width="11" Height="11" IsVisible="{Binding !IsAnimating}" />
+                  <PathIcon Data="{StaticResource Icon.Pause}" Width="11" Height="11" IsVisible="{Binding IsAnimating}" />
+                </Panel>
+              </Button>
+              <ToggleButton IsChecked="{Binding PlayReversed}" ToolTip.Tip="Play backwards (with the reverse sounds; a fragment with an opposite plays that instead when Opposites is on)" AutomationProperties.Name="Backwards">
+                <PathIcon Data="{StaticResource Icon.Back}" Width="11" Height="11" />
+              </ToggleButton>
+            </StackPanel>
+            <Panel Grid.Column="1" VerticalAlignment="Center">
+              <Slider Minimum="{Binding AnimationStart}" Maximum="{Binding AnimationEnd}" Value="{Binding AnimationFrame}" Margin="0,-6" AutomationProperties.Name="Time" />
+              <views:CueStrip Markers="{Binding CueMarkers}" Height="6" VerticalAlignment="Top" Margin="0,-4,0,0" />
+            </Panel>
+            <ComboBox Grid.Column="2" ItemsSource="{x:Static vm:PreviewViewModel.Speeds}" SelectedItem="{Binding AnimationSpeed}" FontSize="11" MinWidth="64"
+                      ToolTip.Tip="Playback speed (sound plays at 1× only)" AutomationProperties.Name="Speed">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="x:Double">
+                  <TextBlock Text="{Binding StringFormat='{}{0}×'}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding AnimationTime}" FontSize="11" VerticalAlignment="Center" />
+            <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{x:Static vm:PreviewViewModel.PlayModes}" SelectedItem="{Binding AnimationMode}" FontSize="11" MinWidth="80"
+                      ToolTip.Tip="At the end: loop round, stop (holding the last frame), or bounce back" AutomationProperties.Name="Play mode" />
+
+          </Grid>
+        </Border>
+
+        <!-- Which renderer is in use; a warning when the GPU could not be used -->
+        <Border Classes="overlay" Classes.warning="{Binding #ModelPreview.IsFallback}" HorizontalAlignment="Left" VerticalAlignment="Bottom" Margin="8" Padding="6,2"
+                IsHitTestVisible="False">
+          <TextBlock Text="{Binding #ModelPreview.Renderer}" FontSize="11" />
+        </Border>
+        <TextBlock Text="Drag: orbit · Right-drag: pan · Scroll: zoom · Double-click: reset" FontSize="11" Classes="muted" Opacity="0.8"
+                   HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10,6" IsHitTestVisible="False" />
+      </Panel>
+      <GridSplitter Grid.Row="1" Name="ComposerSplitter" ResizeDirection="Rows" Height="5" Background="{DynamicResource PaneBorder}" IsVisible="{Binding ShowComposer}"
+                    AutomationProperties.Name="Resize the composer" />
+      <!-- The animation heading: collapsed, what plays (a clip or the composition) in a menu; expanded, the composer below it -->
+      <DockPanel Grid.Row="2" Name="AnimationDock">
+      <Border DockPanel.Dock="Top" Classes="accordion" IsVisible="{Binding HasClips}">
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="4">
+          <ToggleButton Classes="accordion" IsChecked="{Binding ShowComposer}" IsVisible="{Binding !ShowComposer}" Name="ComposeToggle"
+                        ToolTip.Tip="Compose: arrange clips on a timeline (C)" AutomationProperties.Name="Compose timeline">
+            <PathIcon Data="{StaticResource Icon.Chevron}" Width="10" Height="10" />
+          </ToggleButton>
+          <ComboBox Grid.Column="1" ItemsSource="{Binding ClipMenu}" SelectedItem="{Binding MenuSelection}" IsVisible="{Binding !ShowComposer}" HorizontalAlignment="Stretch"
+                    FontSize="11" MaxDropDownHeight="420" ToolTip.Tip="What to play: your composition (once you have made one), the game's actions (fragments), then each animation"
+                    AutomationProperties.Name="Animation" />
+          <ToggleButton Grid.ColumnSpan="2" Classes="accordion" IsChecked="{Binding ShowComposer}" IsVisible="{Binding ShowComposer}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
+                        ToolTip.Tip="Collapse the composer; the composition keeps playing (C)" AutomationProperties.Name="Collapse the composer">
+            <StackPanel Orientation="Horizontal" Spacing="8">
+              <PathIcon Data="{StaticResource Icon.Chevron}" Width="10" Height="10" RenderTransform="rotate(90deg)" />
+              <TextBlock Text="{Binding CompositionSummary}" FontSize="11" FontWeight="SemiBold" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+            </StackPanel>
+          </ToggleButton>
+          <!-- Sound on (a speaker) or off (crossed out): the state shows in the icon -->
+          <ToggleButton Grid.Column="2" IsChecked="{Binding AnimationSound}" ToolTip.Tip="{Binding SoundTip}" AutomationProperties.Name="Sound" Classes="accordion">
+            <StackPanel Orientation="Horizontal" Spacing="4">
+              <Panel Width="14" Height="14">
+                <PathIcon Data="{StaticResource Icon.Audio}" Width="14" Height="14" IsVisible="{Binding AnimationSound}" Foreground="{DynamicResource AccentButtonBackground}" />
+                <PathIcon Data="{StaticResource Icon.Muted}" Width="14" Height="14" IsVisible="{Binding !AnimationSound}" Classes="muted" Opacity="0.7" />
+              </Panel>
+              <TextBlock Text="{Binding SoundStatus}" FontSize="11" IsVisible="{Binding IsFindingSounds}" />
+            </StackPanel>
+          </ToggleButton>
+          <Button Grid.Column="3" Classes="accordion" Content="⋯" Name="MoreAnimationButton" ToolTip.Tip="More: opposites, save the sound, keep a character in place" AutomationProperties.Name="More animation options">
+            <Button.Flyout>
+              <MenuFlyout Placement="TopEdgeAlignedRight">
+                <MenuItem Header="{Binding OppositesHeader}" ToggleType="CheckBox" IsChecked="{Binding UseOpposites}" IsEnabled="{Binding !IsComposing}" IsVisible="{Binding !IsAnimationFile}"
+                          ToolTip.Tip="Backwards and bouncing play a fragment's opposite (Close after Open), as the game does, instead of running it backwards" />
+                <MenuItem Header="Save Sound…" Name="SaveSoundtrackItem" ToolTip.Tip="Saves what plays (its sounds mixed, as heard) as a WAV file" />
+                <MenuItem Header="Keep in Place" ToggleType="CheckBox" IsChecked="{Binding LockRoot}" IsVisible="{Binding IsCharacterClip}"
+                          ToolTip.Tip="Keep the character in place: the clip's movement across the floor is taken out" />
+              </MenuFlyout>
+            </Button.Flyout>
+          </Button>
+        </Grid>
+      </Border>
+      <Border Name="ComposerPanel" IsVisible="{Binding ShowComposer}">
+        <Grid Name="ComposerColumns" ColumnDefinitions="160,4,*">
+          <!-- Clips: choose one or more, then add them after the composition (Enter), layer them at the playhead (Shift+Enter), or drag one onto a lane -->
+          <DockPanel>
+            <Grid DockPanel.Dock="Bottom" ColumnDefinitions="*,*,*" ColumnSpacing="3" Margin="4">
+              <Button Name="ComposerAdd" Content="Add" FontSize="11" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Add the chosen clips one after another, after the composition (Enter or double-click)" AutomationProperties.Name="Add after" />
+              <Button Grid.Column="1" Name="ComposerLayer" Content="Layer" FontSize="11" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Add the chosen clips at the playhead, each on a free lane, so they play together (Shift+Enter)" AutomationProperties.Name="Layer at playhead" />
+              <Button Grid.Column="2" Content="Clear" FontSize="11" Command="{Binding ClearCompositionCommand}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Center"
+                      ToolTip.Tip="Empty the timeline (Ctrl/Cmd+Z undoes)" AutomationProperties.Name="Clear composition" />
+            </Grid>
+            <ListBox Name="ComposerPalette" ItemsSource="{Binding PaletteItems}" SelectionMode="Multiple" FontSize="11" Background="Transparent"
+                     AutomationProperties.Name="Clips">
+              <ListBox.Styles>
+                <Style Selector="ListBoxItem">
+                  <Setter Property="Padding" Value="6,2" />
+                  <Setter Property="MinHeight" Value="20" />
+                </Style>
+              </ListBox.Styles>
+              <ListBox.ItemTemplate>
+                <DataTemplate DataType="vm:PreviewViewModel+PaletteItem">
+                  <DockPanel ToolTip.Tip="{Binding Choice.Label}">
+                    <TextBlock DockPanel.Dock="Right" Text="{Binding Uses}" Classes="muted" Margin="4,0,0,0" />
+                    <TextBlock Text="{Binding Choice.Label}" TextTrimming="CharacterEllipsis" />
+                  </DockPanel>
+                </DataTemplate>
+              </ListBox.ItemTemplate>
+            </ListBox>
+          </DockPanel>
+          <GridSplitter Grid.Column="1" Name="ComposerListSplitter" ResizeDirection="Columns" Background="{DynamicResource PaneBorder}" />
+          <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Name="ComposerScroll">
+            <views:AnimationComposer Name="Composer" HorizontalAlignment="Left" VerticalAlignment="Top" />
+          </ScrollViewer>
+        </Grid>
+      </Border>
+      </DockPanel>
+      </Grid>
+
+      <!-- Audio: waveform with a playhead (click to seek), play/pause, loop, save -->
+      <StackPanel Margin="12,4,12,12" Spacing="8" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Audio}}">
+        <TextBlock Text="{Binding AudioDescription}" FontSize="12" TextWrapping="Wrap" />
+        <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="6" IsVisible="{Binding HasBankMedia}">
+          <Button Classes="tool" Command="{Binding PreviousMediaCommand}" ToolTip.Tip="Previous sound" AutomationProperties.Name="Previous sound"><PathIcon Data="{StaticResource Icon.Previous}" Width="12" Height="12" /></Button>
+          <ComboBox Grid.Column="1" ItemsSource="{Binding BankMedia}" SelectedItem="{Binding SelectedMedia}"
+                    HorizontalAlignment="Stretch" FontSize="12" MaxDropDownHeight="420" ToolTip.Tip="The sounds embedded in this soundbank" AutomationProperties.Name="Sound" />
+          <Button Grid.Column="2" Classes="tool" Command="{Binding NextMediaCommand}" ToolTip.Tip="Next sound" AutomationProperties.Name="Next sound"><PathIcon Data="{StaticResource Icon.Next}" Width="12" Height="12" /></Button>
+          <Button Grid.Column="3" Content="Export all…" Name="ExportSoundsButton" ToolTip.Tip="Saves every sound in the bank to a folder (Ogg Vorbis, or WAV for PCM)" />
+        </Grid>
+        <Border BorderBrush="{DynamicResource PaneBorder}" BorderThickness="1" CornerRadius="4" Height="160" ClipToBounds="True">
+          <views:WaveformView Clip="{Binding AudioClip}" Position="{Binding PlayPosition}" Name="Waveform" ToolTip.Tip="Click to play from there (or, when stopped, to start there); arrow keys move" />
+        </Border>
+        <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6">
+          <Button Command="{Binding PlayPauseCommand}" IsEnabled="{Binding CanPlay}" Name="PlayButton" MinWidth="96" ToolTip.Tip="Play or pause (Space)">
+            <StackPanel Orientation="Horizontal" Spacing="6">
+              <Panel>
+                <PathIcon Data="{StaticResource Icon.Play}" Width="11" Height="11" IsVisible="{Binding !IsPlaying}" />
+                <PathIcon Data="{StaticResource Icon.Pause}" Width="11" Height="11" IsVisible="{Binding IsPlaying}" />
+              </Panel>
+              <TextBlock Text="{Binding PlayPauseText}" VerticalAlignment="Center" />
+            </StackPanel>
+          </Button>
+          <Button Command="{Binding StopAudioCommand}" IsEnabled="{Binding CanPlay}" ToolTip.Tip="Stop and go back to the start" AutomationProperties.Name="Stop">
+            <PathIcon Data="{StaticResource Icon.Stop}" Width="11" Height="11" />
+          </Button>
+          <ToggleButton IsChecked="{Binding LoopAudio}" ToolTip.Tip="Play again from the start when it ends" AutomationProperties.Name="Loop">
+            <PathIcon Data="{StaticResource Icon.Loop}" Width="12" Height="12" />
+          </ToggleButton>
+          <TextBlock Text="{Binding AudioTime}" VerticalAlignment="Center" FontFamily="{StaticResource MonoFont}" FontSize="12" Margin="6,0" />
+          <CheckBox IsChecked="{Binding AutoPlayAudio}" Content="Play automatically" FontSize="12" />
+          <Button Content="Save as WAV…" Name="SaveWavButton" IsEnabled="{Binding CanPlay}" />
+          <Button Content="Save as Ogg…" Name="SaveOggButton" IsEnabled="{Binding CanSaveOgg}" ToolTip.ShowOnDisabled="True"
+                  ToolTip.Tip="Ogg Vorbis, rebuilt from the Wwise file without re-encoding (only for Wwise Vorbis and Ogg sounds; PCM saves as WAV)" />
+        </WrapPanel>
+      </StackPanel>
+
+      <!-- Hex: selectable text, with go to offset -->
+      <DockPanel IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Hex}}">
+        <Border DockPanel.Dock="Top" Padding="10,4" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}">
+          <StackPanel Orientation="Horizontal" Spacing="8">
+            <TextBlock Text="Go to offset" VerticalAlignment="Center" FontSize="12" />
+            <TextBox Name="HexOffsetBox" Width="120" FontFamily="{StaticResource MonoFont}" FontSize="12" PlaceholderText="0x1A0" AutomationProperties.Name="Go to offset" />
+            <Button Content="Back to preview" Command="{Binding ShowPreviewAgainCommand}" IsVisible="{Binding IsForcedHex}" />
+            <Button Content="Copy selected lines" Name="CopyHexButton" ToolTip.Tip="Copies the selected lines (or all, up to 64 KB of data, if none are selected)" />
+          </StackPanel>
+        </Border>
+        <ListBox Name="HexList" ItemsSource="{Binding Hex}" FontFamily="{StaticResource MonoFont}" FontSize="11" Background="Transparent"
+                 SelectionMode="Multiple" ScrollViewer.HorizontalScrollBarVisibility="Auto" AutomationProperties.Name="Hex dump">
+          <ListBox.Styles>
+            <Style Selector="ListBoxItem">
+              <Setter Property="Padding" Value="8,0" />
+              <Setter Property="MinHeight" Value="17" />
+            </Style>
+          </ListBox.Styles>
+        </ListBox>
+      </DockPanel>
+
+      <!-- Loading, nothing selected, could not preview -->
+      <StackPanel HorizontalAlignment="Center" VerticalAlignment="Center" Spacing="10" IsVisible="{Binding IsLoading}">
+        <ProgressBar IsIndeterminate="True" Width="120" MinWidth="120" />
+        <TextBlock Text="Loading…" Classes="muted" HorizontalAlignment="Center" />
+      </StackPanel>
+      <TextBlock Text="Select a file to preview it" Classes="muted" HorizontalAlignment="Center" VerticalAlignment="Center" IsVisible="{Binding IsEmpty}" />
+      <StackPanel Margin="20" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Center" MaxWidth="460" IsVisible="{Binding IsError}">
+        <PathIcon Data="{StaticResource Icon.Warning}" Width="28" Height="28" Foreground="{DynamicResource ErrorText}" HorizontalAlignment="Center" />
+        <TextBlock Text="This file could not be previewed" FontWeight="SemiBold" HorizontalAlignment="Center" />
+        <SelectableTextBlock Text="{Binding Message}" TextWrapping="Wrap" TextAlignment="Center" Foreground="{DynamicResource MutedText}" />
+        <Button Content="View as hex" Command="{Binding ShowAsHexCommand}" HorizontalAlignment="Center" />
+      </StackPanel>
+    </Panel>
+  </DockPanel>
+</UserControl>

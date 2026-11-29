@@ -1,8 +1,7 @@
-﻿using ICSharpCode.SharpZipLib.Core;
-using ICSharpCode.SharpZipLib.Zip;
-using System;
+﻿using System;
 using System.IO;
 using System.Net.Http;
+using unp4k.archive;
 
 namespace unp4k
 {
@@ -10,53 +9,49 @@ namespace unp4k
 	{
 		static void Main(string[] args)
 		{
-			var key = new Byte[] { 0x5E, 0x7A, 0x20, 0x02, 0x30, 0x2E, 0xEB, 0x1A, 0x3B, 0xB6, 0x17, 0xC3, 0x0F, 0xDE, 0x1E, 0x47 };
-
 			if (args.Length == 0) args = new[] { @"Data.p4k" };
 
 			if (args.Length == 1) args = new[] { args[0], "*.*" };
 
-			using (var pakFile = File.OpenRead(args[0]))
+			// Memory-mapped; entries are read straight from the map
+			using (var pak = P4kArchive.Open(args[0]))
 			{
-				var pak = new ZipFile(pakFile) { Key = key };
-				byte[] buf = new byte[4096];
-
-				foreach (ZipEntry entry in pak)
+				for (var index = 0; index < pak.Count; index++)
 				{
+					var entry = pak.GetEntry(index);
+					var name = pak.GetName(index);
+
 					try
 					{
-						var crypto = entry.IsAesCrypted ? "Crypt" : "Plain";
+						var crypto = entry.IsEncrypted ? "Crypt" : "Plain";
 
 						if (args[1].StartsWith("*.")) args[1] = args[1].Substring(1);                                                                                           // Enable *.ext format for extensions
 
 						if (args[1] == ".*" ||                                                                                                                                  // Searching for everything
 							args[1] == "*" ||                                                                                                                                   // Searching for everything
-							entry.Name.ToLowerInvariant().Contains(args[1].ToLowerInvariant()) ||                                                                               // Searching for keywords / extensions
-							(args[1].EndsWith("xml", StringComparison.InvariantCultureIgnoreCase) && entry.Name.EndsWith(".dcb", StringComparison.InvariantCultureIgnoreCase))) // Searching for XMLs - include game.dcb
+							name.ToLowerInvariant().Contains(args[1].ToLowerInvariant()) ||                                                                               // Searching for keywords / extensions
+							(args[1].EndsWith("xml", StringComparison.InvariantCultureIgnoreCase) && name.EndsWith(".dcb", StringComparison.InvariantCultureIgnoreCase))) // Searching for XMLs - include game.dcb
 						{
-							var target = new FileInfo(entry.Name);
+							// Archive paths use '\\'; use the platform's separator so folders are created on every OS
+							var target = new FileInfo(name.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar));
 
 							if (!target.Directory.Exists) target.Directory.Create();
 
 							if (!target.Exists)
 							{
-								Console.WriteLine($"{entry.CompressionMethod} | {crypto} | {entry.Name}");
+								Console.WriteLine($"{entry.MethodName} | {crypto} | {name}");
 
-								using (Stream s = pak.GetInputStream(entry))
+								using (Stream s = pak.Open(entry))
+								using (FileStream fs = File.Create(target.FullName))
 								{
-									using (FileStream fs = File.Create(entry.Name))
-									{
-										StreamUtils.Copy(s, fs, buf);
-									}
+									s.CopyTo(fs, 1 << 20);
 								}
-
-								// target.Delete();
 							}
 						}
 					}
 					catch (Exception ex)
 					{
-						Console.WriteLine($"Exception while extracting {entry.Name}: {ex.Message}");
+						Console.WriteLine($"Exception while extracting {name}: {ex.Message}");
 
 						try
 						{
@@ -69,9 +64,9 @@ namespace unp4k
 
 								using (var content = new MultipartFormDataContent("UPLOAD----"))
 								{
-									content.Add(new StringContent($"{ex.Message}\r\n\r\n{ex.StackTrace}"), "exception", entry.Name);
+									content.Add(new StringContent($"{ex.Message}\r\n\r\n{ex.StackTrace}"), "exception", name);
 
-									using (var errorReport = client.PostAsync($"{server}/p4k/exception/{entry.Name}", content).Result)
+									using (var errorReport = client.PostAsync($"{server}/p4k/exception/{name}", content).Result)
 									{
 										if (errorReport.StatusCode == System.Net.HttpStatusCode.OK)
 										{

@@ -74,8 +74,7 @@ namespace unforge.cli
 				{
 					if (Path.GetExtension(path) == ".dcb")
 					{
-						using var fileStream = File.OpenRead(path);
-						var df = new DataForge(fileStream);
+						using var df = DataForge.Open(path);
 						df.Save(Path.ChangeExtension(path, "xml"));
 					}
 					else

@@ -1,0 +1,82 @@
+<Application xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="using:unp4k.gui.ViewModels"
+             xmlns:views="using:unp4k.gui.Views"
+             xmlns:dock="using:Dock.Avalonia.Themes.Fluent"
+             x:Class="unp4k.gui.App"
+             Name="unp4k"
+             RequestedThemeVariant="Default">
+
+  <Application.Styles>
+    <FluentTheme DensityStyle="Compact" />
+    <StyleInclude Source="avares://AvaloniaEdit/Themes/Fluent/AvaloniaEdit.xaml" />
+    <dock:DockFluentTheme />
+    <StyleInclude Source="avares://unp4k.gui/Styles.axaml" />
+  </Application.Styles>
+
+  <!-- The dock panes' content (here, not in the window, so floating windows find them too) -->
+  <Application.DataTemplates>
+    <DataTemplate DataType="vm:ExplorerTool">
+      <views:ExplorerView DataContext="{Binding Main}" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:FilesDocument">
+      <views:FilesView DataContext="{Binding Main}" />
+    </DataTemplate>
+    <DataTemplate DataType="vm:PreviewTool">
+      <views:PreviewView DataContext="{Binding Main.Preview}" />
+    </DataTemplate>
+  </Application.DataTemplates>
+
+  <Application.Resources>
+    <ResourceDictionary>
+      <ResourceDictionary.MergedDictionaries>
+        <ResourceInclude Source="avares://unp4k.gui/Icons.axaml" />
+      </ResourceDictionary.MergedDictionaries>
+
+      <FontFamily x:Key="MonoFont">Cascadia Mono, Consolas, Menlo, SF Mono, DejaVu Sans Mono, monospace</FontFamily>
+
+      <ResourceDictionary.ThemeDictionaries>
+        <ResourceDictionary x:Key="Light">
+          <SolidColorBrush x:Key="PaneBackground" Color="#F7F7F8" />
+          <SolidColorBrush x:Key="ContentBackground" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="PaneBorder" Color="#E1E1E4" />
+          <SolidColorBrush x:Key="MutedText" Color="#6B6B73" />
+          <SolidColorBrush x:Key="FolderIcon" Color="#D9A520" />
+          <SolidColorBrush x:Key="FileIcon" Color="#7A7A85" />
+          <SolidColorBrush x:Key="ContainerIcon" Color="#2F7FD8" />
+          <SolidColorBrush x:Key="CheckerA" Color="#FFFFFF" />
+          <SolidColorBrush x:Key="CheckerB" Color="#E6E6E6" />
+          <SolidColorBrush x:Key="ErrorText" Color="#C0392B" />
+          <SolidColorBrush x:Key="DatabaseIcon" Color="#3B6FD9" />
+          <SolidColorBrush x:Key="ErrorBackground" Color="#FBEAEA" />
+          <SolidColorBrush x:Key="InfoBackground" Color="#E8F1FC" />
+          <SolidColorBrush x:Key="WarningBackground" Color="#FFF4D6" />
+          <SolidColorBrush x:Key="Playhead" Color="#E8590C" />
+          <SolidColorBrush x:Key="DropHighlight" Color="#332F7FD8" />
+          <SolidColorBrush x:Key="OverlayBackground" Color="#D9FFFFFF" />
+          <SolidColorBrush x:Key="OverlayText" Color="#1F1F23" />
+        </ResourceDictionary>
+        <ResourceDictionary x:Key="Dark">
+          <SolidColorBrush x:Key="PaneBackground" Color="#1F1F23" />
+          <SolidColorBrush x:Key="ContentBackground" Color="#17171A" />
+          <SolidColorBrush x:Key="PaneBorder" Color="#33333A" />
+          <SolidColorBrush x:Key="MutedText" Color="#9A9AA5" />
+          <SolidColorBrush x:Key="FolderIcon" Color="#E8B93A" />
+          <SolidColorBrush x:Key="FileIcon" Color="#A0A0AB" />
+          <SolidColorBrush x:Key="ContainerIcon" Color="#5AA2F0" />
+          <SolidColorBrush x:Key="CheckerA" Color="#2A2A2E" />
+          <SolidColorBrush x:Key="CheckerB" Color="#222226" />
+          <SolidColorBrush x:Key="ErrorText" Color="#F28B82" />
+          <SolidColorBrush x:Key="DatabaseIcon" Color="#6FA0FF" />
+          <SolidColorBrush x:Key="ErrorBackground" Color="#3A2224" />
+          <SolidColorBrush x:Key="InfoBackground" Color="#1E2B3C" />
+          <SolidColorBrush x:Key="WarningBackground" Color="#3A3320" />
+          <SolidColorBrush x:Key="Playhead" Color="#FF8A3D" />
+          <SolidColorBrush x:Key="DropHighlight" Color="#445AA2F0" />
+          <SolidColorBrush x:Key="OverlayBackground" Color="#CC1F1F23" />
+          <SolidColorBrush x:Key="OverlayText" Color="#F0F0F3" />
+        </ResourceDictionary>
+      </ResourceDictionary.ThemeDictionaries>
+    </ResourceDictionary>
+  </Application.Resources>
+</Application>

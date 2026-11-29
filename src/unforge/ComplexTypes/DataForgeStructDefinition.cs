@@ -11,7 +11,8 @@ namespace unforge
 		public static Int32 RecordSizeInBytes = 16;
 
 		public UInt32 NameOffset { get; }
-		public String Name { get => this.StreamReader.ReadBlobAtOffset(this.NameOffset); }
+		private String _name;
+		public String Name => this._name ??= this.StreamReader.ReadBlobAtOffset(this.NameOffset);
 
         public UInt32 ParentTypeIndex { get; }
 
@@ -56,47 +57,72 @@ namespace unforge
 			}
 		}
 
-		public IEnumerable<DataForgePropertyDefinition> PropertyDefinitions
+		private DataForgePropertyDefinition[] _propertyDefinitions;
+
+		/// <summary>
+		/// Properties of this struct and its parents, parents first (built once per definition)
+		/// </summary>
+		public IReadOnlyList<DataForgePropertyDefinition> PropertyDefinitions => this._propertyDefinitions ??= this.ReadPropertyDefinitions().ToArray();
+
+		private IEnumerable<DataForgePropertyDefinition> ReadPropertyDefinitions()
 		{
-			get
+			foreach (var dataStruct in this.Hierarchy)
 			{
-				foreach (var dataStruct in this.Hierarchy)
+				for (var propertyIndex = dataStruct.FirstPropertyIndex; propertyIndex < dataStruct.FirstPropertyIndex + dataStruct.PropertyCount; propertyIndex++)
 				{
-					for (var propertyIndex = dataStruct.FirstPropertyIndex; propertyIndex < dataStruct.FirstPropertyIndex + dataStruct.PropertyCount; propertyIndex++)
-					{
-						yield return this.StreamReader.ReadPropertyDefinitionAtIndex(propertyIndex);
-					}
+					yield return this.StreamReader.ReadPropertyDefinitionAtIndex(propertyIndex);
 				}
 			}
 		}
 
-		public IEnumerable<XmlNode> ReadAsXml(XmlNode parentNode)
+		/// <summary>
+		/// Reads this struct's properties at the current position into <paramref name="element"/>.
+		/// Reading stops after <see cref="DataForge.MaxNodes"/> properties; with
+		/// <paramref name="limitAdded"/>, also after that many attributes or children are added.
+		/// </summary>
+		internal void ReadInto(DataForgeElement element, Boolean limitAdded)
 		{
-			var i = 0;
+			var read = 0;
+			var added = 0;
 
 			foreach (var propertyDefinition in this.PropertyDefinitions)
 			{
-				if (propertyDefinition.ConversionType == EConversionType.varAttribute) yield return this.ReadValueAsXml(parentNode, propertyDefinition);
+				if (propertyDefinition.ConversionType == EConversionType.varAttribute)
+				{
+					if (this.ReadValue(element, propertyDefinition) && limitAdded && ++added >= DataForge.MaxNodes) return;
+				}
 				else
 				{
-					var xmlNode = parentNode.OwnerDocument.CreateElement(propertyDefinition.Name);
-					
-					foreach (var childNode in this.ReadArrayAsXml(xmlNode, propertyDefinition).Where(x => x != null))
+					var array = new DataForgeElement(propertyDefinition.Name);
+
+					foreach (var child in this.ReadArray(propertyDefinition))
 					{
-						xmlNode.AppendChild(childNode);
+						if (child != null) array.AppendChild(child);
 					}
 
-					if (xmlNode.ChildNodes.Count == 0 && xmlNode.Attributes.Count == 0) continue;
+					// An empty array is skipped without counting towards the property limit
+					if (array.IsEmpty) continue;
 
-					yield return xmlNode;
+					element.AppendChild(array);
+					if (limitAdded && ++added >= DataForge.MaxNodes) return;
 				}
 
-				if (++i >= DataForge.MaxNodes) yield break;
+				if (++read >= DataForge.MaxNodes) return;
 			}
 		}
 
-		public XmlNode ReadValueAsXml(XmlNode parentNode, DataForgePropertyDefinition propertyDefinition, String nameOverride = null)
+		/// <summary>
+		/// Reads one property value into <paramref name="parent"/> as an attribute or child element.
+		/// Returns whether anything was added.
+		/// </summary>
+		internal Boolean ReadValue(DataForgeElement parent, DataForgePropertyDefinition propertyDefinition)
 		{
+			var name = propertyDefinition.Name;
+
+			// Work out the attribute or element first, so a failure part-way adds nothing but the error
+			String attribute = null;
+			DataForgeElement child = null;
+
 			try
 			{
 				switch (propertyDefinition.DataType)
@@ -104,162 +130,169 @@ namespace unforge
 					case EDataType.varClass:
 						{
 							var dataStruct = this.StreamReader.ReadStructDefinitionAtIndex(propertyDefinition.Index);
+							var element = new DataForgeElement(name);
 
-							var xmlNode = parentNode.OwnerDocument.CreateElement(nameOverride ?? propertyDefinition.Name);
+							dataStruct.ReadInto(element, limitAdded: false);
 
-							foreach (var childNode in dataStruct.ReadAsXml(xmlNode).Where(x => x != null))
-							{
-								if (childNode is XmlAttribute attribute) xmlNode.Attributes.Append(attribute);
-								else if (childNode is XmlElement element) xmlNode.AppendChild(element);
-							}
-
-							if (xmlNode == null) return null;
-
-							if (xmlNode.ChildNodes.Count == 0 && xmlNode.Attributes.Count == 0) return null;
-
-							return xmlNode;
+							if (!element.IsEmpty) child = element;
+							break;
 						}
 					case EDataType.varReference:
 						{
 							var dataForgeReference = DataForgeReference.ReadFromStream(this.StreamReader);
 
-							if (dataForgeReference.IsNull) return null;
+							if (dataForgeReference.IsNull) break;
 
-							if (!this.StreamReader.FollowReferences) return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, dataForgeReference.Value);
-							
-							var xmlNode = this.StreamReader.ReadRecordByReferenceAsXml(parentNode, dataForgeReference.Value);
+							if (!this.StreamReader.FollowReferences)
+							{
+								attribute = DataForgeElement.Format(dataForgeReference.Value);
+								break;
+							}
 
-							if (xmlNode == null) return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, dataForgeReference.Value);
+							var record = this.StreamReader.ReadRecordByReference(dataForgeReference.Value);
 
-							if (xmlNode.ChildNodes.Count == 0 && xmlNode.Attributes.Count == 0) return null;
-
-							return xmlNode;
+							if (record == null) attribute = DataForgeElement.Format(dataForgeReference.Value);
+							else if (!record.IsEmpty) child = record;
+							break;
 						}
 					case EDataType.varStrongPointer:
 						{
 							var pointer = DataForgePointer.ReadFromStream(this.StreamReader);
 
-							if (pointer.IsNull) return null;
+							if (pointer.IsNull) break;
 
 							var dataStruct = this.StreamReader.ReadStructDefinitionAtIndex(pointer.StructIndex);
 
-							if (dataStruct == null) return null;
-							
-							if (!this.StreamReader.FollowStrongPointers) return parentNode.CreateElementWithValue(nameOverride ?? propertyDefinition.Name, String.Format("{1}[{2:X4}]", propertyDefinition.DataType, dataStruct.Name, pointer.VariantIndex, pointer.Padding));
+							if (dataStruct == null) break;
 
-							var xmlNode = this.StreamReader.ReadStructAtIndexAsXml(parentNode.OwnerDocument.CreateElement(dataStruct.Name), pointer.StructIndex, pointer.VariantIndex);
+							if (!this.StreamReader.FollowStrongPointers)
+							{
+								child = DataForgeElement.WithValue(name, String.Format("{0}[{1:X4}]", dataStruct.Name, pointer.VariantIndex));
+								break;
+							}
 
-							if (xmlNode == null) return null;
+							var target = this.StreamReader.ReadStructAtIndex(new DataForgeElement(dataStruct.Name), pointer.StructIndex, pointer.VariantIndex);
 
-							if (xmlNode.ChildNodes.Count == 0 && xmlNode.Attributes.Count == 0) return null;
-
-							return parentNode.CreateElementWithValue(nameOverride ?? propertyDefinition.Name, xmlNode);
+							if (target != null && !target.IsEmpty) child = DataForgeElement.Wrapping(name, target);
+							break;
 						}
 					case EDataType.varWeakPointer:
 						{
 							var pointer = DataForgePointer.ReadFromStream(this.StreamReader);
 
-							if (pointer.IsNull) return null;
+							if (pointer.IsNull) break;
 
 							var dataStruct = this.StreamReader.ReadStructDefinitionAtIndex(pointer.StructIndex);
 
-							return parentNode.CreateElementWithValue(nameOverride ?? propertyDefinition.Name, String.Format("{1}[{2:X4}]", propertyDefinition.DataType, dataStruct.Name, pointer.VariantIndex, pointer.Padding));
-
-							var result = this.StreamReader.ReadStructAtIndexAsXml(parentNode.OwnerDocument.CreateElement(dataStruct.Name), pointer.StructIndex, pointer.VariantIndex);
-
-							if (result != null) return parentNode.CreateElementWithValue(nameOverride ?? propertyDefinition.Name, result);
-
-							return null;
+							// Weak pointers are written as references to their target
+							child = DataForgeElement.WithValue(name, String.Format("{0}[{1:X4}]", dataStruct.Name, pointer.VariantIndex));
+							break;
 						}
-					case EDataType.varLocale:
-						{
-							var localeIndex = this.StreamReader.ReadUInt32();
-
-							return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadTextAtOffset(localeIndex));
-						}
-					case EDataType.varString: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadTextAtOffset(this.StreamReader.ReadUInt32()));
-					case EDataType.varEnum: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadEnumAtOffset(this.StreamReader.ReadUInt32()));
-					case EDataType.varBoolean: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadByte());
-					case EDataType.varSingle: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadSingle());
-					case EDataType.varDouble: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadDouble());
-					case EDataType.varGuid: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadGuid(false));
-					case EDataType.varInt8: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadSByte());
-					case EDataType.varInt16: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadInt16());
-					case EDataType.varInt32: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadInt32());
-					case EDataType.varInt64: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadInt64());
-					case EDataType.varUInt8: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadByte());
-					case EDataType.varUInt16: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadUInt16());
-					case EDataType.varUInt32: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadUInt32());
-					case EDataType.varUInt64: return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, this.StreamReader.ReadUInt64());
+					case EDataType.varLocale: attribute = this.StreamReader.ReadTextAtOffset(this.StreamReader.ReadUInt32()); break;
+					case EDataType.varString: attribute = this.StreamReader.ReadTextAtOffset(this.StreamReader.ReadUInt32()); break;
+					case EDataType.varEnum: attribute = this.StreamReader.ReadEnumAtOffset(this.StreamReader.ReadUInt32()); break;
+					case EDataType.varBoolean: attribute = DataForgeElement.Format(this.StreamReader.ReadByte()); break;
+					case EDataType.varSingle: attribute = DataForgeElement.Format(this.StreamReader.ReadSingle()); break;
+					case EDataType.varDouble: attribute = DataForgeElement.Format(this.StreamReader.ReadDouble()); break;
+					case EDataType.varGuid: attribute = DataForgeElement.Format(this.StreamReader.ReadGuid(false)); break;
+					case EDataType.varInt8: attribute = DataForgeElement.Format(this.StreamReader.ReadSByte()); break;
+					case EDataType.varInt16: attribute = DataForgeElement.Format(this.StreamReader.ReadInt16()); break;
+					case EDataType.varInt32: attribute = DataForgeElement.Format(this.StreamReader.ReadInt32()); break;
+					case EDataType.varInt64: attribute = DataForgeElement.Format(this.StreamReader.ReadInt64()); break;
+					case EDataType.varUInt8: attribute = DataForgeElement.Format(this.StreamReader.ReadByte()); break;
+					case EDataType.varUInt16: attribute = DataForgeElement.Format(this.StreamReader.ReadUInt16()); break;
+					case EDataType.varUInt32: attribute = DataForgeElement.Format(this.StreamReader.ReadUInt32()); break;
+					case EDataType.varUInt64: attribute = DataForgeElement.Format(this.StreamReader.ReadUInt64()); break;
+					default: attribute = $"Unhandled Type {propertyDefinition.DataType}"; break;
 				}
 			}
 			catch (Exception ex)
 			{
-				return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, $"Error reading property {propertyDefinition.Name} of type {propertyDefinition.DataType}: {ex}");
+				attribute = $"Error reading property {name} of type {propertyDefinition.DataType}: {ex}";
+				child = null;
 			}
 
-			return parentNode.CreateAttributeWithValue(nameOverride ?? propertyDefinition.Name, $"Unhandled Type {propertyDefinition.DataType}");
+			if (child != null)
+			{
+				parent.AppendChild(child);
+				return true;
+			}
+
+			// Empty attribute values are left out
+			if (!String.IsNullOrEmpty(attribute))
+			{
+				parent.AppendAttribute(name, attribute);
+				return true;
+			}
+
+			return false;
 		}
 
-		public IEnumerable<XmlElement> ReadArrayAsXml(XmlNode parentNode, DataForgePropertyDefinition propertyDefinition)
+		internal IEnumerable<DataForgeElement> ReadArray(DataForgePropertyDefinition propertyDefinition)
 		{
 			var arrayCount = this.StreamReader.ReadUInt32();
 			var firstIndex = this.StreamReader.ReadUInt32();
 
 			for (UInt16 i = 0; i < arrayCount; i++)
 			{
-				yield return this.ReadArrayValueAsXml(parentNode, propertyDefinition, firstIndex, i);
-				
+				yield return this.ReadArrayValue(propertyDefinition, firstIndex, i);
+
 				if (i >= (DataForge.MaxNodes - 1)) break;
 			}
 		}
 
-		public XmlElement ReadArrayValueAsXml(XmlNode parentNode, DataForgePropertyDefinition propertyDefinition, UInt32 firstIndex, UInt16 offset)
+		internal DataForgeElement ReadArrayValue(DataForgePropertyDefinition propertyDefinition, UInt32 firstIndex, UInt16 offset)
 		{
 			try
 			{
 				switch (propertyDefinition.DataType)
 				{
-					case EDataType.varBoolean: return parentNode.CreateElementWithValue($"Bool", this.StreamReader.ReadBooleanAtIndex(firstIndex + offset).Value ? 1 : 0);
+					case EDataType.varBoolean: return DataForgeElement.WithValue("Bool", this.StreamReader.ReadBooleanAtIndex(firstIndex + offset).Value ? 1 : 0);
 
-					case EDataType.varSingle: return parentNode.CreateElementWithValue($"Single", this.StreamReader.ReadSingleAtIndex(firstIndex + offset).Value);
-					case EDataType.varDouble: return parentNode.CreateElementWithValue($"Double", this.StreamReader.ReadDoubleAtIndex(firstIndex + offset).Value);
+					case EDataType.varSingle: return DataForgeElement.WithValue("Single", this.StreamReader.ReadSingleAtIndex(firstIndex + offset).Value);
+					case EDataType.varDouble: return DataForgeElement.WithValue("Double", this.StreamReader.ReadDoubleAtIndex(firstIndex + offset).Value);
 
-					case EDataType.varGuid: return parentNode.CreateElementWithValue($"Guid", this.StreamReader.ReadGuidAtIndex(firstIndex + offset).Value);
+					case EDataType.varGuid: return DataForgeElement.WithValue("Guid", this.StreamReader.ReadGuidAtIndex(firstIndex + offset).Value);
 					case EDataType.varReference:
 
 						if (this.StreamReader.FollowReferences)
 						{
 							var dataForgeReference = this.StreamReader.ReadReferenceAtIndex(firstIndex + offset);
-							var xmlNode = this.StreamReader.ReadRecordByReferenceAsXml(parentNode, dataForgeReference.Value);
+							var record = this.StreamReader.ReadRecordByReference(dataForgeReference.Value);
 
-							if (xmlNode is XmlElement xmlElement) return xmlElement;
+							if (record != null) return record;
 						}
 
-						return parentNode.CreateElementWithValue($"Reference", this.StreamReader.ReadReferenceAtIndex(firstIndex + offset).Value);
-				
-					case EDataType.varUInt8: return parentNode.CreateElementWithValue($"UInt8", this.StreamReader.ReadUInt8AtIndex(firstIndex + offset).Value);
-					case EDataType.varUInt16: return parentNode.CreateElementWithValue($"UInt16", this.StreamReader.ReadUInt16AtIndex(firstIndex + offset).Value);
-					case EDataType.varUInt32: return parentNode.CreateElementWithValue($"UInt32", this.StreamReader.ReadUInt32AtIndex(firstIndex + offset).Value);
-					case EDataType.varUInt64: return parentNode.CreateElementWithValue($"UInt64", this.StreamReader.ReadUInt64AtIndex(firstIndex + offset).Value);
-					
-					case EDataType.varInt8: return parentNode.CreateElementWithValue($"Int8", this.StreamReader.ReadInt8AtIndex(firstIndex + offset).Value);
-					case EDataType.varInt16: return parentNode.CreateElementWithValue($"Int16", this.StreamReader.ReadInt16AtIndex(firstIndex + offset).Value);
-					case EDataType.varInt32: return parentNode.CreateElementWithValue($"Int32", this.StreamReader.ReadInt32AtIndex(firstIndex + offset).Value);
-					case EDataType.varInt64: return parentNode.CreateElementWithValue($"Int64", this.StreamReader.ReadInt64AtIndex(firstIndex + offset).Value);
-					
-					case EDataType.varString: return parentNode.CreateElementWithValue($"String", this.StreamReader.ReadStringAtIndex(firstIndex + offset).Value);
-					case EDataType.varLocale: return parentNode.CreateElementWithValue($"LocID", this.StreamReader.ReadLocaleAtIndex(firstIndex + offset).Value);
-					case EDataType.varEnum: return parentNode.CreateElementWithValue($"Enum", this.StreamReader.ReadEnumValueAtIndex(firstIndex + offset).Value);
+						return DataForgeElement.WithValue("Reference", this.StreamReader.ReadReferenceAtIndex(firstIndex + offset).Value);
+
+					case EDataType.varUInt8: return DataForgeElement.WithValue("UInt8", this.StreamReader.ReadUInt8AtIndex(firstIndex + offset).Value);
+					case EDataType.varUInt16: return DataForgeElement.WithValue("UInt16", this.StreamReader.ReadUInt16AtIndex(firstIndex + offset).Value);
+					case EDataType.varUInt32: return DataForgeElement.WithValue("UInt32", this.StreamReader.ReadUInt32AtIndex(firstIndex + offset).Value);
+					case EDataType.varUInt64: return DataForgeElement.WithValue("UInt64", this.StreamReader.ReadUInt64AtIndex(firstIndex + offset).Value);
+
+					case EDataType.varInt8: return DataForgeElement.WithValue("Int8", this.StreamReader.ReadInt8AtIndex(firstIndex + offset).Value);
+					case EDataType.varInt16: return DataForgeElement.WithValue("Int16", this.StreamReader.ReadInt16AtIndex(firstIndex + offset).Value);
+					case EDataType.varInt32: return DataForgeElement.WithValue("Int32", this.StreamReader.ReadInt32AtIndex(firstIndex + offset).Value);
+					case EDataType.varInt64: return DataForgeElement.WithValue("Int64", this.StreamReader.ReadInt64AtIndex(firstIndex + offset).Value);
+
+					case EDataType.varString: return DataForgeElement.WithValue("String", this.StreamReader.ReadStringAtIndex(firstIndex + offset).Value);
+					case EDataType.varLocale: return DataForgeElement.WithValue("LocID", this.StreamReader.ReadLocaleAtIndex(firstIndex + offset).Value);
+					case EDataType.varEnum: return DataForgeElement.WithValue("Enum", this.StreamReader.ReadEnumValueAtIndex(firstIndex + offset).Value);
 
 					case EDataType.varWeakPointer:
 						{
 							var pointer = this.StreamReader.ReadWeakPointerAtIndex(offset + firstIndex);
 							if (pointer.StructIndex == 0xFFFFFFFF) return null;
-							
+
 							var dataMapping = this.StreamReader.ReadDataMappingAtIndex(pointer.StructIndex);
 
-							return this.StreamReader.ReadStructAtIndexAsXml(parentNode.OwnerDocument.CreateElement(dataMapping.Name), pointer.StructIndex, pointer.VariantIndex);
+							// A weak pointer does not own its target. Write it out the first time the
+							// record meets it, and as a reference (like a single weak pointer) after that.
+							// Inlining every time let sibling instances that point at each other expand
+							// into every path through them (gigabytes).
+							if (this.StreamReader.WrittenStructs.Contains((pointer.StructIndex, pointer.VariantIndex))) return DataForgeElement.WithValue(dataMapping.Name, String.Format("{0}[{1:X4}]", dataMapping.Name, pointer.VariantIndex));
+
+							return this.StreamReader.ReadStructAtIndex(new DataForgeElement(dataMapping.Name), pointer.StructIndex, pointer.VariantIndex);
 						}
 					case EDataType.varStrongPointer:
 						{
@@ -268,7 +301,7 @@ namespace unforge
 
 							var dataMapping = this.StreamReader.ReadDataMappingAtIndex(pointer.StructIndex);
 
-							return this.StreamReader.ReadStructAtIndexAsXml(parentNode.OwnerDocument.CreateElement(dataMapping.Name), pointer.StructIndex, pointer.VariantIndex);
+							return this.StreamReader.ReadStructAtIndex(new DataForgeElement(dataMapping.Name), pointer.StructIndex, pointer.VariantIndex);
 						}
 					case EDataType.varClass:
 						{
@@ -277,16 +310,16 @@ namespace unforge
 
 							var dataMapping = this.StreamReader.ReadDataMappingAtIndex(structIndex);
 
-							return this.StreamReader.ReadStructAtIndexAsXml(parentNode.OwnerDocument.CreateElement(dataMapping.Name), propertyDefinition.Index, firstIndex + offset);
+							return this.StreamReader.ReadStructAtIndex(new DataForgeElement(dataMapping.Name), propertyDefinition.Index, firstIndex + offset);
 						}
 				}
 			}
 			catch (Exception ex)
 			{
-				return parentNode.CreateElementWithValue(propertyDefinition.Name, $"Error reading array property {propertyDefinition.Name} of type {propertyDefinition.DataType}: {ex}");
+				return DataForgeElement.WithValue(propertyDefinition.Name, $"Error reading array property {propertyDefinition.Name} of type {propertyDefinition.DataType}: {ex}");
 			}
 
-			return parentNode.CreateElementWithValue(propertyDefinition.Name, "TBC");
+			return DataForgeElement.WithValue(propertyDefinition.Name, "TBC");
 		}
 
 		public override String ToString()

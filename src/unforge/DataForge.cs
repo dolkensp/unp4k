@@ -4,6 +4,7 @@ using System.Buffers;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.IO;
+using System.IO.MemoryMappedFiles;
 using System.Linq;
 using System.Net;
 using System.Reflection;
@@ -89,7 +90,68 @@ namespace unforge
 		public Int64 BlobOffset { get => this.TextOffset + this.TextLength; }
 		public Int64 DataOffset { get => this.BlobOffset + this.BlobLength; }
 
-		public DataForge(Stream stream) : base(stream)
+		private MemoryMappedFile _mappedFile;
+
+		// Names (struct, property, record) live in the blob section and are read for every property
+		// of every struct instance, so they are cached. Strings are immutable, so readers made by
+		// CreateReader share this cache. Definitions refer to their reader, so they are cached per reader.
+		private System.Collections.Concurrent.ConcurrentDictionary<Int64, String> _blobNames = new();
+		private DataForgeStructDefinition[] _structDefinitions;
+		private DataForgePropertyDefinition[] _propertyDefinitions;
+		private DataForgeDataMapping[] _dataMappings;
+
+		/// <summary>
+		/// Opens a .dcb file through a read-only memory map. Records are read with many small seeks,
+		/// which a FileStream turns into syscalls; mapping the file is ~3x faster with lower memory use.
+		/// </summary>
+		public static DataForge Open(String path)
+		{
+			var length = new FileInfo(path).Length;
+			var mappedFile = MemoryMappedFile.CreateFromFile(path, FileMode.Open, null, 0, MemoryMappedFileAccess.Read);
+
+			try
+			{
+				// Pass the exact length: a 0 (whole file) view is rounded up to the page size
+				var view = mappedFile.CreateViewStream(0, length, MemoryMappedFileAccess.Read);
+
+				return new DataForge(view) { _mappedFile = mappedFile };
+			}
+			catch
+			{
+				mappedFile.Dispose();
+				throw;
+			}
+		}
+
+		protected override void Dispose(Boolean disposing)
+		{
+			base.Dispose(disposing);
+
+			if (disposing) this._mappedFile?.Dispose();
+		}
+
+		/// <summary>
+		/// A further reader over the same data that shares this reader's lookup tables, so several
+		/// threads can read records at once (each thread uses its own reader). It has its own stream
+		/// position and recursion state. Dispose it when done; it must not outlive this reader.
+		/// Readers made from <see cref="Open"/> get a new view of the same memory map.
+		/// </summary>
+		public DataForge CreateReader()
+		{
+			if (this._mappedFile == null) throw new NotSupportedException("CreateReader() needs a reader made by DataForge.Open; pass a stream over the same data instead");
+
+			return this.CreateReader(this._mappedFile.CreateViewStream(0, this.BaseStream.Length, MemoryMappedFileAccess.Read));
+		}
+
+		/// <summary>
+		/// A further reader that shares this reader's lookup tables, reading from
+		/// <paramref name="stream"/>, which must hold the same data. The reader owns the stream.
+		/// </summary>
+		public DataForge CreateReader(Stream stream) => new DataForge(stream, this);
+
+		public DataForge(Stream stream) : this(stream, null) { }
+
+		private DataForge(Stream stream, DataForge shared) : base(stream)
 		{
 			this.BaseStream.Seek(0, SeekOrigin.Begin);
 
@@ -136,7 +198,19 @@ namespace unforge
 			this.TextLength = this.ReadUInt32();
 			this.BlobLength = this.IsLegacy ? 0 : this.ReadUInt32();
 
-			this.PathToRecordMap = new Dictionary<String, Int32> { };
+			if (shared != null)
+			{
+				// The tables are only read after construction, so readers can share them
+				if (shared.BaseStream.Length != stream.Length) throw new ArgumentException("The stream does not hold the same data as the reader being shared", nameof(stream));
+
+				this.PathToRecordMap = shared.PathToRecordMap;
+				this.ReferenceToRecordMap = shared.ReferenceToRecordMap;
+				this.StructToDataOffsetMap = shared.StructToDataOffsetMap;
+				this._blobNames = shared._blobNames;
+				return;
+			}
+
+			this.PathToRecordMap = new Dictionary<String, List<Int32>> { };
 			this.ReferenceToRecordMap = new Dictionary<Guid, Int32> { };
 
 			// this.ReportOffsets();
@@ -147,7 +221,8 @@ namespace unforge
 				var record = DataForgeRecordDefinition.ReadFromStream(this);
 
 				var filename = record.FileName;
-				this.PathToRecordMap[filename] = recordIndex;
+				if (!this.PathToRecordMap.TryGetValue(filename, out var recordIndexes)) this.PathToRecordMap[filename] = recordIndexes = new List<Int32>(1) { };
+				recordIndexes.Add(recordIndex);
 				this.ReferenceToRecordMap[record.Hash] = recordIndex;
 			}
 
@@ -167,9 +242,9 @@ namespace unforge
 		}
 
 		/// <summary>
-		/// Converts Paths to RecordIndexes
+		/// Converts Paths to RecordIndexes. Several records can share one path; they are kept in file order.
 		/// </summary>
-		public Dictionary<String, Int32> PathToRecordMap { get; }
+		public Dictionary<String, List<Int32>> PathToRecordMap { get; }
 
 		/// <summary>
 		/// Converts References to RecordIndexes
@@ -207,6 +282,15 @@ namespace unforge
 
 			if (offset > this.BlobLength) throw new IndexOutOfRangeException($"Offset {offset} is out of range for Blob values (length: {this.TextLength})");
 
+			if (this._blobNames.TryGetValue(offset, out var cached)) return cached;
+
+			var name = this.ReadBlobAtOffsetUncached(offset);
+			if (name != null) this._blobNames.TryAdd(offset, name);
+			return name;
+		}
+
+		private String ReadBlobAtOffsetUncached(Int64 offset)
+		{
 			var position = this.Position;
 
 			try
@@ -224,6 +308,17 @@ namespace unforge
 		internal DataForgeDataMapping ReadDataMappingAtIndex(Int64 index)
 		{
 			if (index > this.DataMappingCount) throw new IndexOutOfRangeException($"Index {index} is out of range for Data Mapping values (count: {this.DataMappingCount})");
+
+			var cache = this._dataMappings ??= new DataForgeDataMapping[this.DataMappingCount + 1];
+			if (index >= 0 && index < cache.Length && cache[index] != null) return cache[index];
+
+			var definition = this.ReadDataMappingAtIndexUncached(index);
+			if (index >= 0 && index < cache.Length) cache[index] = definition;
+			return definition;
+		}
+
+		private DataForgeDataMapping ReadDataMappingAtIndexUncached(Int64 index)
+		{
 
 			var position = this.Position;
 
@@ -259,7 +354,16 @@ namespace unforge
 
 		public List<(UInt32, UInt32)> StructStack { get; set; } = new List<(UInt32, UInt32)> { };
 
-		public XmlElement ReadStructAtIndexAsXml(XmlElement xmlNode, UInt32 structIndex, UInt32 variantIndex)
+		/// <summary>
+		/// Struct instances written so far in the current record
+		/// </summary>
+		public HashSet<(UInt32, UInt32)> WrittenStructs { get; set; } = new HashSet<(UInt32, UInt32)> { };
+
+		/// <summary>
+		/// Reads a struct instance into <paramref name="element"/>. Returns null if the instance is
+		/// already open further up (a cycle), the depth limit is reached, or it has no content.
+		/// </summary>
+		internal DataForgeElement ReadStructAtIndex(DataForgeElement element, UInt32 structIndex, UInt32 variantIndex)
 		{
 			var position = this.Position;
 
@@ -268,6 +372,7 @@ namespace unforge
 			try
 			{
 				this.StructStack.Add((structIndex, variantIndex));
+				this.WrittenStructs.Add((structIndex, variantIndex));
 
 				var dataStruct = this.ReadStructDefinitionAtIndex(structIndex);
 				var dataMapping = this.ReadDataMappingAtIndex(structIndex);
@@ -281,10 +386,11 @@ namespace unforge
 				else
 				{
 					throw new KeyNotFoundException($"Struct Index {structIndex} not found in Struct to Data Offset Map");
-					// this.Position = this.DataOffset;
 				}
 
-				return this.ReadStructAsXml(xmlNode, dataStruct);
+				dataStruct.ReadInto(element, limitAdded: true);
+
+				return element.IsEmpty ? null : element;
 			}
 			finally
 			{
@@ -294,26 +400,26 @@ namespace unforge
 			}
 		}
 
-		public XmlElement ReadStructAsXml(XmlElement xmlNode, DataForgeStructDefinition dataStruct)
-		{
-			var i = 0;
-
-			foreach (var childNode in dataStruct.ReadAsXml(xmlNode).Where(x => x != null))
-			{
-				if (childNode is XmlAttribute attribute) xmlNode.Attributes.Append(attribute);
-				else if (childNode is XmlElement element) xmlNode.AppendChild(element);
-
-				if (++i >= DataForge.MaxNodes) break;
-			}
-
-			if (xmlNode.ChildNodes.Count == 0 && xmlNode.Attributes.Count == 0) return null;
-
-			return xmlNode;
-		}
+		/// <summary>
+		/// Reads a struct instance as a System.Xml element (compatibility; prefer the record writers)
+		/// </summary>
+		public XmlElement ReadStructAtIndexAsXml(XmlElement xmlNode, UInt32 structIndex, UInt32 variantIndex) =>
+			this.ReadStructAtIndex(new DataForgeElement(xmlNode.Name), structIndex, variantIndex)?.ToXmlElement(xmlNode.OwnerDocument);
 
 		internal DataForgeStructDefinition ReadStructDefinitionAtIndex(Int64 index)
 		{
 			if (index > this.StructDefinitionCount) throw new IndexOutOfRangeException($"Index {index} is out of range for Struct Definition values (count: {this.StructDefinitionCount})");
+
+			var cache = this._structDefinitions ??= new DataForgeStructDefinition[this.StructDefinitionCount + 1];
+			if (index >= 0 && index < cache.Length && cache[index] != null) return cache[index];
+
+			var definition = this.ReadStructDefinitionAtIndexUncached(index);
+			if (index >= 0 && index < cache.Length) cache[index] = definition;
+			return definition;
+		}
+
+		private DataForgeStructDefinition ReadStructDefinitionAtIndexUncached(Int64 index)
+		{
 
 			var position = this.Position;
 
@@ -332,6 +438,17 @@ namespace unforge
 		internal DataForgePropertyDefinition ReadPropertyDefinitionAtIndex(Int64 index)
 		{
 			if (index > this.PropertyDefinitionCount) throw new IndexOutOfRangeException($"Index {index} is out of range for Property Definition values (count: {this.PropertyDefinitionCount})");
+
+			var cache = this._propertyDefinitions ??= new DataForgePropertyDefinition[this.PropertyDefinitionCount + 1];
+			if (index >= 0 && index < cache.Length && cache[index] != null) return cache[index];
+
+			var definition = this.ReadPropertyDefinitionAtIndexUncached(index);
+			if (index >= 0 && index < cache.Length) cache[index] = definition;
+			return definition;
+		}
+
+		private DataForgePropertyDefinition ReadPropertyDefinitionAtIndexUncached(Int64 index)
+		{
 
 			var position = this.Position;
 
@@ -748,28 +865,105 @@ namespace unforge
 			}
 		}
 
+		/// <summary>
+		/// The record(s) at a path as a System.Xml element. A path with several records is wrapped in
+		/// a <see cref="SharedPathRootName"/> element. Prefer <see cref="WriteRecordsByPath"/>, which
+		/// streams without building a DOM.
+		/// </summary>
 		public XmlElement ReadRecordByPathAsXml(String path)
 		{
-			if (!this.PathToRecordMap.TryGetValue(path, out var recordIndex)) throw new FileNotFoundException();
+			if (!this.PathToRecordMap.TryGetValue(path, out var recordIndexes)) throw new FileNotFoundException();
 
 			var xml = new XmlDocument();
 
 			lock (this.BaseStream)
 			{
-				return this.ReadRecordAtIndexAsXml(xml, recordIndex);
+				if (recordIndexes.Count == 1) return this.ReadRecordAtIndex(recordIndexes[0])?.ToXmlElement(xml);
+
+				// Several records share this path, so wrap them in one root element
+				var root = xml.CreateElement(SharedPathRootName);
+				root.SetAttribute("__path", path);
+
+				foreach (var recordIndex in recordIndexes)
+				{
+					var record = this.ReadRecordAtIndex(recordIndex);
+					if (record != null) root.AppendChild(record.ToXmlElement(xml));
+				}
+
+				return root.HasChildNodes ? root : null;
 			}
+		}
+
+		/// <summary>
+		/// Root element used when several records share one path
+		/// </summary>
+		public const String SharedPathRootName = "Records";
+
+		/// <summary>
+		/// Writes every record stored at a path as XML. A path with several records is wrapped in a
+		/// <see cref="SharedPathRootName"/> element. Records are read and written one at a time, so
+		/// memory use is bounded by the largest single record rather than the whole file.
+		/// </summary>
+		/// <returns>false if no record at the path produced any XML (nothing was written)</returns>
+		public Boolean WriteRecordsByPath(String path, Stream output)
+		{
+			if (!this.PathToRecordMap.TryGetValue(path, out var recordIndexes)) throw new FileNotFoundException();
+
+			var shared = recordIndexes.Count > 1;
+			var written = false;
+
+			using (var writer = XmlWriter.Create(output, _xmlSettings))
+			{
+				foreach (var recordIndex in recordIndexes)
+				{
+					DataForgeElement record;
+
+					lock (this.BaseStream)
+					{
+						record = this.ReadRecordAtIndex(recordIndex);
+					}
+
+					if (record == null) continue;
+
+					if (shared && !written)
+					{
+						writer.WriteStartElement(SharedPathRootName);
+						writer.WriteAttributeString("__path", path);
+					}
+
+					record.WriteTo(writer);
+					written = true;
+				}
+
+				if (shared && written) writer.WriteEndElement();
+			}
+
+			return written;
+		}
+
+		internal DataForgeElement ReadRecordByReference(Guid reference)
+		{
+			if (!this.ReferenceToRecordMap.TryGetValue(reference, out var recordIndex)) throw new FileNotFoundException();
+
+			return this.ReadRecordAtIndex(recordIndex);
 		}
 
 		public XmlElement ReadRecordByReferenceAsXml(XmlNode xmlNode, Guid reference)
 		{
-			if (!this.ReferenceToRecordMap.TryGetValue(reference, out var recordIndex)) throw new FileNotFoundException();
-
-			return this.ReadRecordAtIndexAsXml(xmlNode, recordIndex);
+			// Readers share one stream position, so reads are serialised (as ReadRecordByPathAsXml)
+			lock (this.BaseStream)
+			{
+				return this.ReadRecordByReference(reference)?.ToXmlElement(xmlNode as XmlDocument ?? xmlNode.OwnerDocument);
+			}
 		}
 
 		public List<Int32> RecordStack { get; set; } = new List<Int32> { };
 
-		public XmlElement ReadRecordAtIndexAsXml(XmlNode xmlNode, Int32 recordIndex)
+		/// <summary>
+		/// Reads a record. Returns null if it is already being read further up (a cycle) or the
+		/// reference depth is reached; a failure is returned as an Error element.
+		/// </summary>
+		internal DataForgeElement ReadRecordAtIndex(Int32 recordIndex)
 		{
 			var position = this.Position;
 
@@ -781,11 +975,11 @@ namespace unforge
 
 				var record = this.ReadRecordDefinitionAtIndex(recordIndex);
 
-				return record.ReadAsXml(xmlNode);
+				return record.Read();
 			}
 			catch (Exception ex)
 			{
-				return xmlNode.CreateElementWithValue("Error", ex.Message);
+				return DataForgeElement.WithValue("Error", ex.Message);
 			}
 			finally
 			{
@@ -794,6 +988,8 @@ namespace unforge
 				this.RecordStack.Remove(recordIndex);
 			}
 		}
+
+		public XmlElement ReadRecordAtIndexAsXml(XmlNode xmlNode, Int32 recordIndex) => this.ReadRecordAtIndex(recordIndex)?.ToXmlElement(xmlNode as XmlDocument ?? xmlNode.OwnerDocument);
 
 		private void ReportOffsets()
 		{
@@ -843,21 +1039,19 @@ namespace unforge
 		{
 			foreach (var fileReference in this.PathToRecordMap.Keys)
 			{
-				var node = this.ReadRecordByPathAsXml(fileReference);
-
-				if (node == null) continue;
-
 				var newPath = Path.Combine(Path.GetDirectoryName(filename), fileReference);
 
-				if (!Directory.Exists(Path.GetDirectoryName(newPath))) Directory.CreateDirectory(Path.GetDirectoryName(newPath));
+				Directory.CreateDirectory(Path.GetDirectoryName(newPath));
 
+				Boolean written;
 
-				using (var fileStream= File.OpenWrite(newPath))
-				using (var writer = XmlWriter.Create(fileStream, _xmlSettings))
+				// File.Create truncates; File.OpenWrite would leave the tail of a larger existing file behind
+				using (var fileStream = File.Create(newPath))
 				{
-					node.WriteTo(writer);
-					writer.Flush();
+					written = this.WriteRecordsByPath(fileReference, fileStream);
 				}
+
+				if (!written) File.Delete(newPath);
 			}
 		}
 	}

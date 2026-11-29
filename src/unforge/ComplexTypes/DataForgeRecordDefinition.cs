@@ -1,4 +1,5 @@
 ﻿using System;
+using System.Collections.Generic;
 using System.IO;
 using System.Linq;
 using System.Xml;
@@ -13,30 +14,62 @@ namespace unforge
 		public DataForgeStructDefinition StructDefinition { get => this.StreamReader.ReadStructDefinitionAtIndex(this.StructIndex); }
 
 
-		public XmlElement ReadAsXml(XmlNode xmlNode = null)
+		/// <summary>
+		/// Reads the record as an element named after it, with __type/__ref/__path (and __team)
+		/// attributes. Returns null if its struct is already open further up (a cycle).
+		/// </summary>
+		internal DataForgeElement Read()
 		{
-			// Ensure top level node for record
-			if (xmlNode is XmlDocument xmlDocument) xmlNode = xmlDocument.CreateElement(this.Name);
-			else if (xmlNode is XmlElement xmlRoot) xmlNode = xmlRoot.OwnerDocument.CreateElement(this.Name);
+			// The struct is already open further up (a cycle through references): nothing to write
+			if (this.StreamReader.StructStack.Contains((this.StructIndex, this.VariantIndex))) return null;
 
-			var xmlElement = xmlNode as XmlElement;
-			
-			xmlElement = this.StreamReader.ReadStructAtIndexAsXml(xmlElement, this.StructIndex, this.VariantIndex);
+			var recordElement = new DataForgeElement(this.Name);
 
-			if (xmlElement == null) return null;
+			// Instances already written are tracked per record, so give a nested record its own set
+			var writtenStructs = this.StreamReader.WrittenStructs;
+			this.StreamReader.WrittenStructs = new HashSet<(UInt32, UInt32)> { };
 
-			// if (!this.StreamReader.FollowReferences)
-			// {
-			xmlElement.AddAttribute("__type", this.StructDefinition.Name);
-			xmlElement.AddAttribute("__ref", this.Hash);
-			xmlElement.AddAttribute("__path", this.FileName);
+			DataForgeElement element;
+
+			try
+			{
+				element = this.StreamReader.ReadStructAtIndex(recordElement, this.StructIndex, this.VariantIndex);
+			}
+			finally
+			{
+				this.StreamReader.WrittenStructs = writtenStructs;
+			}
+
+			// A record whose struct has no properties, or only null/empty values, still exists: write
+			// it with its identity attributes rather than dropping it
+			element ??= recordElement;
+
+			AddAttribute(element, "__type", this.StructDefinition.Name);
+			AddAttribute(element, "__ref", this.Hash);
+			AddAttribute(element, "__path", this.FileName);
 			if (this.StreamReader.FileVersion >= 8)
 			{
-				xmlElement.AddAttribute("__team", this.DevTeamName);
+				AddAttribute(element, "__team", this.DevTeamName);
 			}
-			// }
 
-			return xmlElement;
+			return element;
+		}
+
+		/// <summary>
+		/// Adds an attribute unless the value is null (empty values are kept)
+		/// </summary>
+		private static void AddAttribute<T>(DataForgeElement element, String name, T value)
+		{
+			if (value != null) element.AppendAttribute(name, DataForgeElement.Format(value));
+		}
+
+		/// <summary>
+		/// Reads the record as a System.Xml element (compatibility; prefer DataForge.WriteRecordsByPath)
+		/// </summary>
+		public XmlElement ReadAsXml(XmlNode xmlNode = null)
+		{
+			var document = xmlNode as XmlDocument ?? xmlNode?.OwnerDocument ?? new XmlDocument();
+			return this.Read()?.ToXmlElement(document);
 		}
 
 		public static Int32 RecordSizeInBytes = 32;

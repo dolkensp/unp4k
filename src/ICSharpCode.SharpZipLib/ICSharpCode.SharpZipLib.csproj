@@ -27,6 +27,6 @@
 	</PropertyGroup>
 	
   <ItemGroup>
-    <ProjectReference Include="..\Zstd.Net\Zstd.Net.csproj" />
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.0" />
   </ItemGroup>
 </Project>

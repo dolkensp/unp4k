@@ -1,27 +1,27 @@
 ﻿using System;
 using System.Linq;
 using System.IO;
-using System.Text;
-using System.Xml;
 using unforge;
 
 namespace unp4k.fs
 {
 	internal class DataForgeFileSystem : VirtualDirectoryNode
 	{
-		private static readonly XmlWriterSettings _xmlSettings = new XmlWriterSettings
-		{
-			OmitXmlDeclaration = true,
-			Encoding = new UTF8Encoding(false), // UTF-8, no BOM
-			Indent = true,
-			IndentChars = "  ",
-			NewLineChars = "\r\n",
-			NewLineHandling = NewLineHandling.Replace,
-			ConformanceLevel = ConformanceLevel.Document,
-			CheckCharacters = false
-		};
+		/// <summary>Background workers generating DataForge records in parallel.</summary>
+		public static Int32 PrefetchWorkers { get; } = Math.Clamp(Environment.ProcessorCount / 2, 1, 6);
 
-		public static VirtualNode BuildFileTree(DataForge dataForge)
+		/// <summary>
+		/// A pool with a reader per prefetch worker, plus headroom so on-demand reads don't queue behind prefetching.
+		/// Extra readers come from <see cref="DataForge.CreateReader()"/>, which shares the parsed tables.
+		/// </summary>
+		public static ObjectPool<DataForge> CreateReaderPool(DataForge primary, Func<DataForge> factory) =>
+			new ObjectPool<DataForge>(PrefetchWorkers + 2, factory, primary);
+
+		/// <summary>
+		/// Builds the record tree. Content is generated with readers rented from <paramref name="readers"/>,
+		/// since a DataForge reader can only produce one record at a time.
+		/// </summary>
+		public static VirtualNode BuildFileTree(DataForge dataForge, ObjectPool<DataForge> readers)
 		{
 			var root = new DataForgeFileSystem { Path = String.Empty };
 			var paths = dataForge.PathToRecordMap.Keys;
@@ -40,18 +40,24 @@ namespace unp4k.fs
 						currentNode.Children[segment] = new VirtualFileNode
 						{
 							Path = path,
+							IsGenerated = true,
 
 							GetContent = () =>
 							{
-								var node = dataForge.ReadRecordByPathAsXml(path);
+								var reader = readers.Rent();
 
-								using (var ms = new MemoryStream())
-								using (var writer = XmlWriter.Create(ms, _xmlSettings))
+								try
 								{
-									node.WriteTo(writer);
-									writer.Flush();
+									using (var ms = new MemoryStream())
+									{
+										reader.WriteRecordsByPath(path, ms);
 
-									return ms.ToArray();
+										return ms.ToArray();
+									}
+								}
+								finally
+								{
+									readers.Return(reader);
 								}
 							}
 						};
