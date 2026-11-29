@@ -11,13 +11,13 @@ Every [release](https://github.com/dolkensp/unp4k/releases) has each tool on its
 | Windows (32-bit) | `unp4k-suite-win-x86` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
 | Linux (x64) | `unp4k-suite-linux-x64` | `unp4k`, `unforge`, `unp4k.gui` |
 | Linux (ARM64) | `unp4k-suite-linux-arm64` | `unp4k`, `unforge`, `unp4k.gui` |
-| macOS (Apple Silicon) | `unp4k-suite-osx-arm64` | `unp4k`, `unforge`, `unp4k.gui` (`unp4k.app`) |
-| macOS (Intel) | `unp4k-suite-osx-x64` | `unp4k`, `unforge`, `unp4k.gui` (`unp4k.app`) |
+| macOS (Apple Silicon) | `unp4k-suite-osx-arm64` | `unp4k`, `unforge`, `unp4k.gui` (`unp4k.app`), `unp4k.fs` |
+| macOS (Intel) | `unp4k-suite-osx-x64` | `unp4k`, `unforge`, `unp4k.gui` (`unp4k.app`), `unp4k.fs` |
 
 - **unp4k**: extracts files from `Data.p4k` (command line).
 - **unforge** (`unforge.cli`): converts CryXML and the game database (`.dcb`) to XML (command line).
 - **unp4k.gui**: the explorer: browse, preview (models, textures, audio, animations…), search and export.
-- **unp4k.fs**: mounts a `.p4k` or `.dcb` as a drive in Windows Explorer (Windows only: it needs [Dokan](https://github.com/dokan-dev/dokany)).
+- **unp4k.fs**: mounts a `.p4k` or `.dcb` as a read-only drive, to browse in Windows Explorer or Finder (Windows with [Dokan](https://github.com/dokan-dev/dokany); macOS with [FUSE-T](https://www.fuse-t.org/) or [macFUSE](https://osxfuse.github.io/); not Linux yet).
 
 **Windows:** right-click the zip, choose *Properties*, tick *Unblock* if it is there, then extract it.
 
@@ -39,18 +39,21 @@ NOTE: The filter does not fully support wildcards. To extract files of a certain
 
 # unp4k.fs - Virtual Filesystem
 
-`unp4k.fs` mounts a `.p4k` or `.dcb` file as a read-only virtual drive using [Dokan](https://github.com/dokan-dev/dokany), letting you browse and read Star Citizen game assets directly in Windows Explorer without extracting anything to disk.
+`unp4k.fs` mounts a `.p4k` or `.dcb` file as a read-only virtual drive, letting you browse and read Star Citizen game assets directly in Windows Explorer or Finder (or any program) without extracting anything to disk.
 
-**Prerequisites:** [Dokan](https://github.com/dokan-dev/dokany/releases) must be installed.
+**Prerequisites:**
+- **Windows:** [Dokan](https://github.com/dokan-dev/dokany/releases) must be installed.
+- **macOS:** [FUSE-T](https://www.fuse-t.org/) (no kernel extension: `brew install macos-fuse-t/homebrew-cask/fuse-t`) or [macFUSE](https://osxfuse.github.io/).
 
 ## Usage:
 
 ```
-unp4k.fs.exe [--raw] [path-to-file] [mount-point]
+unp4k.fs.exe [--raw] [path-to-file] [mount-point]     (Windows)
+./unp4k.fs [--raw] [path-to-file] [mount-point]       (macOS)
 ```
 
 - `path-to-file` — path to a `.p4k` or `.dcb` file. Defaults to `Data.p4k` in the current directory.
-- `mount-point` — drive letter or empty directory to mount to (e.g. `S:` or `C:\sc-data`). Defaults to `<filename>.unp4k` next to the input file.
+- `mount-point` — drive letter or empty directory to mount to (e.g. `S:` or `C:\sc-data`; on macOS a folder, e.g. `~/sc-data`). Defaults to `<filename>.unp4k` next to the input file.
 - `--raw` — serve every file in a `.p4k` exactly as stored: CryXML is not converted and `.dcb` records are not added. Use it to get the original files for validation or testing.
 
 **Examples:**
@@ -60,9 +63,10 @@ unp4k.fs.exe
 unp4k.fs.exe "D:\Roberts Space Industries\StarCitizen\LIVE\Data.p4k"
 unp4k.fs.exe "D:\Roberts Space Industries\StarCitizen\LIVE\Data.p4k" S:
 unp4k.fs.exe game.dcb X:\virtual
+./unp4k.fs ~/Games/StarCitizen/LIVE/Data.p4k ~/sc-data      (macOS)
 ```
 
-Once mounted, CryXML files are served as standard XML and DataForge records are extracted as XML on demand. Press `Q` or `Esc` to unmount and exit.
+Once mounted, CryXML files are served as standard XML and DataForge records are extracted as XML on demand. Press `Q` or `Esc` to unmount and exit (on macOS, `Ctrl+C` also unmounts cleanly).
 
 ## Interactive options (while mounted):
 

@@ -10,7 +10,7 @@
 #   unp4k-<rid>-v<version>.zip         the extractor (command line)
 #   unforge-<rid>-v<version>.zip       the CryXML / DataForge converter (command line)
 #   unp4k.gui-<rid>-v<version>.zip     the explorer (unp4k.app on macOS)
-#   unp4k.fs-<rid>-v<version>.zip      the virtual drive (Windows only: it needs Dokan)
+#   unp4k.fs-<rid>-v<version>.zip      the virtual drive (Windows with Dokan, macOS with FUSE-T or macFUSE)
 #   unp4k-suite-<rid>-v<version>.zip   all of the above, in one folder
 #
 # Every tool is self-contained (no .NET install needed): a single executable, or on macOS the
@@ -90,7 +90,8 @@ else
 	package unp4k.gui "$work/gui"
 fi
 
-if [[ "$rid" == win-* ]]; then
+# The virtual drive: Dokan on Windows, FUSE (FUSE-T or macFUSE) on macOS; not Linux yet
+if [[ "$rid" == win-* || "$rid" == osx-* ]]; then
 	publish_tool unp4k.fs "$work/unp4k.fs"
 	package unp4k.fs "$work/unp4k.fs"
 fi
