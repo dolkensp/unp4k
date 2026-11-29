@@ -161,7 +161,7 @@
 
       <!-- 3D models (and the animation composer below them) -->
       <DockPanel IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}">
-      <Border DockPanel.Dock="Bottom" Height="200" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource PaneBorder}" IsVisible="{Binding IsComposing}">
+      <Border DockPanel.Dock="Bottom" Height="200" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource PaneBorder}" IsVisible="{Binding ShowComposer}">
         <Grid ColumnDefinitions="200,4,*">
           <DockPanel>
             <TextBlock DockPanel.Dock="Top" Text="Drag clips onto the lanes (or double-click)" FontSize="11" Classes="muted" Margin="6,4" TextWrapping="Wrap" />
@@ -253,9 +253,9 @@
                       ToolTip.Tip="At the end: loop round, stop (holding the last frame), or bounce back" AutomationProperties.Name="Play mode" />
 
             <WrapPanel Grid.Row="2" Grid.ColumnSpan="3" Orientation="Horizontal" ItemSpacing="4" LineSpacing="3">
-              <ComboBox ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" IsVisible="{Binding HasClips}" IsEnabled="{Binding !IsComposing}"
+              <ComboBox ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" IsVisible="{Binding HasClips}" IsEnabled="{Binding !ShowComposer}"
                         FontSize="11" MaxWidth="300" MaxDropDownHeight="420" ToolTip.Tip="What to play: the game's actions (fragments) first, then each animation" AutomationProperties.Name="Clip" />
-              <Button Content="Tracks…" IsVisible="{Binding HasClips}" IsEnabled="{Binding !IsComposing}" ToolTip.Tip="Play other clips at the same time (layered)">
+              <Button Content="Tracks…" IsVisible="{Binding HasClips}" IsEnabled="{Binding !ShowComposer}" ToolTip.Tip="Play other clips at the same time (layered)">
                 <Button.Flyout>
                   <Flyout Placement="TopEdgeAlignedLeft">
                     <ScrollViewer MaxHeight="360" MaxWidth="420">
@@ -270,7 +270,7 @@
                   </Flyout>
                 </Button.Flyout>
               </Button>
-              <ToggleButton IsChecked="{Binding IsComposing}" Content="Composer" IsVisible="{Binding HasClips}" ToolTip.Tip="Arrange clips on lanes against time, and play them together" />
+              <ToggleButton IsChecked="{Binding ShowComposer}" Content="Composer" IsVisible="{Binding HasClips}" ToolTip.Tip="Arrange clips on lanes against time, and play them together. Closing it only hides it: the composition plays on until you choose another clip" />
               <ToggleButton IsChecked="{Binding UseOpposites}" Content="Opposites" IsVisible="{Binding !IsAnimationFile}"
                             ToolTip.Tip="Backwards and bouncing play a fragment's opposite (Close after Open), as the game does, instead of running it backwards" />
               <ToggleButton IsChecked="{Binding AnimationSound}" ToolTip.Tip="Play the clips' sounds (their audio events)" AutomationProperties.Name="Sound">

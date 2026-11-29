@@ -1350,7 +1350,8 @@ public sealed class MainWindowTests : IDisposable
 
 			// Composed with the gear coming down after it: halfway through the first, the second
 			// (not started yet) does not hold the gear where it starts
-			preview.IsComposing = true;
+			preview.ShowComposer = true;
+			Assert.True(preview.IsComposing);
 			var deploy = preview.Clips.First(c => c.Label.StartsWith("Clip: landing gear") && c != retract && (c.Label.Contains("deploy") || c.Label.Contains("extend")));
 			preview.Compose(deploy, retract.Seconds, 0);
 			before = preview.Model;
@@ -1372,9 +1373,25 @@ public sealed class MainWindowTests : IDisposable
 				Assert.Equal(placements, preview.Composition.Select(p => (p.Choice.Label, p.Start)));
 				Assert.Equal(half, preview.AnimationFrame, 3);
 			}
+
+			// Closing the composer only hides it: the composition plays on, where it was
+			var arranged = preview.Composition.ToList();
+			preview.ShowComposer = false;
+			Assert.True(preview.IsComposing);
+			Assert.Equal(arranged, preview.Composition);
+			Assert.Equal(half, preview.AnimationFrame, 3);
+
+			// Choosing a clip then plays that clip; the composition is kept, and back on opening it
+			preview.SelectedClip = deploy;
+			Assert.False(preview.IsComposing);
+			Assert.Equal(arranged, preview.Composition);
+			preview.ShowComposer = true;
+			Assert.True(preview.IsComposing);
+			Assert.Equal(arranged, preview.Composition);
 		}
 		finally
 		{
+			viewModel.Preview.ShowComposer = false;
 			viewModel.Preview.IsComposing = false;
 			viewModel.Preview.IncludeLoadout = false;
 			window.Close();

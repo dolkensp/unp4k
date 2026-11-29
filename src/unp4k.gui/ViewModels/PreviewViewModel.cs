@@ -671,6 +671,17 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	[ObservableProperty] private Boolean _useOpposites = true;
 
+	/// <summary>
+	/// Whether the composer panel shows. Opening it plays the composition; closing it only hides it
+	/// (the composition goes on playing, and is kept) until another clip is chosen.
+	/// </summary>
+	[ObservableProperty] private Boolean _showComposer;
+
+	partial void OnShowComposerChanged(Boolean value)
+	{
+		if (value && !this.IsComposing) this.IsComposing = true;
+	}
+
 	partial void OnIsComposingChanged(Boolean value)
 	{
 		// Starting to compose: what plays now is the first arrangement
@@ -826,6 +837,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 		var composition = keep ? this.Composition.Select(p => (Choice: Match(p.Choice), p.Start, p.Reversed, p.Lane)).Where(p => p.Choice != null).ToList() : null;
 		var composing = keep && this.IsComposing;
+		var showing = keep && this.ShowComposer;
 		var selected = keep ? Match(this.SelectedClip) : null;
 		var ticked = keep ? this.Tracks.Where(t => t.IsOn).Select(t => Match(t.Choice)).OfType<ClipChoice>().ToHashSet() : null;
 		var time = this.AnimationFrame;
@@ -843,6 +855,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 			foreach (var p in composition!) this.Compose(p.Choice!, p.Start, p.Lane, p.Reversed);
 			this.IsComposing = composing;
 		}
+
+		this.ShowComposer = showing;
 
 		this._settingClips = false;
 		this.OnPlayingChanged(pose: keep, keepTime: keep);
@@ -888,12 +902,18 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.OnPropertyChanged(nameof(IsCharacterClip));
 		if (value == null || this._settingClips) return;
 
+		// Choosing a clip with the composer closed plays that clip (the composition is kept for later)
+		if (this.IsComposing && !this.ShowComposer) { this.IsComposing = false; return; }
+
 		this.OnPlayingChanged(pose: true);
 	}
 
 	private void OnTracksChanged()
 	{
-		if (!this._settingClips) this.OnPlayingChanged(pose: true);
+		if (this._settingClips) return;
+		if (this.IsComposing && !this.ShowComposer) { this.IsComposing = false; return; }
+
+		this.OnPlayingChanged(pose: true);
 	}
 
 	/// <summary>
