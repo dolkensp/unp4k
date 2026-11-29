@@ -22,9 +22,10 @@ public sealed class AnimationExportTests : IDisposable
 	}
 
 	[Theory]
-	[InlineData("Data/Objects/Spaceships/Ships/AEGS/Eclipse/AEGS_Eclipse.cga", "Landing Gear · Deploy")]
-	[InlineData("Data/Objects/Spaceships/Ships/AEGS/Avenger/AEGS_Avenger.cga", "Canopy · Open")]
-	public void TheRigMovesEveryVertexAsTheAnimatorDoes(String modelPath, String animationName)
+	[InlineData("Data/Objects/Spaceships/Ships/AEGS/Eclipse/AEGS_Eclipse.cga", "Landing Gear · Deploy", ExportRig.Nested)]
+	[InlineData("Data/Objects/Spaceships/Ships/AEGS/Eclipse/AEGS_Eclipse.cga", "Landing Gear · Deploy", ExportRig.Skinned)]
+	[InlineData("Data/Objects/Spaceships/Ships/AEGS/Avenger/AEGS_Avenger.cga", "Canopy · Open", ExportRig.Nested)]
+	public void TheRigMovesEveryVertexAsTheAnimatorDoes(String modelPath, String animationName, ExportRig rig)
 	{
 		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
 		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
@@ -34,7 +35,7 @@ public sealed class AnimationExportTests : IDisposable
 		{
 			var file = (VfsFile)root.ResolveAsync(modelPath).Result!;
 			var glb = Path.Combine(this._directory, Path.GetFileNameWithoutExtension(modelPath) + ".glb");
-			var result = ModelExport.WriteGltf(file, glb, textureSize: 16, includeLoadout: true, includeAnimations: true);
+			var result = ModelExport.WriteGltf(file, glb, textureSize: 16, includeLoadout: true, includeAnimations: true, rig: rig);
 			Assert.True(result.Animations > 3, $"{result.Animations} animations");
 
 			// The same model and animator the export used
@@ -44,6 +45,9 @@ public sealed class AnimationExportTests : IDisposable
 
 			var gltf = Gltf.Read(glb);
 			var index = gltf.AnimationIndex(animationName);
+
+			// Nested: fitted items are their own meshes, each under the joint that carries it
+			Assert.Equal(rig == ExportRig.Nested, gltf.UnskinnedMeshNodes() > 10);
 			Assert.True(index >= 0, $"no animation named {animationName}");
 
 			// The rest pose, and frames through the animation
@@ -219,12 +223,46 @@ public sealed class AnimationExportTests : IDisposable
 				}
 			}
 
-			// Globals, parents first (the exporter writes parents before children)
-			var global = new Matrix4x4[count];
+			// Globals, parents first (the exporter writes parents before children), posed and at rest
+			Matrix4x4[] Globals(Vector3[] t, Quaternion[] r)
+			{
+				var globals = new Matrix4x4[count];
+				for (var n = 0; n < count; n++)
+				{
+					var local = Matrix4x4.CreateFromQuaternion(r[n]) * Matrix4x4.CreateTranslation(t[n]);
+					globals[n] = parent[n] >= 0 ? local * globals[parent[n]] : local;
+				}
+
+				return globals;
+			}
+
+			var restTranslation = new Vector3[count];
+			var restRotation = new Quaternion[count];
 			for (var n = 0; n < count; n++)
 			{
-				var local = Matrix4x4.CreateFromQuaternion(rotation[n]) * Matrix4x4.CreateTranslation(translation[n]);
-				global[n] = parent[n] >= 0 ? local * global[parent[n]] : local;
+				var node = nodes[n];
+				restTranslation[n] = node.TryGetProperty("translation", out var t) ? new Vector3(t[0].GetSingle(), t[1].GetSingle(), t[2].GetSingle()) : Vector3.Zero;
+				restRotation[n] = node.TryGetProperty("rotation", out var r) ? new Quaternion(r[0].GetSingle(), r[1].GetSingle(), r[2].GetSingle(), r[3].GetSingle()) : Quaternion.Identity;
+			}
+
+			var global = Globals(translation, rotation);
+			var restGlobal = Globals(restTranslation, restRotation);
+
+			// Meshes on nodes of their own move with their node
+			for (var n = 0; n < count; n++)
+			{
+				var node = nodes[n];
+				if (!node.TryGetProperty("mesh", out var meshIndex) || node.TryGetProperty("skin", out _)) continue;
+
+				foreach (var primitive in this._json.GetProperty("meshes")[meshIndex.GetInt32()].GetProperty("primitives").EnumerateArray())
+				{
+					var positions = this.Floats(primitive.GetProperty("attributes").GetProperty("POSITION").GetInt32(), out var vertices, out _);
+					for (var v = 0; v < vertices; v++)
+					{
+						var p = new Vector3(positions[v * 3], positions[v * 3 + 1], positions[v * 3 + 2]);
+						yield return (Vector3.Transform(p, restGlobal[n]), Vector3.Transform(p, global[n]));
+					}
+				}
 			}
 
 			var skin = this._json.GetProperty("skins")[0];
@@ -238,7 +276,7 @@ public sealed class AnimationExportTests : IDisposable
 				jointMatrix[j] = m * global[joints[j]];
 			}
 
-			foreach (var mesh in this._json.GetProperty("meshes").EnumerateArray())
+			foreach (var mesh in this.SkinnedMeshes())
 			{
 				foreach (var primitive in mesh.GetProperty("primitives").EnumerateArray())
 				{
@@ -258,13 +296,24 @@ public sealed class AnimationExportTests : IDisposable
 			}
 		}
 
+		private IEnumerable<JsonElement> SkinnedMeshes()
+		{
+			var meshes = this._json.GetProperty("meshes");
+			foreach (var node in this._json.GetProperty("nodes").EnumerateArray())
+			{
+				if (node.TryGetProperty("mesh", out var mesh) && node.TryGetProperty("skin", out _)) yield return meshes[mesh.GetInt32()];
+			}
+		}
+
+		public Int32 UnskinnedMeshNodes() => this._json.GetProperty("nodes").EnumerateArray().Count(n => n.TryGetProperty("mesh", out _) && !n.TryGetProperty("skin", out _));
+
 		/// <summary>
 		/// How many vertices follow more than one joint
 		/// </summary>
 		public Int32 BlendedVertices()
 		{
 			var count = 0;
-			foreach (var mesh in this._json.GetProperty("meshes").EnumerateArray())
+			foreach (var mesh in this.SkinnedMeshes())
 			{
 				foreach (var primitive in mesh.GetProperty("primitives").EnumerateArray())
 				{

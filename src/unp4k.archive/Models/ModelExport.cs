@@ -147,7 +147,8 @@ namespace unp4k.archive.Models
 		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
 		/// <param name="includeAnimations">Rig the model and put in every animation it has (the game's actions, then each clip), with their sounds as .wav files beside it</param>
 		/// <param name="animations">These animations instead (a composition, say); null for all of them</param>
-		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null, Boolean includeAnimations = false, IReadOnlyList<ExportAnimation>? animations = null)
+		/// <param name="rig">With animations: fitted items nested under the joints that carry them (Blender, Godot, Unity), or every mesh skinned (Unreal)</param>
+		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null, Boolean includeAnimations = false, IReadOnlyList<ExportAnimation>? animations = null, ExportRig rig = ExportRig.Nested)
 		{
 			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors, loadoutEntity: loadoutEntity);
 			var warnings = new List<String>(loaded.Warnings);
@@ -159,7 +160,7 @@ namespace unp4k.archive.Models
 				animator = ModelLoader.FindShipAnimations(loaded, model, cancellationToken);
 			}
 
-			return WriteGltf(loaded, ModelLoader.TopRoot(model), path, animator, animator == null ? null : animations ?? ExportAnimation.All(animator), textureSize, warnings, cancellationToken);
+			return WriteGltf(loaded, ModelLoader.TopRoot(model), path, animator, animator == null ? null : animations ?? ExportAnimation.All(animator), textureSize, warnings, rig, cancellationToken);
 		}
 
 		/// <summary>
@@ -187,10 +188,10 @@ namespace unp4k.archive.Models
 			if (skipped > 0) warnings.Add($"{skipped} clip{(skipped == 1 ? " plays" : "s play")} on another model: left out");
 
 			var animator = ShipAnimator.ForRig(model, clips);
-			return WriteGltf(model, ModelLoader.TopRoot(animationFile), path, animator, ExportAnimation.All(animator), textureSize, warnings, cancellationToken);
+			return WriteGltf(model, ModelLoader.TopRoot(animationFile), path, animator, ExportAnimation.All(animator), textureSize, warnings, ExportRig.Skinned, cancellationToken);
 		}
 
-		private static ModelExportResult WriteGltf(LoadedModel loaded, VfsFolder root, String path, ShipAnimator? animator, IReadOnlyList<ExportAnimation>? animations, Int32 textureSize, List<String> warnings, CancellationToken cancellationToken)
+		private static ModelExportResult WriteGltf(LoadedModel loaded, VfsFolder root, String path, ShipAnimator? animator, IReadOnlyList<ExportAnimation>? animations, Int32 textureSize, List<String> warnings, ExportRig rig, CancellationToken cancellationToken)
 		{
 			var binary = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
 			var name = Path.GetFileNameWithoutExtension(path);
@@ -251,7 +252,9 @@ namespace unp4k.archive.Models
 			// Animated: one skeleton for every moving part, and every mesh skinned to it
 			var skeleton = animator != null && animations is { Count: > 0 } ? ExportSkeleton.Build(loaded, animator) : null;
 
-			Int32? Mesh(String meshName, ArraySegment<IvoSubmesh> submeshes, Matrix4x4? transform)
+			Int32? Mesh(String meshName, ArraySegment<IvoSubmesh> submeshes, Matrix4x4? transform) => SkinnedMesh(meshName, submeshes, transform, skeleton != null);
+
+			Int32? SkinnedMesh(String meshName, ArraySegment<IvoSubmesh> submeshes, Matrix4x4? transform, Boolean skinned)
 			{
 				gltf.BeginMesh(meshName);
 
@@ -265,7 +268,7 @@ namespace unp4k.archive.Models
 
 					var tiling = group.Key >= 0 ? loaded.Materials[group.Key]!.UvTiling : 1;
 					var material = group.Key >= 0 && materialIndex.TryGetValue(group.Key, out var index) ? index : gltf.DefaultMaterial();
-					gltf.AddPrimitive(mesh, group, tiling, material, skeleton != null ? null : transform, skeleton);
+					gltf.AddPrimitive(mesh, group, tiling, material, skinned ? null : transform, skinned ? skeleton : null);
 				}
 
 				return gltf.EndMesh();
@@ -275,7 +278,7 @@ namespace unp4k.archive.Models
 
 			if (skeleton != null)
 			{
-				var exported = WriteAnimated(gltf, loaded, name, skeleton, animator!, animations!, baseSubmeshes, Mesh, cancellationToken);
+				var exported = WriteAnimated(gltf, loaded, name, skeleton, animator!, animations!, baseSubmeshes, SkinnedMesh, rig, cancellationToken);
 				if (gltf.PrimitiveCount == 0) throw new InvalidDataException("Nothing to export: every part of this model is hidden");
 
 				written.AddRange(gltf.Write(path));

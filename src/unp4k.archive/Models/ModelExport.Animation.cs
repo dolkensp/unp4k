@@ -64,6 +64,25 @@ namespace unp4k.archive.Models
 	}
 
 	/// <summary>
+	/// How an animated export is put together
+	/// </summary>
+	public enum ExportRig
+	{
+		/// <summary>
+		/// Fitted items that only move with what they hang from are their own meshes, each a child of
+		/// that joint (so they can still be picked out, hidden or moved); parts that move on their own
+		/// are skinned. Blender, Godot and Unity take this well.
+		/// </summary>
+		Nested,
+
+		/// <summary>
+		/// Every mesh skinned to the one skeleton: what Unreal's glTF import takes best (attached meshes
+		/// would come in apart from the skeletal mesh)
+		/// </summary>
+		Skinned,
+	}
+
+	/// <summary>
 	/// A model's moving parts as one skeleton for export. Every joint is placed where its part turns
 	/// (its rest transform, model space) and posed from the animator: each moving part's bones (a
 	/// skinned leg's, or a rigid node's), and each fitted item's carrier (what moves it with the node
@@ -89,11 +108,20 @@ namespace unp4k.archive.Models
 		public UInt16[] VertexJoints { get; }
 		public Single[] VertexWeights { get; }
 
-		private ExportSkeleton(IReadOnlyList<Joint> joints, UInt16[] vertexJoints, Single[] vertexWeights)
+		/// <summary>
+		/// Each fitted item's joint (what carries it), and whether it moves on its own (a rig of its own:
+		/// a gear leg, a seat) rather than only with what it hangs from
+		/// </summary>
+		public IReadOnlyList<Int32> Carriers { get; }
+		public IReadOnlyList<Boolean> Animated { get; }
+
+		private ExportSkeleton(IReadOnlyList<Joint> joints, UInt16[] vertexJoints, Single[] vertexWeights, IReadOnlyList<Int32> carriers, IReadOnlyList<Boolean> animated)
 		{
 			this.Joints = joints;
 			this.VertexJoints = vertexJoints;
 			this.VertexWeights = vertexWeights;
+			this.Carriers = carriers;
+			this.Animated = animated;
 		}
 
 		public static ExportSkeleton Build(LoadedModel loaded, ShipAnimator animator)
@@ -154,7 +182,7 @@ namespace unp4k.archive.Models
 
 				var index = a;
 				var placed = attachment.World;
-				joints.Add(new Joint(Unique(attachment.Port), parent, placed, pose => pose.Carried[index] is { } carried ? placed * carried : placed));
+				joints.Add(new Joint(Unique(attachment.Port + " item"), parent, placed, pose => pose.Carried[index] is { } carried ? placed * carried : placed));
 				carriers[a] = joints.Count - 1;
 
 				var member = animator.Members.ToList().FindIndex(m => m.Attachment == a);
@@ -197,7 +225,8 @@ namespace unp4k.archive.Models
 				}
 			}
 
-			return new ExportSkeleton(joints, vertexJoints, vertexWeights);
+			var animated = Enumerable.Range(0, attachments.Count).Select(a => animator.Members.Any(m => m.Attachment == a)).ToList();
+			return new ExportSkeleton(joints, vertexJoints, vertexWeights, carriers, animated);
 		}
 
 		/// <summary>
@@ -234,7 +263,7 @@ namespace unp4k.archive.Models
 		/// baked; the number of animations written
 		/// </summary>
 		private static Int32 WriteAnimated(GltfBuilder gltf, LoadedModel loaded, String name, ExportSkeleton skeleton, ShipAnimator animator,
-			IReadOnlyList<ExportAnimation> animations, Int32 baseSubmeshes, Func<String, ArraySegment<IvoSubmesh>, Matrix4x4?, Int32?> mesh, CancellationToken cancellationToken)
+			IReadOnlyList<ExportAnimation> animations, Int32 baseSubmeshes, Func<String, ArraySegment<IvoSubmesh>, Matrix4x4?, Boolean, Int32?> mesh, ExportRig rig, CancellationToken cancellationToken)
 		{
 			var rootNode = gltf.AddNode(name, null, null, null);
 
@@ -251,12 +280,26 @@ namespace unp4k.archive.Models
 
 			// The meshes, each skinned
 			var model = loaded.Mesh;
-			var baseMesh = mesh(name, new ArraySegment<IvoSubmesh>(model.Submeshes, 0, baseSubmeshes), null);
+			var baseMesh = mesh(name, new ArraySegment<IvoSubmesh>(model.Submeshes, 0, baseSubmeshes), null, true);
 			gltf.SetMesh(gltf.AddNode($"{name} mesh", null, null, rootNode), baseMesh, skin);
 
-			foreach (var attachment in loaded.Attachments)
+			for (var a = 0; a < loaded.Attachments.Count; a++)
 			{
-				var itemMesh = mesh(attachment.Entry.ClassName ?? attachment.Port, new ArraySegment<IvoSubmesh>(model.Submeshes, attachment.FirstSubmesh, attachment.SubmeshCount), null);
+				var attachment = loaded.Attachments[a];
+				var itemName = attachment.Entry.ClassName ?? attachment.Port;
+				var submeshes = new ArraySegment<IvoSubmesh>(model.Submeshes, attachment.FirstSubmesh, attachment.SubmeshCount);
+
+				// Nested: an item that only moves with what it hangs from is its own mesh, in its own
+				// space, under the joint that carries it (at the item's place: the joint rests there)
+				if (rig == ExportRig.Nested && !skeleton.Animated[a])
+				{
+					var toItem = Matrix4x4.Invert(attachment.World, out var inverse) ? inverse : Matrix4x4.Identity;
+					var rigid = mesh(itemName, submeshes, toItem, false);
+					if (rigid != null) gltf.AddNode(itemName, rigid, null, joints[skeleton.Carriers[a]]);
+					continue;
+				}
+
+				var itemMesh = mesh(itemName, submeshes, null, true);
 				if (itemMesh != null) gltf.SetMesh(gltf.AddNode(attachment.Port, null, null, rootNode), itemMesh, skin);
 			}
 

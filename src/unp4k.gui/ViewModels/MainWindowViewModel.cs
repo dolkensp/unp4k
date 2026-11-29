@@ -1353,7 +1353,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 				var result = IsAnimation(file)
 					? unp4k.archive.Models.ModelExport.WriteAnimationGltf(file, target, cancellationToken: token)
 					: unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors, loadoutEntity: loadoutEntity,
-						includeAnimations: this.Preview.ExportAnimations, animations: animations);
+						includeAnimations: this.Preview.ExportAnimations, animations: animations,
+						// Unreal takes a skeletal mesh best with everything skinned; the others keep items as their own nodes
+						rig: kind == ModelExportKind.Unreal ? unp4k.archive.Models.ExportRig.Skinned : unp4k.archive.Models.ExportRig.Nested);
 				var moving = result.Animations > 0 ? $"{result.Animations} animation{(result.Animations == 1 ? "" : "s")}, " : String.Empty;
 				return ($"{moving}{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}", result.Warnings);
 		}
