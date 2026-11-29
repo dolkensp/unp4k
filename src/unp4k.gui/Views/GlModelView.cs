@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Numerics;
 using System.Runtime.InteropServices;
 using Avalonia;
@@ -59,10 +60,16 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 	private delegate* unmanaged<Single, Single, void> _polygonOffset;
 	private delegate* unmanaged<Int32, Single, Single, Single, Single, void> _uniform4f;
 	private delegate* unmanaged<Int32, Single, Single, Single, void> _uniform3f;
+	private delegate* unmanaged<Int32, Single, Single, void> _uniform2f;
+	private delegate* unmanaged<Int32, Int32, Single*, void> _uniform4fv;
 	private delegate* unmanaged<Int32, IntPtr> _getString;
 
 	private Int32 _program, _vertexArray, _vertexBuffer, _indexBuffer;
-	private Int32 _uViewProjection, _uTexture, _uHasTexture, _uColor, _uCutoff, _uLight, _uEye, _uBlend, _uUnlit, _uUvScale;
+	private Int32 _uViewProjection, _uTexture, _uHasTexture, _uColor, _uCutoff, _uLight, _uEye, _uBlend, _uUnlit, _uUvScale, _uLights, _uLightCount, _uBase;
+
+	// Interior lights for the shader: three vec4s each (position and radius; colour and the cone's
+	// inner cosine; direction and the outer cosine, -1 for every way, -2 for ambient)
+	private readonly Single[] _lightData = new Single[PreviewLighting.MaxLights * 12];
 	private Boolean _initialised;
 	private Boolean _failed;
 
@@ -80,6 +87,11 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 	public ModelCamera Camera { get; set; } = new();
 
 	public ModelViewMode Mode { get; set; }
+
+	/// <summary>
+	/// Light the model with its interior lights (when it has any)
+	/// </summary>
+	public Boolean ShowLights { get; set; }
 
 	/// <summary>
 	/// Draws the current camera and mode
@@ -140,6 +152,8 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			this._polygonOffset = (delegate* unmanaged<Single, Single, void>)Require(gl, "glPolygonOffset");
 			this._uniform4f = (delegate* unmanaged<Int32, Single, Single, Single, Single, void>)Require(gl, "glUniform4f");
 			this._uniform3f = (delegate* unmanaged<Int32, Single, Single, Single, void>)Require(gl, "glUniform3f");
+			this._uniform2f = (delegate* unmanaged<Int32, Single, Single, void>)Require(gl, "glUniform2f");
+			this._uniform4fv = (delegate* unmanaged<Int32, Int32, Single*, void>)Require(gl, "glUniform4fv");
 			this._getString = (delegate* unmanaged<Int32, IntPtr>)Require(gl, "glGetString");
 
 			this._program = this.BuildProgram(gl);
@@ -218,8 +232,9 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			""";
 
 		// Flat shading from screen-space derivatives (no vertex normals needed), lit from over the
-		// viewer's shoulder on both sides, with a soft highlight
-		const String fragment = """
+		// viewer's shoulder on both sides, with a soft highlight; and the interior lights, as
+		// PreviewLighting.At does (a face catches a light only on the side facing the viewer)
+		var fragment = """
 			in vec3 vPosition;
 			in vec2 vUv;
 			uniform sampler2D uTexture;
@@ -231,6 +246,9 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			uniform float uUvScale;
 			uniform vec3 uLight;
 			uniform vec3 uEye;
+			uniform vec2 uBase;
+			uniform int uLightCount;
+			uniform vec4 uLights[MAX_LIGHTS * 3];
 			out vec4 fragColor;
 			void main()
 			{
@@ -241,12 +259,37 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 				vec3 normal = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
 				float diffuse = abs(dot(normal, uLight));
 				vec3 halfway = normalize(uLight + normalize(uEye - vPosition));
-				float specular = pow(abs(dot(normal, halfway)), 40.0) * 0.18;
+				float specular = pow(abs(dot(normal, halfway)), 40.0) * 0.18 * (uBase.y / 0.72);
 
-				vec3 color = texel.rgb * uColor.rgb * (0.28 + 0.72 * diffuse) + specular;
+				vec3 lit = vec3(uBase.x + uBase.y * diffuse);
+				if (uLightCount > 0)
+				{
+					vec3 facing = dot(normal, uEye - vPosition) < 0.0 ? -normal : normal;
+					for (int i = 0; i < MAX_LIGHTS; i++)
+					{
+						if (i >= uLightCount) break;
+						vec4 place = uLights[i * 3];
+						vec4 colour = uLights[i * 3 + 1];
+						vec4 aim = uLights[i * 3 + 2];
+
+						vec3 toLight = place.xyz - vPosition;
+						float distanceSquared = dot(toLight, toLight);
+						float radiusSquared = place.w * place.w;
+						if (distanceSquared >= radiusSquared) continue;
+
+						float dist = sqrt(distanceSquared);
+						vec3 direction = dist > 0.00001 ? toLight / dist : facing;
+						float window = 1.0 - distanceSquared / radiusSquared;
+						float catches = aim.w < -1.5 ? 0.6 : max(dot(facing, direction), 0.0);
+						float cone = aim.w > -0.999 ? smoothstep(aim.w, colour.w, dot(-direction, aim.xyz)) : 1.0;
+						lit += colour.rgb * (window * window * catches * cone * GAIN);
+					}
+				}
+
+				vec3 color = texel.rgb * uColor.rgb * lit + specular;
 				fragColor = vec4(color, uBlend == 1 ? uColor.a * texel.a : 1.0);
 			}
-			""";
+			""".Replace("MAX_LIGHTS", PreviewLighting.MaxLights.ToString(CultureInfo.InvariantCulture)).Replace("GAIN", PreviewLighting.Gain.ToString("0.0###", CultureInfo.InvariantCulture));
 
 		var vertexShader = gl.CreateShader(GL_VERTEX_SHADER);
 		var error = gl.CompileShaderAndGetError(vertexShader, header + vertex);
@@ -277,6 +320,9 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 		this._uUvScale = gl.GetUniformLocationString(program, "uUvScale");
 		this._uLight = gl.GetUniformLocationString(program, "uLight");
 		this._uEye = gl.GetUniformLocationString(program, "uEye");
+		this._uBase = gl.GetUniformLocationString(program, "uBase");
+		this._uLightCount = gl.GetUniformLocationString(program, "uLightCount");
+		this._uLights = gl.GetUniformLocationString(program, "uLights");
 		return program;
 	}
 
@@ -403,6 +449,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			gl.UniformMatrix4fv(this._uViewProjection, 1, false, &matrix);
 			this._uniform3f(this._uLight, view.Light.X, view.Light.Y, view.Light.Z);
 			this._uniform3f(this._uEye, view.Eye.X, view.Eye.Y, view.Eye.Z);
+			this.SetLights(gl, model, view.Eye);
 			gl.Uniform1i(this._uTexture, 0);
 			gl.ActiveTexture(GL_TEXTURE0);
 
@@ -461,6 +508,34 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 		{
 			this.Fail(ex.Message);
 		}
+	}
+
+	/// <summary>
+	/// The interior lights nearest the viewer, for the shader (none unless they are shown)
+	/// </summary>
+	private void SetLights(GlInterface gl, LoadedModel model, Vector3 eye)
+	{
+		var lights = this.ShowLights && this.Mode != ModelViewMode.Wireframe ? PreviewLighting.Nearest(ModelRenderer.LightsOf(model), eye) : Array.Empty<PreviewLight>();
+		if (lights.Length == 0)
+		{
+			gl.Uniform1i(this._uLightCount, 0);
+			this._uniform2f(this._uBase, 0.28f, 0.72f);
+			return;
+		}
+
+		var data = this._lightData;
+		for (var i = 0; i < lights.Length; i++)
+		{
+			var light = lights[i];
+			var o = i * 12;
+			data[o] = light.Position.X; data[o + 1] = light.Position.Y; data[o + 2] = light.Position.Z; data[o + 3] = light.Radius;
+			data[o + 4] = light.Color.X; data[o + 5] = light.Color.Y; data[o + 6] = light.Color.Z; data[o + 7] = light.CosInner;
+			data[o + 8] = light.Direction.X; data[o + 9] = light.Direction.Y; data[o + 10] = light.Direction.Z; data[o + 11] = light.Ambient ? -2 : light.CosOuter;
+		}
+
+		fixed (Single* pointer = data) this._uniform4fv(this._uLights, lights.Length * 3, pointer);
+		gl.Uniform1i(this._uLightCount, lights.Length);
+		this._uniform2f(this._uBase, PreviewLighting.LitAmbient, PreviewLighting.LitDiffuse);
 	}
 
 	private Boolean _snapshotTaken;

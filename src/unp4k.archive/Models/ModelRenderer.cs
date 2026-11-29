@@ -109,15 +109,24 @@ namespace unp4k.archive.Models
 	/// </summary>
 	public static class ModelRenderer
 	{
+		private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Collections.Generic.IReadOnlyList<PlacedLight>, PreviewLight[]> PreviewLights = new();
+
 		/// <summary>
-		/// Renders into <paramref name="pixels"/> (RGBA, little-endian: red in the low byte)
+		/// The model's interior lights as the preview draws them (worked out once per model)
 		/// </summary>
-		public static void Render(LoadedModel model, ModelCamera camera, Int32 width, Int32 height, UInt32[] pixels, ModelViewMode mode = ModelViewMode.Textured)
+		public static PreviewLight[] LightsOf(LoadedModel model) => model.Lights.Count == 0 ? Array.Empty<PreviewLight>() : PreviewLights.GetValue(model.Lights, PreviewLighting.Of);
+
+		/// <summary>
+		/// Renders into <paramref name="pixels"/> (RGBA, little-endian: red in the low byte), lit by
+		/// the model's interior lights when <paramref name="lights"/> is set and it has any
+		/// </summary>
+		public static void Render(LoadedModel model, ModelCamera camera, Int32 width, Int32 height, UInt32[] pixels, ModelViewMode mode = ModelViewMode.Textured, Boolean lights = false)
 		{
 			if (pixels.Length < width * height) throw new ArgumentException("Pixel buffer is too small", nameof(pixels));
 
 			var mesh = model.Mesh;
-			var (viewProjection, _, light, near) = camera.ViewFor(model, width / (Single)height);
+			var (viewProjection, eye, light, near) = camera.ViewFor(model, width / (Single)height);
+			var lit = lights && mode != ModelViewMode.Wireframe ? PreviewLighting.Nearest(LightsOf(model), eye) : Array.Empty<PreviewLight>();
 
 			// Project every vertex once
 			var count = mesh.Positions.Length;
@@ -188,7 +197,7 @@ namespace unp4k.archive.Models
 						}
 						else
 						{
-							DrawTriangle(mesh, material, screen, a, b, c, light, width, top, bottom, pixels, depth, glass);
+							DrawTriangle(mesh, material, screen, a, b, c, light, width, top, bottom, pixels, depth, glass, lit, eye);
 						}
 					}
 				}
@@ -236,7 +245,7 @@ namespace unp4k.archive.Models
 			return 0xFF000000u | b << 16 | g << 8 | r;
 		}
 
-		private static void DrawTriangle(IvoModel mesh, ModelMaterial? material, Vector4[] screen, Int32 a, Int32 b, Int32 c, Vector3 light, Int32 width, Int32 top, Int32 bottom, UInt32[] pixels, Single[] depth, Boolean glass = false)
+		private static void DrawTriangle(IvoModel mesh, ModelMaterial? material, Vector4[] screen, Int32 a, Int32 b, Int32 c, Vector3 light, Int32 width, Int32 top, Int32 bottom, UInt32[] pixels, Single[] depth, Boolean glass, PreviewLight[] lights, Vector3 eye)
 		{
 			var s0 = screen[a];
 			var s1 = screen[b];
@@ -262,6 +271,22 @@ namespace unp4k.archive.Models
 			var normal = Vector3.Cross(mesh.Positions[b] - p0, mesh.Positions[c] - p0);
 			var length = normal.Length();
 			var shade = length > 0 ? 0.28f + 0.72f * MathF.Abs(Vector3.Dot(normal / length, light)) : 0.6f;
+
+			// Interior lights: worked out at each corner (the face's normal turned to the viewer) and
+			// blended across the face
+			Vector3 lightA = default, lightB = default, lightC = default;
+			var corners = lights.Length > 0;
+			if (corners)
+			{
+				var facing = length > 0 ? normal / length : Vector3.UnitZ;
+				if (Vector3.Dot(facing, eye - p0) < 0) facing = -facing;
+
+				var baseLight = new Vector3(PreviewLighting.LitAmbient + PreviewLighting.LitDiffuse * MathF.Abs(Vector3.Dot(facing, light)));
+				lightA = baseLight + PreviewLighting.At(lights, mesh.Positions[a], facing);
+				lightB = baseLight + PreviewLighting.At(lights, mesh.Positions[b], facing);
+				lightC = baseLight + PreviewLighting.At(lights, mesh.Positions[c], facing);
+				shade = 1;
+			}
 
 			var texture = material?.Texture;
 			var color = (material?.Color ?? new Vector3(0.75f)) * shade * 255;
@@ -299,6 +324,34 @@ namespace unp4k.archive.Models
 					var z = w0 * s0.Z + w1 * s1.Z + w2 * s2.Z;
 					var index = row + x;
 					if (z >= depth[index]) continue;
+
+					if (corners)
+					{
+						var lightHere = w0 * lightA + w1 * lightB + w2 * lightC;
+						Vector3 surface;
+						if (texture == null)
+						{
+							surface = material?.Color ?? new Vector3(0.75f);
+						}
+						else
+						{
+							var iw = w0 * s0.W + w1 * s1.W + w2 * s2.W;
+							var tu = (w0 * uv0.X + w1 * uv1.X + w2 * uv2.X) / iw;
+							var tv = (w0 * uv0.Y + w1 * uv1.Y + w2 * uv2.Y) / iw;
+							tu -= MathF.Floor(tu);
+							tv -= MathF.Floor(tv);
+							var sample = texture[Math.Min(textureHeight - 1, (Int32)(tv * textureHeight)) * textureWidth + Math.Min(textureWidth - 1, (Int32)(tu * textureWidth))];
+							if ((sample >> 24) < cutoff) continue;
+							surface = new Vector3(sample & 0xFF, (sample >> 8) & 0xFF, (sample >> 16) & 0xFF) / 255 * (material?.Color ?? Vector3.One);
+						}
+
+						var shaded = surface * lightHere * 255;
+						var pixel = 0xFF000000u | (UInt32)Math.Clamp(shaded.Z, 0, 255) << 16 | (UInt32)Math.Clamp(shaded.Y, 0, 255) << 8 | (UInt32)Math.Clamp(shaded.X, 0, 255);
+						if (glass) { pixels[index] = Blend(pixels[index], pixel); continue; }
+						depth[index] = z;
+						pixels[index] = pixel;
+						continue;
+					}
 
 					if (texture == null)
 					{

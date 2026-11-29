@@ -25,6 +25,11 @@ namespace unp4k.archive.Models
 		/// How many animations went in (0 for a model exported still)
 		/// </summary>
 		public Int32 Animations { get; init; }
+
+		/// <summary>
+		/// How many interior lights went in
+		/// </summary>
+		public Int32 Lights { get; init; }
 	}
 
 	/// <summary>
@@ -148,7 +153,10 @@ namespace unp4k.archive.Models
 		/// <param name="includeAnimations">Rig the model and put in every animation it has (the game's actions, then each clip), with their sounds as .wav files beside it</param>
 		/// <param name="animations">These animations instead (a composition, say); null for all of them</param>
 		/// <param name="rig">With animations: fitted items nested under the joints that carry them (Blender, Godot, Unity), or every mesh skinned (Unreal)</param>
-		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null, Boolean includeAnimations = false, IReadOnlyList<ExportAnimation>? animations = null, ExportRig rig = ExportRig.Nested)
+		/// <param name="includeLights">With interiors: their lights, as glTF lights (KHR_lights_punctual), under a "Lights" node</param>
+		/// <param name="includeSounds">With animations: each animation's sounds as a .wav beside the model</param>
+		/// <param name="mergeMeshes">Without animations: the whole model (fitted items and interior too) as one mesh, rather than each item its own</param>
+		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null, Boolean includeAnimations = false, IReadOnlyList<ExportAnimation>? animations = null, ExportRig rig = ExportRig.Nested, Boolean includeLights = true, Boolean includeSounds = true, Boolean mergeMeshes = false)
 		{
 			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors, loadoutEntity: loadoutEntity);
 			var warnings = new List<String>(loaded.Warnings);
@@ -160,7 +168,7 @@ namespace unp4k.archive.Models
 				animator = ModelLoader.FindShipAnimations(loaded, model, cancellationToken);
 			}
 
-			return WriteGltf(loaded, ModelLoader.TopRoot(model), path, animator, animator == null ? null : animations ?? ExportAnimation.All(animator), textureSize, warnings, rig, cancellationToken);
+			return WriteGltf(loaded, ModelLoader.TopRoot(model), path, animator, animator == null ? null : animations ?? ExportAnimation.All(animator), textureSize, warnings, rig, cancellationToken, includeLights, includeSounds, mergeMeshes);
 		}
 
 		/// <summary>
@@ -168,7 +176,7 @@ namespace unp4k.archive.Models
 		/// play on (a character for its skeleton, or the ship part), rigged, with each clip that plays on
 		/// it as an animation, and their sounds as .wav files beside it
 		/// </summary>
-		public static ModelExportResult WriteAnimationGltf(VfsFile animationFile, String path, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default)
+		public static ModelExportResult WriteAnimationGltf(VfsFile animationFile, String path, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeSounds = true)
 		{
 			var animation = ModelLoader.LoadAnimation(animationFile, textureSize, cancellationToken);
 			if (animation.Clips.Count == 0) throw new InvalidDataException("This file has no clips to export");
@@ -188,10 +196,10 @@ namespace unp4k.archive.Models
 			if (skipped > 0) warnings.Add($"{skipped} clip{(skipped == 1 ? " plays" : "s play")} on another model: left out");
 
 			var animator = ShipAnimator.ForRig(model, clips);
-			return WriteGltf(model, ModelLoader.TopRoot(animationFile), path, animator, ExportAnimation.All(animator), textureSize, warnings, ExportRig.Skinned, cancellationToken);
+			return WriteGltf(model, ModelLoader.TopRoot(animationFile), path, animator, ExportAnimation.All(animator), textureSize, warnings, ExportRig.Skinned, cancellationToken, includeSounds: includeSounds);
 		}
 
-		private static ModelExportResult WriteGltf(LoadedModel loaded, VfsFolder root, String path, ShipAnimator? animator, IReadOnlyList<ExportAnimation>? animations, Int32 textureSize, List<String> warnings, ExportRig rig, CancellationToken cancellationToken)
+		private static ModelExportResult WriteGltf(LoadedModel loaded, VfsFolder root, String path, ShipAnimator? animator, IReadOnlyList<ExportAnimation>? animations, Int32 textureSize, List<String> warnings, ExportRig rig, CancellationToken cancellationToken, Boolean includeLights = true, Boolean includeSounds = true, Boolean mergeMeshes = false)
 		{
 			var binary = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
 			var name = Path.GetFileNameWithoutExtension(path);
@@ -207,9 +215,13 @@ namespace unp4k.archive.Models
 			// distinct image is made once, in parallel
 			var jobs = new Dictionary<String, Func<(Byte[] Png, String Name)?>>(StringComparer.OrdinalIgnoreCase);
 
-			foreach (var material in loaded.Materials)
+			// Only materials some geometry uses (an interior's parts each bring their whole .mtl)
+			var used = new HashSet<Int32>();
+			foreach (var submesh in loaded.Mesh.Submeshes) if (submesh.MaterialIndex >= 0 && submesh.MaterialIndex < loaded.Materials.Count) used.Add(submesh.MaterialIndex);
+
+			foreach (var m in used)
 			{
-				if (material is not { Hidden: false }) continue;
+				if (loaded.Materials[m] is not { Hidden: false } material) continue;
 
 				if (material is { Texture: { } pixels, TexturePath: { } texturePath })
 				{
@@ -235,14 +247,19 @@ namespace unp4k.archive.Models
 				return textures[key] = gltf.AddTexture(made.Png, made.Name);
 			}
 
-			for (var m = 0; m < loaded.Materials.Count; m++)
+			// Each material when first used; materials alike in everything glTF keeps written once
+			// (an interior repeats the same few across hundreds of parts)
+			var alike = new Dictionary<(String, Vector3, Byte, Boolean, Boolean, Int32?, Int32?), Int32>();
+			Int32 MaterialOf(Int32 m)
 			{
-				cancellationToken.ThrowIfCancellationRequested();
-				if (loaded.Materials[m] is not { Hidden: false } material) continue;
+				if (materialIndex.TryGetValue(m, out var existing)) return existing;
+				var material = loaded.Materials[m]!;
 
 				var diffuse = material.Texture != null ? Texture(material.TexturePath) : null;
 				var normal = Texture(material.Textures.FirstOrDefault(t => IsNormalMap(t.File))?.File);
-				materialIndex[m] = gltf.AddMaterial(material, diffuse, normal);
+				var key = (material.Name, material.Color, material.AlphaCutoff, material.IsGlass, material.IsDecal, diffuse, normal);
+				if (!alike.TryGetValue(key, out var index)) alike[key] = index = gltf.AddMaterial(material, diffuse, normal);
+				return materialIndex[m] = index;
 			}
 
 			// Geometry: a mesh for the model and one for each item on it, each with a primitive per
@@ -267,7 +284,7 @@ namespace unp4k.archive.Models
 					cancellationToken.ThrowIfCancellationRequested();
 
 					var tiling = group.Key >= 0 ? loaded.Materials[group.Key]!.UvTiling : 1;
-					var material = group.Key >= 0 && materialIndex.TryGetValue(group.Key, out var index) ? index : gltf.DefaultMaterial();
+					var material = group.Key >= 0 && loaded.Materials[group.Key] is { Hidden: false } ? MaterialOf(group.Key) : gltf.DefaultMaterial();
 					gltf.AddPrimitive(mesh, group, tiling, material, skinned ? null : transform, skinned ? skeleton : null);
 				}
 
@@ -276,20 +293,26 @@ namespace unp4k.archive.Models
 
 			var baseSubmeshes = loaded.Attachments.Count > 0 ? loaded.Attachments.Min(a => a.FirstSubmesh) : mesh.Submeshes.Length;
 
+			// The interior comes after the fitted items (with none, it is part of the model's own range)
+			var interior = loaded.Attachments.Count > 0 ? loaded.Attachments.Max(a => a.FirstSubmesh + a.SubmeshCount) : mesh.Submeshes.Length;
+			var interiorRange = new ArraySegment<IvoSubmesh>(mesh.Submeshes, interior, mesh.Submeshes.Length - interior);
+
 			if (skeleton != null)
 			{
-				var exported = WriteAnimated(gltf, loaded, name, skeleton, animator!, animations!, baseSubmeshes, SkinnedMesh, rig, cancellationToken);
+				var exported = WriteAnimated(gltf, loaded, name, skeleton, animator!, animations!, baseSubmeshes, interiorRange, SkinnedMesh, rig, cancellationToken);
 				if (gltf.PrimitiveCount == 0) throw new InvalidDataException("Nothing to export: every part of this model is hidden");
+				var animatedLights = includeLights ? gltf.AddLights(loaded.Lights) : 0;
 
 				written.AddRange(gltf.Write(path));
-				written.AddRange(WriteSounds(root, path, animations!, warnings, cancellationToken));
-				return new ModelExportResult(path, written.Count, textures.Count, warnings) { Animations = exported };
+				if (includeSounds) written.AddRange(WriteSounds(root, path, animations!, warnings, cancellationToken));
+				return new ModelExportResult(path, written.Count, textures.Count, warnings) { Animations = exported, Lights = animatedLights };
 			}
 
-			var rootNode = gltf.AddNode(name, Mesh(name, new ArraySegment<IvoSubmesh>(mesh.Submeshes, 0, baseSubmeshes), null), null, null);
+			// Merged: every submesh (items and interior included) in the one mesh, as placed
+			var rootNode = gltf.AddNode(name, Mesh(name, new ArraySegment<IvoSubmesh>(mesh.Submeshes, 0, mergeMeshes ? mesh.Submeshes.Length : baseSubmeshes), null), null, null);
 			var nodes = new Int32[loaded.Attachments.Count];
 
-			for (var a = 0; a < loaded.Attachments.Count; a++)
+			for (var a = 0; a < (mergeMeshes ? 0 : loaded.Attachments.Count); a++)
 			{
 				// Each item in its own space (its vertices are in place in the model), placed by its node
 				var attachment = loaded.Attachments[a];
@@ -299,10 +322,13 @@ namespace unp4k.archive.Models
 				nodes[a] = gltf.AddNode(attachment.Port, itemMesh, attachment.Local, attachment.Parent >= 0 ? nodes[attachment.Parent] : rootNode);
 			}
 
+			if (!mergeMeshes && interiorRange.Count > 0 && Mesh("Interior", interiorRange, null) is { } interiorMesh) gltf.AddNode("Interior", interiorMesh, null, rootNode);
+
 			if (gltf.PrimitiveCount == 0) throw new InvalidDataException("Nothing to export: every part of this model is hidden");
+			var lights = includeLights ? gltf.AddLights(loaded.Lights) : 0;
 
 			written.AddRange(gltf.Write(path));
-			return new ModelExportResult(path, written.Count, textures.Count, warnings);
+			return new ModelExportResult(path, written.Count, textures.Count, warnings) { Lights = lights };
 		}
 
 		private static Boolean IsNormalMap(String file)
@@ -365,6 +391,7 @@ namespace unp4k.archive.Models
 				public Vector3? Translation;
 				public Quaternion? Rotation;
 				public Int32? Skin;
+				public Int32? Light;
 				public readonly List<Int32> Children = new();
 				public Boolean IsChild;
 			}
@@ -372,6 +399,7 @@ namespace unp4k.archive.Models
 			private readonly List<Node> _nodes = new();
 			private readonly List<Action<Utf8JsonWriter>> _skins = new();
 			private readonly List<Action<Utf8JsonWriter>> _animations = new();
+			private readonly List<Action<Utf8JsonWriter>> _lights = new();
 			private List<Action<Utf8JsonWriter>> _primitives = new();
 			private String _meshName = String.Empty;
 			private Int32 _primitiveCount;
@@ -431,6 +459,93 @@ namespace unp4k.archive.Models
 				var index = this._nodes.Count - 1;
 				if (parent is { } p) this._nodes[p].Children.Add(index);
 				return index;
+			}
+
+			/// <summary>
+			/// glTF candela for an authored CryEngine light intensity of 1 (there is no fixed relation:
+			/// the game's exposure adapts; this matches StarBreaker's exports)
+			/// </summary>
+			public const Single CandelaPerIntensity = 1500;
+
+			/// <summary>
+			/// Adds the lights (in the model's space) as KHR_lights_punctual lights, each on its own
+			/// node under one "Lights" node: projectors as spots (their cone), planar lights as
+			/// half-space spots, omni and ambient lights as points (ambient at a quarter), with their
+			/// reach as the range. Each light's settings as authored go in its extras. Returns how many.
+			/// </summary>
+			public Int32 AddLights(IReadOnlyList<PlacedLight> lights)
+			{
+				if (lights.Count == 0) return 0;
+
+				var group = this.AddNode("Lights", null, null, null);
+				var count = 0;
+				foreach (var light in lights)
+				{
+					var settings = light.Light;
+					var state = settings.Default;
+
+					// glTF lights shine along the node's -Z: in CryEngine space (Z-up) that is +Y, turned onto the light's +X
+					if (!Matrix4x4.Decompose(light.Transform, out _, out var rotation, out var translation)) (rotation, translation) = (Quaternion.Identity, light.Position);
+					var placement = Matrix4x4.CreateRotationZ(-MathF.PI / 2) * Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(translation);
+
+					var type = settings.Kind switch
+					{
+						SocLightKind.Projector when settings.Fov is > 0 and < 179.5f => "spot",
+						SocLightKind.Planar => "spot",
+						SocLightKind.Directional => "directional",
+						_ => "point",
+					};
+					var outer = settings.Kind == SocLightKind.Planar ? MathF.PI / 2 * 0.999f : Math.Min(settings.Fov * 0.5f * MathF.PI / 180, MathF.PI / 2 * 0.999f);
+					var intensity = state.Intensity * CandelaPerIntensity * (settings.Kind == SocLightKind.Ambient ? 0.25f : 1);
+					var color = state.Color;
+					var peak = MathF.Max(color.X, MathF.Max(color.Y, color.Z));
+					if (peak > 1) { intensity *= peak; color /= peak; }
+
+					var index = this._lights.Count;
+					this._lights.Add(w =>
+					{
+						w.WriteStartObject();
+						w.WriteString("name", light.Name);
+						w.WriteString("type", type);
+						w.WriteStartArray("color"); w.WriteNumberValue(color.X); w.WriteNumberValue(color.Y); w.WriteNumberValue(color.Z); w.WriteEndArray();
+						w.WriteNumber("intensity", intensity);
+						if (type != "directional" && settings.Radius > 0) w.WriteNumber("range", settings.Radius);
+						if (type == "spot")
+						{
+							w.WriteStartObject("spot");
+							w.WriteNumber("innerConeAngle", outer * 0.8f);
+							w.WriteNumber("outerConeAngle", outer);
+							w.WriteEndObject();
+						}
+
+						w.WriteStartObject("extras");
+						w.WriteString("lightType", settings.Kind.ToString());
+						w.WriteNumber("radius", settings.Radius);
+						if (settings.Fov > 0) w.WriteNumber("fov", settings.Fov);
+						if (settings.Kind == SocLightKind.Planar) { w.WriteNumber("width", settings.Width); w.WriteNumber("height", settings.Height); }
+						w.WriteString("container", light.Container);
+						w.WriteStartArray("states");
+						foreach (var s in settings.States)
+						{
+							w.WriteStartObject();
+							w.WriteString("name", s.Name);
+							w.WriteNumber("intensity", s.Intensity);
+							w.WriteStartArray("color"); w.WriteNumberValue(s.Color.X); w.WriteNumberValue(s.Color.Y); w.WriteNumberValue(s.Color.Z); w.WriteEndArray();
+							if (s.Temperature > 0) w.WriteNumber("temperature", s.Temperature);
+							w.WriteEndObject();
+						}
+
+						w.WriteEndArray();
+						w.WriteEndObject();
+						w.WriteEndObject();
+					});
+
+					var node = this.AddNode(light.Name, null, placement, group);
+					this._nodes[node].Light = index;
+					count++;
+				}
+
+				return count;
 			}
 
 			public void SetMesh(Int32 node, Int32? mesh, Int32? skin)
@@ -782,6 +897,14 @@ namespace unp4k.archive.Models
 					w.WriteString("generator", "unp4k");
 					w.WriteEndObject();
 
+					if (this._lights.Count > 0)
+					{
+						w.WriteStartArray("extensionsUsed"); w.WriteStringValue("KHR_lights_punctual"); w.WriteEndArray();
+						w.WriteStartObject("extensions"); w.WriteStartObject("KHR_lights_punctual");
+						WriteArray(w, "lights", this._lights);
+						w.WriteEndObject(); w.WriteEndObject();
+					}
+
 					w.WriteNumber("scene", 0);
 					w.WriteStartArray("scenes"); w.WriteStartObject(); w.WriteStartArray("nodes");
 					for (var n = 0; n < this._nodes.Count; n++) if (!this._nodes[n].IsChild) w.WriteNumberValue(n);
@@ -816,6 +939,11 @@ namespace unp4k.archive.Models
 						}
 
 						if (children.Count > 0) { w.WriteStartArray("children"); foreach (var child in children) w.WriteNumberValue(child); w.WriteEndArray(); }
+						if (node.Light is { } lightIndex)
+						{
+							w.WriteStartObject("extensions"); w.WriteStartObject("KHR_lights_punctual"); w.WriteNumber("light", lightIndex); w.WriteEndObject(); w.WriteEndObject();
+						}
+
 						w.WriteEndObject();
 					}
 					w.WriteEndArray();

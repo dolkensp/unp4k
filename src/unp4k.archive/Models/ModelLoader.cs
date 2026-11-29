@@ -177,8 +177,13 @@ namespace unp4k.archive.Models
 			Mesh = this.Mesh.WithPositions(positions), Materials = this.Materials, MaterialFile = this.MaterialFile, Source = this.Source,
 			Variant = this.Variant, MaterialFiles = this.MaterialFiles, Parts = this.Parts, PartCount = this.PartCount, Palette = this.Palette,
 			Warnings = this.Warnings, VisibleMin = this.VisibleMin, VisibleMax = this.VisibleMax, VisibleRadius = this.VisibleRadius, Rig = this.Rig,
-			Loadout = this.Loadout, Attachments = this.Attachments,
+			Loadout = this.Loadout, Attachments = this.Attachments, Lights = this.Lights,
 		};
+
+		/// <summary>
+		/// The lights of the model's interiors, when loaded with them, in the model's space
+		/// </summary>
+		public IReadOnlyList<PlacedLight> Lights { get; init; } = Array.Empty<PlacedLight>();
 
 		/// <summary>
 		/// The default loadout found for the model, when loaded with it (null otherwise, or if none was found)

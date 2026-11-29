@@ -162,7 +162,7 @@
       <!-- 3D models, with the animation composer under them (shown with Compose; resizable) -->
       <Grid Name="ModelArea" RowDefinitions="*,Auto,Auto" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}">
       <Panel>
-        <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" PreferGpu="{Binding UseGpu}" AutoOrbit="{Binding AutoOrbit}" Name="ModelPreview"
+        <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" ShowLights="{Binding ShowLights}" PreferGpu="{Binding UseGpu}" AutoOrbit="{Binding AutoOrbit}" Name="ModelPreview"
                             AutomationProperties.Name="3D view" />
 
         <!-- View controls on the model: the view mode top left, the rest top right (wrapping when narrow) -->
@@ -177,6 +177,7 @@
           <WrapPanel Orientation="Horizontal" ItemSpacing="3" LineSpacing="3" HorizontalAlignment="Right">
             <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" IsVisible="{Binding !IsAnimationFile}" />
             <ToggleButton IsChecked="{Binding IncludeInteriors}" ToolTip.Tip="Put the interior, hangars and bays in place (ships' object containers); large ships take a while" Content="Interior" IsVisible="{Binding !IsAnimationFile}" />
+            <ToggleButton IsChecked="{Binding ShowLights}" ToolTip.Tip="Light the ship with its interior lights, the rest dimmed so they show (the nearest 48 to the view)" Content="Lights" IsVisible="{Binding HasLights}" AutomationProperties.Name="Interior lights" />
             <ToggleButton IsChecked="{Binding AutoOrbit, Mode=OneWay}" Command="{Binding ToggleAutoOrbitCommand}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning">
               <StackPanel Orientation="Horizontal" Spacing="4">
                 <PathIcon Data="{StaticResource Icon.Loop}" Width="10" Height="10" />

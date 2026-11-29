@@ -3,6 +3,7 @@ using System.Buffers.Binary;
 using System.Collections.Generic;
 using System.Globalization;
 using System.IO;
+using System.Linq;
 using System.Numerics;
 using System.Text;
 using System.Xml;
@@ -41,7 +42,60 @@ namespace unp4k.archive.Models
 	/// and the geometry it names itself (<c>EntityGeometryResource</c>), if any. Entities that get
 	/// their geometry from their class (<paramref name="ClassGuid"/>, a DataForge record) have none.
 	/// </summary>
-	public readonly record struct SocEntity(String Name, String EntityClass, Guid ClassGuid, Matrix4x4 Transform, String? Geometry, String? Material, String? Palette, Boolean Attached);
+	public readonly record struct SocEntity(String Name, String EntityClass, Guid ClassGuid, Matrix4x4 Transform, String? Geometry, String? Material, String? Palette, Boolean Attached)
+	{
+		/// <summary>
+		/// The light the entity gives (its <c>EntityComponentLight</c>), if any, as the entity sets
+		/// it (what it leaves out takes the light class's defaults: see <see cref="LightComponent"/>)
+		/// </summary>
+		public SocLight? Light { get; init; }
+
+		/// <summary>
+		/// The entity's <c>EntityComponentLight</c> element, to read again over its class's defaults
+		/// </summary>
+		public XmlElement? LightComponent { get; init; }
+	}
+
+	/// <summary>
+	/// The kind of a light (<c>lightType</c>): Omni and SoftOmni shine every way, Projector in a
+	/// cone, Planar from a rectangle, Ambient fills a room softly, Directional like the sun
+	/// </summary>
+	public enum SocLightKind { Omni, SoftOmni, Projector, Planar, Ambient, Directional }
+
+	/// <summary>
+	/// One state of a light (<c>defaultState</c>, <c>auxiliaryState</c>, <c>emergencyState</c>,
+	/// <c>cinematicState</c>, <c>offState</c>): the authored intensity (CryEngine units: about 1 for
+	/// a typical lamp), and the colour (linear RGB, 0-1: the authored colour, tinted by the colour
+	/// temperature when the light uses one)
+	/// </summary>
+	public readonly record struct SocLightState(String Name, Single Intensity, Vector3 Color, Single Temperature);
+
+	/// <summary>
+	/// A light entity's settings (<c>LightComponentParams</c>). It shines along its entity's +X
+	/// axis (a projector's cone, a planar light's face); <paramref name="Radius"/> is how far it
+	/// reaches, <paramref name="Fov"/> a projector's full cone angle in degrees,
+	/// <paramref name="Width"/> × <paramref name="Height"/> a planar light's size, all in metres.
+	/// <see cref="Default"/> is the state the ship is normally in.
+	/// </summary>
+	public sealed record SocLight(SocLightKind Kind, Single Radius, Single Fov, Single Width, Single Height, Single BulbRadius, Boolean CastsShadows, IReadOnlyList<SocLightState> States)
+	{
+		/// <summary>
+		/// The normal state (<c>defaultState</c>; the first lit one if a light has none)
+		/// </summary>
+		public SocLightState Default => this.States.FirstOrDefault(s => s.Name == "defaultState") is { Name: not null } d ? d
+			: this.States.FirstOrDefault(s => s.Intensity > 0) is { Name: not null } lit ? lit : new SocLightState("defaultState", 0, Vector3.One, 0);
+	}
+
+	/// <summary>
+	/// A light placed by an object container: its entity's name, settings, and transform into the
+	/// space the container was read in (it shines along the transform's +X axis)
+	/// </summary>
+	public readonly record struct PlacedLight(String Name, SocLight Light, Matrix4x4 Transform, String Container)
+	{
+		public Vector3 Position => this.Transform.Translation;
+
+		public Vector3 Direction => Vector3.Normalize(Vector3.TransformNormal(Vector3.UnitX, this.Transform));
+	}
 
 	/// <summary>
 	/// A child object container listed in a .socpak's manifest (<c>&lt;ChildObjectContainers&gt;</c>).
@@ -262,6 +316,17 @@ namespace unp4k.archive.Models
 		/// return the model path and an optional material, or null to skip the entity
 		/// </summary>
 		public Func<SocEntity, (String Geometry, String? Material)?>? EntityGeometry { get; init; }
+
+		/// <summary>
+		/// Lights are read too (see <see cref="ObjectContainer.ReadVehicle(XmlElement, VfsFile, ObjectContainerOptions?, ICollection{String}?, ICollection{PlacedLight}?)"/>)
+		/// </summary>
+		public Boolean IncludeLights { get; init; } = true;
+
+		/// <summary>
+		/// A light entity's class defaults (the <c>LightComponentParams</c> of its entity class
+		/// record), by class: what an entity leaves out of its light comes from there
+		/// </summary>
+		public Func<Guid, XmlElement?>? LightDefaults { get; init; }
 	}
 
 	/// <summary>
@@ -281,10 +346,11 @@ namespace unp4k.archive.Models
 		/// vehicle node it hangs from). Problems (missing children, cycles, the depth limit, chunks
 		/// that do not read) go to <paramref name="warnings"/> rather than stopping the reading.
 		/// </summary>
-		public static IReadOnlyList<PlacedGeometry> Read(VfsFile socpakOrSoc, Matrix4x4 transform, ObjectContainerOptions? options = null, ICollection<String>? warnings = null)
+		public static IReadOnlyList<PlacedGeometry> Read(VfsFile socpakOrSoc, Matrix4x4 transform, ObjectContainerOptions? options = null, ICollection<String>? warnings = null, ICollection<PlacedLight>? lights = null)
 		{
 			var reader = new Reader(options ?? new ObjectContainerOptions(), ModelLoader.TopRoot(socpakOrSoc), warnings);
 			reader.Container(socpakOrSoc, transform, 0);
+			if (lights != null) foreach (var light in reader.Lights) lights.Add(light);
 			return reader.Placed;
 		}
 
@@ -292,9 +358,10 @@ namespace unp4k.archive.Models
 		/// The object containers of a vehicle placed by its entity record (DataForge XML of an
 		/// <c>EntityClassDefinition</c> with <c>SVehicleObjectContainerParams</c>): each hangs from the
 		/// node of <paramref name="modelFile"/> (the vehicle's .cga/.cgf) named by its boneName; the
-		/// record's offset is used only when the model has no such node.
+		/// record's offset is used only when the model has no such node. The lights they place go to
+		/// <paramref name="lights"/>, in the vehicle's space.
 		/// </summary>
-		public static IReadOnlyList<PlacedGeometry> ReadVehicle(XmlElement entityRecord, VfsFile modelFile, ObjectContainerOptions? options = null, ICollection<String>? warnings = null)
+		public static IReadOnlyList<PlacedGeometry> ReadVehicle(XmlElement entityRecord, VfsFile modelFile, ObjectContainerOptions? options = null, ICollection<String>? warnings = null, ICollection<PlacedLight>? lights = null)
 		{
 			var root = ModelLoader.TopRoot(modelFile);
 			var nodes = ModelNodes.Read(modelFile.ReadAllBytes());
@@ -311,6 +378,7 @@ namespace unp4k.archive.Models
 				reader.Container(file, Placement(container, nodes), 0);
 			}
 
+			if (lights != null) foreach (var light in reader.Lights) lights.Add(light);
 			return reader.Placed;
 		}
 
@@ -416,10 +484,65 @@ namespace unp4k.archive.Models
 				var palette = NullIfEmpty((entity.SelectSingleNode("RenderProxy") as XmlElement)?.GetAttribute("Palette"));
 				Guid.TryParse(entity.GetAttribute("EntityClassGUID"), out var classGuid);
 
-				list.Add(new SocEntity(entity.GetAttribute("Name"), entityClass, classGuid, transform, geometry, material, palette, entity.HasAttribute("ParentEntityCryGUID")));
+				list.Add(new SocEntity(entity.GetAttribute("Name"), entityClass, classGuid, transform, geometry, material, palette, entity.HasAttribute("ParentEntityCryGUID"))
+				{
+					Light = entity.SelectSingleNode("PropertiesDataCore/EntityComponentLight") is XmlElement light ? ReadLight(light) : null,
+					LightComponent = entity.SelectSingleNode("PropertiesDataCore/EntityComponentLight") as XmlElement,
+				});
 			}
 
 			return list;
+		}
+
+		/// <summary>
+		/// A light's settings from its <c>LightComponentParams</c>. A setting the light leaves out
+		/// (entities are rarely <c>__fullyInstanced</c>) comes from <paramref name="defaults"/>, its
+		/// class's <c>LightComponentParams</c> (the <c>Light</c> entity class), when given. Lights
+		/// in a light group are stored inactive (<c>active="0"</c>: the group switches them on), so
+		/// that is not read as off.
+		/// </summary>
+		public static SocLight ReadLight(XmlElement light, XmlElement? defaults = null)
+		{
+			String? Text(String path) => (light.SelectSingleNode(path) ?? defaults?.SelectSingleNode(path)) is XmlAttribute a ? a.Value : null;
+			Single Number(String path, Single fallback = 0) => Single.TryParse(Text(path), NumberStyles.Float, CultureInfo.InvariantCulture, out var v) ? v : fallback;
+
+			if (!Enum.TryParse<SocLightKind>(Text("@lightType"), ignoreCase: true, out var kind)) kind = SocLightKind.Omni;
+
+			var useTemperature = Text("@useTemperature") == "1";
+			var states = new List<SocLightState>();
+			foreach (var name in new[] { "defaultState", "auxiliaryState", "emergencyState", "cinematicState", "offState" })
+			{
+				if (light.SelectSingleNode(name) is null && defaults?.SelectSingleNode(name) is null) continue;
+
+				var color = new Vector3(Number(name + "/color/@r", 1), Number(name + "/color/@g", 1), Number(name + "/color/@b", 1));
+				var temperature = Number(name + "/@temperature");
+				if (useTemperature && temperature > 0) color *= Kelvin(temperature);
+
+				states.Add(new SocLightState(name, Number(name + "/@intensity"), color, useTemperature ? temperature : 0));
+			}
+
+			return new SocLight(kind, Number("sizeParams/@lightRadius"), Number("projectorParams/@FOV"), Number("sizeParams/@planeWidth"), Number("sizeParams/@planeHeight"),
+				Number("sizeParams/@bulbRadius"), Text("shadowParams/@shadowCasting") == "1", states);
+		}
+
+		/// <summary>
+		/// The colour of a black body at <paramref name="kelvin"/> (1,000-40,000 K), linear RGB with
+		/// its brightest channel 1 (Tanner Helland's fit, then sRGB to linear)
+		/// </summary>
+		public static Vector3 Kelvin(Single kelvin)
+		{
+			var t = Math.Clamp(kelvin, 1000, 40000) / 100;
+			Single r = t <= 66 ? 255 : 329.698727446f * MathF.Pow(t - 60, -0.1332047592f);
+			Single g = t <= 66 ? 99.4708025861f * MathF.Log(t) - 161.1195681661f : 288.1221695283f * MathF.Pow(t - 60, -0.0755148492f);
+			Single b = t >= 66 ? 255 : t <= 19 ? 0 : 138.5177312231f * MathF.Log(t - 10) - 305.0447927307f;
+
+			static Single Linear(Single srgb)
+			{
+				var c = Math.Clamp(srgb / 255, 0, 1);
+				return c <= 0.04045f ? c / 12.92f : MathF.Pow((c + 0.055f) / 1.055f, 2.4f);
+			}
+
+			return new Vector3(Linear(r), Linear(g), Linear(b));
 		}
 
 		/// <summary>
@@ -465,6 +588,8 @@ namespace unp4k.archive.Models
 		private sealed class Reader(ObjectContainerOptions options, VfsFolder root, ICollection<String>? warnings)
 		{
 			public List<PlacedGeometry> Placed { get; } = new();
+
+			public List<PlacedLight> Lights { get; } = new();
 
 			// Containers being read (the chain from the outermost): a container may appear many times, but not inside itself
 			private readonly HashSet<String> _open = new(StringComparer.OrdinalIgnoreCase);
@@ -527,10 +652,12 @@ namespace unp4k.archive.Models
 							if (ModelLoader.ResolveData(root, child.Name) is { } childFile) this.Container(childFile, child.Transform * transform, depth + 1);
 							else warnings?.Add($"{file.FullPath}: child container not found: {child.Name}");
 						}
-						else if (options.IncludeLayers && child.Visible)
+						else if (child.Visible && (options.IncludeLayers || options.IncludeLights))
 						{
+							// A ship's lights are mostly in its lighting layers (…_DEFAULT): read for
+							// their lights alone when layers are not wanted
 							var layer = folder.ResolveAsync(child.Name.Replace('\\', '/') + ".soc").GetAwaiter().GetResult() as VfsFile;
-							if (layer != null && layer != soc) this.Scene(layer, child.Transform * transform);
+							if (layer != null && layer != soc) this.Scene(layer, child.Transform * transform, lightsOnly: !options.IncludeLayers);
 						}
 					}
 				}
@@ -544,10 +671,20 @@ namespace unp4k.archive.Models
 				}
 			}
 
-			private void Scene(VfsFile soc, Matrix4x4 transform)
+			private void Scene(VfsFile soc, Matrix4x4 transform, Boolean lightsOnly = false)
 			{
 				var (geometry, entities) = ReadScene(soc.ReadAllBytes(), warnings);
 				var container = soc.FullPath;
+
+				if (lightsOnly)
+				{
+					foreach (var entity in entities)
+					{
+						if (entity.LightComponent is { } light) this.Lights.Add(new PlacedLight(entity.Name, ReadLight(light, options.LightDefaults?.Invoke(entity.ClassGuid)), entity.Transform * transform, container));
+					}
+
+					return;
+				}
 
 				foreach (var chunk in geometry)
 				{
@@ -565,6 +702,14 @@ namespace unp4k.archive.Models
 							brush.Material >= 0 ? chunk.Materials[brush.Material] : null,
 							brush.Palette >= 0 ? chunk.Palettes[brush.Palette] : null,
 							PlacementSource.Brush, container));
+					}
+				}
+
+				if (options.IncludeLights)
+				{
+					foreach (var entity in entities)
+					{
+						if (entity.LightComponent is { } light) this.Lights.Add(new PlacedLight(entity.Name, ReadLight(light, options.LightDefaults?.Invoke(entity.ClassGuid)), entity.Transform * transform, container));
 					}
 				}
 

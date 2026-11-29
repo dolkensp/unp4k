@@ -22,6 +22,17 @@ public sealed class ModelPreview : Border
 	public static readonly StyledProperty<ModelViewMode> ModeProperty = AvaloniaProperty.Register<ModelPreview, ModelViewMode>(nameof(Mode));
 
 	/// <summary>
+	/// Light the model with its interior lights (when it has any)
+	/// </summary>
+	public static readonly StyledProperty<Boolean> ShowLightsProperty = AvaloniaProperty.Register<ModelPreview, Boolean>(nameof(ShowLights));
+
+	public Boolean ShowLights
+	{
+		get => this.GetValue(ShowLightsProperty);
+		set => this.SetValue(ShowLightsProperty, value);
+	}
+
+	/// <summary>
 	/// Use the GPU view when it works (the default); false always uses the CPU view
 	/// </summary>
 	public static readonly StyledProperty<Boolean> PreferGpuProperty = AvaloniaProperty.Register<ModelPreview, Boolean>(nameof(PreferGpu), defaultValue: true);
@@ -132,7 +143,7 @@ public sealed class ModelPreview : Border
 	{
 		if (this.Child is GlModelView) return;
 
-		var view = new GlModelView { Model = this.Model, Camera = this._camera, Mode = this.Mode };
+		var view = new GlModelView { Model = this.Model, Camera = this._camera, Mode = this.Mode, ShowLights = this.ShowLights };
 		view.Failed += reason =>
 		{
 			GpuFailure = reason;
@@ -150,7 +161,7 @@ public sealed class ModelPreview : Border
 	{
 		if (this.Child is ModelView) return;
 
-		this.Child = new ModelView { Model = this.Model, Camera = this._camera, Mode = this.Mode };
+		this.Child = new ModelView { Model = this.Model, Camera = this._camera, Mode = this.Mode, ShowLights = this.ShowLights };
 		this.UpdateRendererName();
 	}
 
@@ -172,11 +183,13 @@ public sealed class ModelPreview : Border
 		{
 			case GlModelView gpu:
 				gpu.Mode = this.Mode;
+				gpu.ShowLights = this.ShowLights;
 				gpu.Refresh();
 				break;
 
 			case ModelView cpu:
 				cpu.Mode = this.Mode;
+				cpu.ShowLights = this.ShowLights;
 				// Half resolution while moving keeps the CPU renderer smooth
 				cpu.Dragging = this._dragFrom != null || this.AutoOrbit;
 				cpu.Refresh();
@@ -203,7 +216,7 @@ public sealed class ModelPreview : Border
 
 			this.UpdateRendererName();
 		}
-		else if (change.Property == ModeProperty)
+		else if (change.Property == ModeProperty || change.Property == ShowLightsProperty)
 		{
 			this.Refresh();
 		}

@@ -38,6 +38,11 @@ public sealed class ModelView : Control
 	public ModelViewMode Mode { get; set; }
 
 	/// <summary>
+	/// Light the model with its interior lights (when it has any)
+	/// </summary>
+	public Boolean ShowLights { get; set; }
+
+	/// <summary>
 	/// While the view is being dragged, frames render at half resolution to keep up
 	/// </summary>
 	public Boolean Dragging { get; set; }
@@ -81,15 +86,16 @@ public sealed class ModelView : Control
 		var detail = this.Dragging ? 0.5 : 1.0;
 		var width = Math.Max(1, (Int32)(this.Bounds.Width * scaling * detail));
 		var height = Math.Max(1, (Int32)(this.Bounds.Height * scaling * detail));
-		var camera = new ModelCamera { Yaw = this.Camera.Yaw, Pitch = this.Camera.Pitch, Distance = this.Camera.Distance };
+		var camera = new ModelCamera { Yaw = this.Camera.Yaw, Pitch = this.Camera.Pitch, Distance = this.Camera.Distance, Offset = this.Camera.Offset };
 		var mode = this.Mode;
+		var lights = this.ShowLights;
 
 		this._rendering = true;
 
 		BackgroundWork.Shared.Run(() =>
 		{
 			var pixels = new UInt32[width * height];
-			ModelRenderer.Render(model, camera, width, height, pixels, mode);
+			ModelRenderer.Render(model, camera, width, height, pixels, mode, lights);
 			return pixels;
 		}).ContinueWith(task =>
 		{

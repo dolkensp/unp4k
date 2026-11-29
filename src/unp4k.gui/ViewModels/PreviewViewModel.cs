@@ -114,7 +114,25 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[ObservableProperty] private Boolean _isJson;
 	[ObservableProperty] private Bitmap? _image;
 	[ObservableProperty] private HexLines? _hex;
-	[ObservableProperty] private unp4k.archive.Models.LoadedModel? _model;
+	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(HasLights))]
+	private unp4k.archive.Models.LoadedModel? _model;
+
+	/// <summary>
+	/// The model has interior lights to show (it was loaded with its interior)
+	/// </summary>
+	public Boolean HasLights => this.Model?.Lights.Count > 0;
+
+	/// <summary>
+	/// Light the model with its interior lights (the Lights toggle beside Interior): the rest of the
+	/// view dims so they show
+	/// </summary>
+	[ObservableProperty] private Boolean _showLights = true;
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ToggleShowLights() => this.ShowLights = !this.ShowLights;
+
+	partial void OnShowLightsChanged(Boolean value) => this.SaveSettings();
 	[ObservableProperty] private IReadOnlyList<MaterialCardViewModel>? _materials;
 
 	/// <summary>
@@ -231,6 +249,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.PrefersAutoOrbit = settings.AutoOrbit;
 		this.IncludeLoadout = settings.IncludeLoadout;
 		this.IncludeInteriors = settings.IncludeInteriors;
+		this.ShowLights = settings.ShowLights;
 		this.ExportAnimations = settings.ExportAnimations;
 		this.AutoPlayAudio = settings.AutoPlayAudio;
 		this.LoopAudio = settings.LoopAudio;
@@ -249,6 +268,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		settings.PreferGpu = this.UseGpu;
 		settings.IncludeLoadout = this.IncludeLoadout;
 		settings.IncludeInteriors = this.IncludeInteriors;
+		settings.ShowLights = this.ShowLights;
 		settings.ExportAnimations = this.ExportAnimations;
 		settings.AutoPlayAudio = this.AutoPlayAudio;
 		settings.LoopAudio = this.LoopAudio;

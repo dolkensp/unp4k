@@ -67,7 +67,7 @@ public partial class PreviewView : UserControl
 		this.ResetCameraButton.Click += (_, _) => this.ResetCamera();
 		this.ExportModelButton.Click += (_, _) =>
 		{
-			if (MainWindow.Current is { } window && this._preview?.ModelFile is { } file) window.ModelExportMenu(new[] { file }).ShowAt(this.ExportModelButton);
+			if (MainWindow.Current is { } window && this._preview?.ModelFile is { } file) _ = window.ExportModelsWithDialogAsync(new[] { file });
 		};
 		this.Waveform.Seek += fraction => this._preview?.SeekAudio(fraction);
 
