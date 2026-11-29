@@ -26,6 +26,9 @@
     <Compile Include="..\unp4k.archive.tests\IvoBuilder.cs" Link="Shared\IvoBuilder.cs" />
     <Compile Include="..\unp4k.archive.tests\AudioBuilder.cs" Link="Shared\AudioBuilder.cs" />
     <Compile Include="..\unp4k.archive.tests\FlashBuilder.cs" Link="Shared\FlashBuilder.cs" />
+    <Compile Include="..\unp4k.archive.tests\DcbFixture.cs" Link="Shared\DcbFixture.cs" />
+    <Compile Include="..\unp4k.archive.tests\GameData.cs" Link="Shared\GameData.cs" />
+    <None Include="..\unp4k.archive.tests\Fixtures\types.dcb" Link="Fixtures\types.dcb" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 
 </Project>

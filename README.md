@@ -137,7 +137,7 @@ scripts/package-macos.sh          # just unp4k.app, for this Mac
 
 Releases are built by GitHub Actions (`.github/workflows/release.yaml`): every push builds and tests all six platforms in parallel, and a push to `main` publishes the release.
 
-**Tests**: `dotnet test tests/unp4k.archive.tests` and `dotnet test tests/unp4k.gui.tests` (the explorer's run headless). Tests against the real game files run when `UNP4K_LARGE_ARCHIVE` points at a `Data.p4k`; set `UNP4K_SCREENSHOTS` to a folder to save the explorer's screenshots there.
+**Tests**: `dotnet test tests/unp4k.archive.tests` and `dotnet test tests/unp4k.gui.tests` (the explorer's run headless). Tests against the real game files run when `UNP4K_LARGE_ARCHIVE` points at a `Data.p4k`, and `UNP4K_GAME_DCB` at a `Game2.dcb` (by default the one beside that `Data.p4k`); the game's files are never part of the repo, and the tests that need them skip without them. Synthetic fixtures (`tests/unp4k.archive.tests/Fixtures`: an encrypted archive, and a database holding every DataForge type) run everywhere; set `UNP4K_SCREENSHOTS` to a folder to save the explorer's screenshots there.
 
 **Formats**: `docs/p4k-format.md` (the archive), `docs/ivo-format.md` (models, skeletons and animations) and `docs/other-formats.md` (textures, audio, materials, loadouts and more).
 
