@@ -13,7 +13,7 @@ using System.Xml;
 
 namespace unforge
 {
-	public class DataForge : BinaryReader
+	public partial class DataForge : BinaryReader
 	{
 		public Boolean IsLegacy;
 		public Boolean FollowReferences { get => DataForge.MaxReferenceDepth > this.StructStack.Count; }

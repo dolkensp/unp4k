@@ -13,6 +13,13 @@ namespace unforge.cli
 			System.Threading.Thread.CurrentThread.CurrentUICulture = ci;
 
 
+			// --paths: weak pointers name their target by the path of what owns it (slower)
+			if (args.Contains("--paths", StringComparer.OrdinalIgnoreCase))
+			{
+				DataForge.WeakPointerPaths = true;
+				args = args.Where(a => !a.Equals("--paths", StringComparison.OrdinalIgnoreCase)).ToArray();
+			}
+
 			if (args.Length == 0)
 			{
 				args = new String[] { "game.dcb" };
@@ -23,16 +30,19 @@ namespace unforge.cli
 
 			if (args.Length < 1 || args.Length > 1)
 			{
-				Console.WriteLine("Usage: unforge.exe [infile]");
+				Console.WriteLine("Usage: unforge.exe [--paths] [infile]");
 				Console.WriteLine();
 				Console.WriteLine("Converts any Star Citizen binary file into an actual XML file.");
-				Console.WriteLine("CryXml files (.xml) are saved as .raw in the original location.");
-				Console.WriteLine("DataForge files (.dcb) are saved as .xml in the original location.");
+				Console.WriteLine("CryXml files (.xml) are converted in place; the original is kept as .raw.");
+				Console.WriteLine("DataForge files (.dcb) are written as one .xml file per record path,");
+				Console.WriteLine("in folders beside the .dcb (libs/foundry/records/...).");
 				Console.WriteLine();
-				Console.WriteLine("Can also convert all compatible files in a directory, and it's");
-				Console.WriteLine("sub-directories. In that case, all CryXml files are saved in-place,");
-				Console.WriteLine("and any DataForge files are saved to both .xml and extracted to");
-				Console.WriteLine("the original component locations.");
+				Console.WriteLine("Can also convert all compatible files in a directory and its");
+				Console.WriteLine("sub-directories.");
+				Console.WriteLine();
+				Console.WriteLine("Weak pointers are written as value=\"Struct[index]\" with friendlyValue=\"...\"");
+				Console.WriteLine("(the target's name, where it has one). --paths writes the path of what");
+				Console.WriteLine("owns the target as the value instead (about a fifth slower).");
 				return;
 			}
 

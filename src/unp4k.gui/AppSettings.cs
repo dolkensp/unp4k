@@ -37,6 +37,11 @@ public sealed class AppSettings
 	public Boolean BlendDatabase { get; set; }
 
 	/// <summary>
+	/// Weak pointers in game database records name their target by its owner's path
+	/// </summary>
+	public Boolean WeakPointerPaths { get; set; }
+
+	/// <summary>
 	/// The kinds of asset the folder tree is narrowed to (flags; 0: everything)
 	/// </summary>
 	public Int32 TreeFilter { get; set; }

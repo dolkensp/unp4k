@@ -15,11 +15,24 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 env:
-  UNP4K_VERSION: 4.0.${{ github.run_number }}
   DOTNET_NOLOGO: true
   DOTNET_CLI_TELEMETRY_OPTOUT: true
 
 jobs:
+  # Releases are numbered 5.0.1, 5.0.2, …: the next after the highest published
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    outputs:
+      number: ${{ steps.next.outputs.number }}
+    steps:
+      - id: next
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          last=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 200 --json tagName -q '.[].tagName' | grep -E '^v5\.0\.[0-9]+$' | sed 's/^v5\.0\.//' | sort -n | tail -1)
+          echo "number=5.0.$(( ${last:-0} + 1 ))" >> "$GITHUB_OUTPUT"
+
   test:
     name: Test
     runs-on: ubuntu-latest
@@ -44,7 +57,10 @@ jobs:
 
   package:
     name: Package ${{ matrix.rid }}
+    needs: version
     runs-on: ${{ matrix.runner }}
+    env:
+      UNP4K_VERSION: ${{ needs.version.outputs.number }}
     strategy:
       fail-fast: false
       matrix:
@@ -84,9 +100,11 @@ jobs:
 
   release:
     name: Release
-    needs: [test, package]
+    needs: [version, test, package]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    env:
+      UNP4K_VERSION: ${{ needs.version.outputs.number }}
     permissions:
       contents: write
     steps:
