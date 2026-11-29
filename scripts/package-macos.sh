@@ -4,6 +4,7 @@
 #
 #   scripts/package-macos.sh            # → artifacts/macos/unp4k.app
 #   scripts/package-macos.sh x64        # an Intel build
+#   scripts/package-macos.sh arm64 4.0.7  # with a version (default: git describe)
 #
 # It opens .p4k and .dcb files Finder sends it (Open With, a file dropped on its Dock icon).
 # The app is signed ad hoc (Apple Silicon will not run unsigned code). It is not notarised: on
@@ -22,7 +23,7 @@ esac
 out="$root/artifacts/macos"
 publish="$out/publish-$rid"
 app="$out/unp4k.app"
-version="$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)"
+version="${2:-$(git -C "$root" describe --tags --always --dirty 2>/dev/null || echo dev)}"
 
 echo "Publishing for ${rid}…"
 rm -rf "$publish"
