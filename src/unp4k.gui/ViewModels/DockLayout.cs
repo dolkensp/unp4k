@@ -165,6 +165,20 @@ public sealed class DockFactory : Factory
 	}
 
 	/// <summary>
+	/// Takes the preview out of the main window's layout if it is still there while it floats (one
+	/// pane, one place)
+	/// </summary>
+	public void RemoveStrayPreview()
+	{
+		if (this.Preview is not { } preview || this.PreviewHost() is null || this._mainDock is not { } main) return;
+
+		foreach (var dock in new IDock?[] { this._right, this._left, main })
+		{
+			if (dock?.VisibleDockables is { } dockables && dockables.Contains(preview) && preview.Owner != dock) dockables.Remove(preview);
+		}
+	}
+
+	/// <summary>
 	/// Puts the preview's floating window above other windows when Always on Top is on (and only
 	/// that window: the others are not)
 	/// </summary>

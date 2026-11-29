@@ -1111,6 +1111,11 @@ public sealed partial class PreviewViewModel : ObservableObject
 		var model = main.Model();
 		if (model == null) return (null, null);
 
+		// Parts moved by several clips take the last layer's keys: the clip playing now goes last,
+		// so a clip that has not started (holding its first frame) or has ended (its last) does
+		// not hide one that is playing
+		playing = Prioritised(playing, time);
+
 		if (animator != null && main.Clip == null)
 		{
 			var motions = new List<unp4k.archive.Models.ShipMotion>();
@@ -1134,6 +1139,18 @@ public sealed partial class PreviewViewModel : ObservableObject
 		if (inPlace) KeepInPlace(rig.Skeleton, pose);
 		return (model, rig.Apply(pose));
 	}
+
+	/// <summary>
+	/// Placements in layer order at a time: those yet to start first (the soonest last), then those
+	/// that have ended (the latest to end last), then those playing (the latest to start last)
+	/// </summary>
+	internal static IReadOnlyList<Placement> Prioritised(IReadOnlyList<Placement> playing, Double time) => playing
+		.Select((p, i) => (p, i))
+		.OrderBy(x => time < x.p.Start ? 0 : time >= x.p.End ? 1 : 2)
+		.ThenBy(x => time < x.p.Start ? -x.p.Start : time >= x.p.End ? x.p.End : x.p.Start)
+		.ThenBy(x => x.i)
+		.Select(x => x.p)
+		.ToList();
 
 	/// <summary>
 	/// Takes the clip's travel across the floor out of the pose: the hips stay over where they are

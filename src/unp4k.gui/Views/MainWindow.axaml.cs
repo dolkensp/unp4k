@@ -111,7 +111,14 @@ public partial class MainWindow : Window
 			case nameof(PreviewViewModel.AlwaysOnTop):
 				// Float on top is for the preview's own window: show it if hidden, float it out if docked
 				if (this._viewModel!.Preview.AlwaysOnTop && !factory.ShowPreview) factory.TogglePane(explorer: false);
-				if (this._viewModel!.Preview.AlwaysOnTop && !factory.IsPreviewFloating && factory.Preview != null) factory.FloatDockable(factory.Preview);
+				if (this._viewModel!.Preview.AlwaysOnTop && !factory.IsPreviewFloating && factory.Preview != null)
+				{
+					// After the menu (or command) has finished, as a drag would; and beside this window rather
+					// than over the place it was docked (where it would look as if it never left)
+					Dispatcher.UIThread.Post(() => this.FloatPreview(factory));
+					break;
+				}
+
 				factory.ApplyAlwaysOnTop();
 				break;
 
@@ -122,6 +129,45 @@ public partial class MainWindow : Window
 	}
 
 	#region Layout and window
+
+	/// <summary>
+	/// Moves the preview into a window of its own, placed beside this one (inside it, near its right
+	/// edge, when the screen has no room); it then stays above other windows when Always on Top is on
+	/// </summary>
+	private void FloatPreview(DockFactory factory)
+	{
+		if (factory != this.DockFactory || factory.Preview is not { } preview || factory.IsPreviewFloating || !this._viewModel!.Preview.AlwaysOnTop) return;
+
+		var scale = this.RenderScaling;
+		var width = Math.Clamp(preview.Owner is Dock.Model.Core.IDock { } owner && GetWidth(owner) is var w and > 200 ? w : 520, 360, 900);
+		var height = Math.Clamp(this.Bounds.Height * 0.8, 360, 900);
+		var screen = this.Screens.ScreenFromWindow(this)?.WorkingArea;
+		var right = this.Position.X + (Int32)(this.Bounds.Width * scale);
+		var x = screen is { } area && right + width * scale <= area.Right ? right + 8 : right - (Int32)((width + 40) * scale);
+		var y = this.Position.Y + (Int32)(60 * scale);
+
+		preview.SetPointerScreenPosition(x, y);
+		preview.SetVisibleBounds(x, y, width, height);
+		factory.FloatDockable(preview);
+
+		if (factory.PreviewHost() is { } host)
+		{
+			host.Position = new PixelPoint(x, y);
+			host.Width = width;
+			host.Height = height;
+			host.Activate();
+		}
+
+		factory.RemoveStrayPreview();
+		factory.ApplyAlwaysOnTop();
+		factory.UpdateWindowTitles();
+
+		static Double GetWidth(Dock.Model.Core.IDock dock)
+		{
+			dock.GetVisibleBounds(out _, out _, out var w, out _);
+			return Double.IsNaN(w) ? 0 : w;
+		}
+	}
 
 	/// <summary>
 	/// Explorer left, files in the middle, preview right (View > Reset Layout)

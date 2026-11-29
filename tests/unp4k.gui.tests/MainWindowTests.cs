@@ -762,6 +762,10 @@ public sealed class MainWindowTests : IDisposable
 			Assert.True(window.DockFactory.IsPreviewFloating);
 			Assert.True(window.DockFactory.PreviewHost()!.Topmost);
 
+			// One preview, in its own window, not over where it was docked
+			Assert.Null(window.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>().FirstOrDefault());
+			Assert.Single(window.DockFactory.PreviewHost()!.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>());
+
 			window.ResetLayout();
 			Dispatcher.UIThread.RunJobs();
 			Assert.False(viewModel.Preview.AlwaysOnTop);
@@ -1216,9 +1220,30 @@ public sealed class MainWindowTests : IDisposable
 			WaitFor(() => !ReferenceEquals(preview.Model, loaded), "the gear to move", timeoutMs: 30000);
 			Assert.Same(loaded.Materials, preview.Model!.Materials);
 			Assert.NotEqual(loaded.Mesh.Positions, preview.Model.Mesh.Positions);
+
+			// Halfway up, on its own
+			var half = preview.AnimationEnd / 2;
+			var before = preview.Model;
+			preview.AnimationFrame = half;
+			WaitFor(() => !ReferenceEquals(preview.Model, before), "the gear halfway", timeoutMs: 30000);
+			var halfway = preview.Model!.Mesh.Positions;
+
+			// Composed with the gear coming down after it: halfway through the first, the second
+			// (not started yet) does not hold the gear where it starts
+			preview.IsComposing = true;
+			var deploy = preview.Clips.First(c => c.Label.StartsWith("Clip: landing gear") && c != retract && (c.Label.Contains("deploy") || c.Label.Contains("extend")));
+			preview.Compose(deploy, retract.Seconds, 0);
+			before = preview.Model;
+			preview.AnimationFrame = 0;
+			WaitFor(() => !ReferenceEquals(preview.Model, before), "the composition to pose", timeoutMs: 30000);
+			before = preview.Model;
+			preview.AnimationFrame = half;
+			WaitFor(() => !ReferenceEquals(preview.Model, before), "the composition halfway", timeoutMs: 30000);
+			Assert.Equal(halfway, preview.Model!.Mesh.Positions);
 		}
 		finally
 		{
+			viewModel.Preview.IsComposing = false;
 			viewModel.Preview.IncludeLoadout = false;
 			window.Close();
 			viewModel.Dispose();
