@@ -279,6 +279,8 @@
                 <MenuItem Header="{Binding OppositesHeader}" ToggleType="CheckBox" IsChecked="{Binding UseOpposites}" IsEnabled="{Binding !IsComposing}" IsVisible="{Binding !IsAnimationFile}"
                           ToolTip.Tip="Backwards and bouncing play a fragment's opposite (Close after Open), as the game does, instead of running it backwards" />
                 <MenuItem Header="Save Sound…" Name="SaveSoundtrackItem" ToolTip.Tip="Saves what plays (its sounds mixed, as heard) as a WAV file" />
+                <MenuItem Header="Export Composition…" Name="ExportCompositionItem" IsVisible="{Binding CanExportComposition}"
+                          ToolTip.Tip="The model with your composition as one animation (glTF for Blender, Unreal, Unity or Godot), its sound beside it as a WAV" />
                 <MenuItem Header="Keep in Place" ToggleType="CheckBox" IsChecked="{Binding LockRoot}" IsVisible="{Binding IsCharacterClip}"
                           ToolTip.Tip="Keep the character in place: the clip's movement across the floor is taken out" />
               </MenuFlyout>

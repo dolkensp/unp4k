@@ -261,4 +261,6 @@ paket-files/
 
 # Star Citizen game data (large binaries, never commit)
 *.p4k
+!tests/**/Fixtures/*.p4k
 *.dcb
+!tests/**/Fixtures/*.dcb

@@ -231,6 +231,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.PrefersAutoOrbit = settings.AutoOrbit;
 		this.IncludeLoadout = settings.IncludeLoadout;
 		this.IncludeInteriors = settings.IncludeInteriors;
+		this.ExportAnimations = settings.ExportAnimations;
 		this.AutoPlayAudio = settings.AutoPlayAudio;
 		this.LoopAudio = settings.LoopAudio;
 		this.WordWrap = settings.WordWrap;
@@ -248,6 +249,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		settings.PreferGpu = this.UseGpu;
 		settings.IncludeLoadout = this.IncludeLoadout;
 		settings.IncludeInteriors = this.IncludeInteriors;
+		settings.ExportAnimations = this.ExportAnimations;
 		settings.AutoPlayAudio = this.AutoPlayAudio;
 		settings.LoopAudio = this.LoopAudio;
 		settings.WordWrap = this.WordWrap;
@@ -691,6 +693,49 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.OnPropertyChanged(nameof(this.SoundTip));
 	}
 
+	/// <summary>
+	/// glTF exports rig the model and put in its animations (the export menu's toggle)
+	/// </summary>
+	[ObservableProperty] private Boolean _exportAnimations = true;
+
+	partial void OnExportAnimationsChanged(Boolean value) => this.SaveSettings();
+
+	/// <summary>
+	/// The composition can be exported: a ship's (or a model's own) actions arranged on the timeline
+	/// </summary>
+	public Boolean CanExportComposition => this.IsComposing && this.Composition.Count > 0 && this._shipAnimator != null && this.ModelFile != null && this.Composition.All(p => p.Choice.Clip == null);
+
+	/// <summary>
+	/// The composition as one animation to export: what plays at each moment (the clip playing now
+	/// over those held, as the preview has it) and its sounds
+	/// </summary>
+	public IReadOnlyList<unp4k.archive.Models.ExportAnimation>? CompositionForExport()
+	{
+		if (!this.CanExportComposition || this._shipAnimator is not { } animator) return null;
+
+		var placements = this.Composition.ToList();
+		var length = (Single)placements.Max(p => p.End);
+
+		IReadOnlyList<unp4k.archive.Models.ShipMotion> At(Single time)
+		{
+			var motions = new List<unp4k.archive.Models.ShipMotion>();
+			foreach (var placement in Prioritised(placements, time))
+			{
+				var local = (Single)placement.Local(time);
+				if (placement.Choice.Fragment is { } fragment) motions.AddRange(animator.Motions(fragment, local));
+				else if (placement.Choice.Action is { } action) motions.Add(new unp4k.archive.Models.ShipMotion(action, local));
+			}
+
+			return motions;
+		}
+
+		var (clips, triggers) = this.SoundClips(reverse: false);
+		return new[]
+		{
+			new unp4k.archive.Models.ExportAnimation("Composition", length, At) { SoundClips = clips, SoundTriggers = triggers },
+		};
+	}
+
 	partial void OnShowComposerChanged(Boolean value)
 	{
 		if (value && !this.IsComposing) this.IsComposing = true;
@@ -922,6 +967,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 		this.OnPropertyChanged(nameof(this.MenuSelection));
 		this.OnPropertyChanged(nameof(this.PaletteItems));
+		this.OnPropertyChanged(nameof(this.CanExportComposition));
 	}
 
 	#endregion

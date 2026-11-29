@@ -197,27 +197,13 @@ public sealed class DataForgeTests : IDisposable
 
 	public void Dispose() => Directory.Delete(this._directory, recursive: true);
 
-	/// <summary>
-	/// A real game database placed in the repo root (not committed); tests skip without it
-	/// </summary>
-	private static String? FindGameDcb()
-	{
-		for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
-		{
-			var candidate = Path.Combine(directory.FullName, "Game2.dcb");
-			if (File.Exists(candidate)) return candidate;
-		}
-
-		return null;
-	}
-
 	private const String TagDatabase = "libs/foundry/records/tagdatabase/tagdatabase.tagdatabase.xml";
 
 	[Fact]
 	public void BrowsesLooseDcb()
 	{
-		var dcb = FindGameDcb();
-		if (dcb == null) Assert.Skip("Game2.dcb not found");
+		var dcb = GameData.Dcb;
+		if (dcb == null) Assert.Skip(GameData.DcbSkip);
 
 		var root = DataForgeFolder.OpenFile(dcb);
 
@@ -240,8 +226,8 @@ public sealed class DataForgeTests : IDisposable
 	[Fact]
 	public void MountsCompressedDcbInsideP4k()
 	{
-		var dcb = FindGameDcb();
-		if (dcb == null) Assert.Skip("Game2.dcb not found");
+		var dcb = GameData.Dcb;
+		if (dcb == null) Assert.Skip(GameData.DcbSkip);
 
 		var path = Path.Combine(this._directory, "Data.p4k");
 		new P4kBuilder().Add("Data/Game2.dcb", File.ReadAllBytes(dcb), P4kArchive.MethodZstd).Write(path);

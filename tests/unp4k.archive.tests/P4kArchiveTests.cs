@@ -1,5 +1,4 @@
 using System.Text;
-using ICSharpCode.SharpZipLib.Zip;
 using unp4k.archive.Content;
 using unp4k.archive.Vfs;
 
@@ -103,41 +102,28 @@ public sealed class P4kArchiveTests : IDisposable
 		}
 	}
 
+	/// <summary>
+	/// An archive recorded once and checked then against SharpZipLib, the reader unp4k used for years
+	/// (it read every entry back exactly): stored, deflated, encrypted and encrypted-deflated entries.
+	/// It keeps the encryption layout (key, zero IV, padding, signature) pinned to what that reader
+	/// understood, without the library.
+	/// </summary>
 	[Fact]
-	public void MatchesExistingSharpZipLibReader()
+	public void ReadsAnArchiveSharpZipLibRead()
 	{
-		// The repo's existing p4k reader is the reference for how encryption is laid out
+		var path = Path.Combine(AppContext.BaseDirectory, "Fixtures", "encrypted.p4k");
 		var originals = new[] { Sample(3000, 3), Sample(50_000, 4), Sample(20_000, 5), Sample(40_000, 6) };
-		var builder = new P4kBuilder()
-			.Add("Data/stored.txt", originals[0])
-			.Add("Data/deflate.txt", originals[1], P4kArchive.MethodDeflate)
-			.Add("Data/encrypted.txt", originals[2], P4kArchive.MethodStored, encrypt: true, encryptedSignature: true)
-			.Add("Data/encrypted-deflate.txt", originals[3], P4kArchive.MethodDeflate, encrypt: true, encryptedSignature: true);
-		var path = this.Write(builder);
+		var names = new[] { "Data/stored.txt", "Data/deflate.txt", "Data/encrypted.txt", "Data/encrypted-deflate.txt" };
+		var encrypted = new[] { false, false, true, true };
 
 		using var archive = P4kArchive.Open(path);
-		using var zip = new ZipFile(path) { Key = P4kArchive.DefaultKey };
-
-		Assert.Equal(zip.Count, archive.Count);
+		Assert.Equal(originals.Length, archive.Count);
 
 		for (var i = 0; i < archive.Count; i++)
 		{
-			var reference = zip[i];
-			Assert.Equal(reference.Name, archive.GetName(i));
-			Assert.Equal(reference.IsAesCrypted, archive.GetEntry(i).IsEncrypted);
-
-			// Ours reads back exactly what went in
-			var ours = ReadAll(archive.Open(i));
-			Assert.Equal(originals[i], ours);
-
-			// The reference agrees, where it can read the entry: after decrypting it strips every
-			// trailing zero byte (meant for the cipher's padding), so compressed data that ends in a
-			// zero byte (as zlib's output may: Linux's zlib differs from macOS's) is cut short there
-			Byte[] theirs;
-			try { theirs = ReadAll(zip.GetInputStream(reference)); }
-			catch (ICSharpCode.SharpZipLib.SharpZipBaseException) when (reference.IsAesCrypted && reference.CompressionMethod == CompressionMethod.Deflated) { continue; }
-
-			Assert.Equal(theirs, ours);
+			Assert.Equal(names[i], archive.GetName(i));
+			Assert.Equal(encrypted[i], archive.GetEntry(i).IsEncrypted);
+			Assert.Equal(originals[i], ReadAll(archive.Open(i)));
 		}
 	}
 

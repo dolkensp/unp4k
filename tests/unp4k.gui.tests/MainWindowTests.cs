@@ -1203,11 +1203,49 @@ public sealed class MainWindowTests : IDisposable
 		}
 	}
 
+	/// <summary>
+	/// A game database opens and its records preview as XML (the fixture: always; every DataForge type)
+	/// </summary>
 	[AvaloniaFact]
 	public void BrowsesAGameDatabase()
 	{
-		var dcb = FindGameDcb();
-		if (dcb == null) Assert.Skip("Game2.dcb not found");
+		var culture = System.Globalization.CultureInfo.CurrentCulture;
+		System.Globalization.CultureInfo.CurrentCulture = System.Globalization.CultureInfo.InvariantCulture;
+		var (window, viewModel) = this.Open(DcbFixture.FixturePath);
+
+		try
+		{
+			// Several records at one path: wrapped in one Records element
+			viewModel.AddressText = DcbFixture.SharedPath;
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Text && viewModel.Preview.Text?.Contains("SharedOne") == true, "the shared records' preview");
+			Assert.StartsWith("<Records __path=", viewModel.Preview.Text);
+
+			// A record with every type, in the tree under its folders
+			viewModel.AddressText = DcbFixture.EverythingPath;
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Text?.Contains("__type=\"Everything\"") == true, "the record's preview");
+			Assert.Contains("String=\"hello\"", viewModel.Preview.Text);
+			Assert.Contains("<Owned>", viewModel.Preview.Text);
+			Assert.Contains("test", viewModel.Tree.Rows.Select(r => r.Name));
+			Screenshot(window, "6-dataforge");
+		}
+		finally
+		{
+			System.Globalization.CultureInfo.CurrentCulture = culture;
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	/// <summary>
+	/// The real game database opens and a record previews (UNP4K_GAME_DCB, or Game2.dcb beside UNP4K_LARGE_ARCHIVE)
+	/// </summary>
+	[AvaloniaFact]
+	public void BrowsesTheGamesDatabase()
+	{
+		var dcb = GameData.Dcb;
+		if (dcb == null) Assert.Skip(GameData.DcbSkip);
 
 		var (window, viewModel) = this.Open(dcb);
 
@@ -1218,7 +1256,7 @@ public sealed class MainWindowTests : IDisposable
 			WaitFor(() => viewModel.Preview.Kind == PreviewKind.Text, "the record preview", 60000);
 
 			Assert.StartsWith("<Records __path=", viewModel.Preview.Text);
-			Screenshot(window, "6-dataforge");
+			Screenshot(window, "6b-game-database");
 		}
 		finally
 		{
@@ -1403,6 +1441,21 @@ public sealed class MainWindowTests : IDisposable
 			Assert.Equal(halfway, preview.Model!.Mesh.Positions);
 			Dispatcher.UIThread.RunJobs();
 			Screenshot(window, "19-composer");
+
+			// The composition exports as one animation, its length the timeline's, its sound beside it
+			Assert.True(preview.CanExportComposition);
+			var composed = Path.Combine(this._directory, "composition.glb");
+			var exporting = viewModel.ExportModelAsync(preview.ModelFile!, ModelExportKind.Blender, composed, preview.CompositionForExport());
+			WaitFor(() => exporting.IsCompleted, "the composition to export", timeoutMs: 300000);
+			Assert.Contains("1 animation", viewModel.StatusText);
+			var glb = File.ReadAllBytes(composed);
+			var json = System.Text.Json.JsonDocument.Parse(glb.AsMemory(20, BitConverter.ToInt32(glb, 12))).RootElement;
+			var exported = Assert.Single(json.GetProperty("animations").EnumerateArray());
+			Assert.Equal("Composition", exported.GetProperty("name").GetString());
+			var input = json.GetProperty("accessors")[exported.GetProperty("samplers")[0].GetProperty("input").GetInt32()];
+			Assert.Equal(retract.Seconds + deploy.Seconds, input.GetProperty("max")[0].GetDouble(), 1);
+			// Sound only where the timeline has cues (the bare clips here have none; the actions do)
+			Assert.Equal(preview.CueMarkers.Count > 0, File.Exists(Path.Combine(this._directory, "composition - Composition.wav")));
 
 			// Another paint reloads the ship: the composition, and the time, stay
 			Assert.True(preview.Variants.Count > 1);
@@ -1615,17 +1668,6 @@ public sealed class MainWindowTests : IDisposable
 			window.Close();
 			viewModel.Dispose();
 		}
-	}
-
-	private static String? FindGameDcb()
-	{
-		for (var directory = new DirectoryInfo(AppContext.BaseDirectory); directory != null; directory = directory.Parent)
-		{
-			var candidate = Path.Combine(directory.FullName, "Game2.dcb");
-			if (File.Exists(candidate)) return candidate;
-		}
-
-		return null;
 	}
 }
 
