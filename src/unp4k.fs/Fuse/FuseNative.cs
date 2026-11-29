@@ -5,12 +5,34 @@ using System.Runtime.InteropServices;
 namespace unp4k.fs.Fuse
 {
 	/// <summary>
-	/// Minimal P/Invoke surface for the libfuse 2.9 high-level API, as shipped by FUSE-T and macFUSE.
-	/// Struct layouts match the macOS (LP64, __APPLE__) headers.
+	/// Minimal P/Invoke surface for the libfuse 2.9 high-level API: FUSE-T or macFUSE on macOS,
+	/// libfuse 2 (libfuse.so.2) on Linux. <c>struct stat</c> and <c>struct statvfs</c> differ by
+	/// platform (macOS; Linux x64; Linux ARM64), so callbacks fill them through
+	/// <see cref="FillStat"/> and <see cref="FillStatVfs"/>.
 	/// </summary>
 	internal static unsafe class FuseNative
 	{
 		internal const String LibraryName = "fuse";
+
+		private static readonly String[] LinuxCandidates =
+		[
+			"libfuse.so.2",
+			"/usr/lib/x86_64-linux-gnu/libfuse.so.2",
+			"/lib/x86_64-linux-gnu/libfuse.so.2",
+			"/usr/lib/aarch64-linux-gnu/libfuse.so.2",
+			"/lib/aarch64-linux-gnu/libfuse.so.2",
+			"/usr/lib64/libfuse.so.2",
+			"/usr/lib/libfuse.so.2",
+		];
+
+		private static String[] Candidates => OperatingSystem.IsLinux() ? LinuxCandidates : MacCandidates;
+
+		/// <summary>
+		/// How to get a FUSE library on this platform
+		/// </summary>
+		internal static String InstallHint => OperatingSystem.IsLinux()
+			? "Install libfuse 2 (Debian/Ubuntu: sudo apt install fuse libfuse2; Fedora: sudo dnf install fuse fuse-libs; Arch: sudo pacman -S fuse2)."
+			: "Install FUSE-T (brew install macos-fuse-t/homebrew-cask/fuse-t) or macFUSE.";
 
 		private static readonly String[] MacCandidates =
 		[
@@ -32,18 +54,17 @@ namespace unp4k.fs.Fuse
 		{
 			if (libraryName != LibraryName) return IntPtr.Zero;
 
-			foreach (var candidate in MacCandidates)
+			foreach (var candidate in Candidates)
 			{
 				if (NativeLibrary.TryLoad(candidate, out var handle)) return handle;
 			}
 
-			throw new DllNotFoundException(
-				"Unable to locate a FUSE library. Install FUSE-T (brew install macos-fuse-t/homebrew-cask/fuse-t) or macFUSE.");
+			throw new DllNotFoundException($"Unable to locate a FUSE library. {InstallHint}");
 		}
 
 		internal static Boolean IsAvailable()
 		{
-			foreach (var candidate in MacCandidates)
+			foreach (var candidate in Candidates)
 			{
 				if (NativeLibrary.TryLoad(candidate, out var handle))
 				{
@@ -55,7 +76,7 @@ namespace unp4k.fs.Fuse
 			return false;
 		}
 
-		#region errno (Darwin)
+		#region errno (the same values on Darwin and Linux)
 
 		internal const Int32 ENOENT = 2;
 		internal const Int32 EIO = 5;
@@ -124,7 +145,123 @@ namespace unp4k.fs.Fuse
 			[FieldOffset(56)] public UInt64 f_namemax;
 		}
 
-		/// <summary><c>struct fuse_file_info</c> (libfuse 2.9).</summary>
+		/// <summary>Linux x64 <c>struct stat</c> (glibc).</summary>
+		[StructLayout(LayoutKind.Explicit, Size = 144)]
+		internal struct LinuxStatX64
+		{
+			[FieldOffset(0)] public UInt64 st_dev;
+			[FieldOffset(8)] public UInt64 st_ino;
+			[FieldOffset(16)] public UInt64 st_nlink;
+			[FieldOffset(24)] public UInt32 st_mode;
+			[FieldOffset(28)] public UInt32 st_uid;
+			[FieldOffset(32)] public UInt32 st_gid;
+			[FieldOffset(40)] public UInt64 st_rdev;
+			[FieldOffset(48)] public Int64 st_size;
+			[FieldOffset(56)] public Int64 st_blksize;
+			[FieldOffset(64)] public Int64 st_blocks;
+			[FieldOffset(72)] public Timespec st_atim;
+			[FieldOffset(88)] public Timespec st_mtim;
+			[FieldOffset(104)] public Timespec st_ctim;
+		}
+
+		/// <summary>Linux ARM64 <c>struct stat</c> (the generic layout: glibc and musl).</summary>
+		[StructLayout(LayoutKind.Explicit, Size = 128)]
+		internal struct LinuxStatArm64
+		{
+			[FieldOffset(0)] public UInt64 st_dev;
+			[FieldOffset(8)] public UInt64 st_ino;
+			[FieldOffset(16)] public UInt32 st_mode;
+			[FieldOffset(20)] public UInt32 st_nlink;
+			[FieldOffset(24)] public UInt32 st_uid;
+			[FieldOffset(28)] public UInt32 st_gid;
+			[FieldOffset(32)] public UInt64 st_rdev;
+			[FieldOffset(48)] public Int64 st_size;
+			[FieldOffset(56)] public Int32 st_blksize;
+			[FieldOffset(64)] public Int64 st_blocks;
+			[FieldOffset(72)] public Timespec st_atim;
+			[FieldOffset(88)] public Timespec st_mtim;
+			[FieldOffset(104)] public Timespec st_ctim;
+		}
+
+		/// <summary>Linux 64-bit <c>struct statvfs</c> (glibc; the same on x64 and ARM64).</summary>
+		[StructLayout(LayoutKind.Explicit, Size = 112)]
+		internal struct LinuxStatVfs
+		{
+			[FieldOffset(0)] public UInt64 f_bsize;
+			[FieldOffset(8)] public UInt64 f_frsize;
+			[FieldOffset(16)] public UInt64 f_blocks;
+			[FieldOffset(24)] public UInt64 f_bfree;
+			[FieldOffset(32)] public UInt64 f_bavail;
+			[FieldOffset(40)] public UInt64 f_files;
+			[FieldOffset(48)] public UInt64 f_ffree;
+			[FieldOffset(56)] public UInt64 f_favail;
+			[FieldOffset(64)] public UInt64 f_fsid;
+			[FieldOffset(72)] public UInt64 f_flag;
+			[FieldOffset(80)] public UInt64 f_namemax;
+		}
+
+		/// <summary>
+		/// Fills a <c>struct stat</c> in this platform's layout
+		/// </summary>
+		internal static void FillStat(void* st, Boolean directory, Int64 size, UInt32 uid, UInt32 gid, Int64 seconds)
+		{
+			var mode = (UInt32)(directory ? S_IFDIR | 0b101_101_101 : S_IFREG | 0b100_100_100); // 0555 / 0444
+			var nlink = directory ? 2u : 1u;
+			var blocks = (size + 511) / 512;
+			var time = new Timespec { tv_sec = seconds };
+
+			if (OperatingSystem.IsLinux() && RuntimeInformation.ProcessArchitecture == Architecture.Arm64)
+			{
+				var s = (LinuxStatArm64*)st;
+				*s = default;
+				s->st_mode = mode; s->st_nlink = nlink; s->st_uid = uid; s->st_gid = gid;
+				s->st_size = size; s->st_blksize = 4096; s->st_blocks = blocks;
+				s->st_atim = s->st_mtim = s->st_ctim = time;
+			}
+			else if (OperatingSystem.IsLinux())
+			{
+				var s = (LinuxStatX64*)st;
+				*s = default;
+				s->st_mode = mode; s->st_nlink = nlink; s->st_uid = uid; s->st_gid = gid;
+				s->st_size = size; s->st_blksize = 4096; s->st_blocks = blocks;
+				s->st_atim = s->st_mtim = s->st_ctim = time;
+			}
+			else
+			{
+				var s = (Stat*)st;
+				*s = default;
+				s->st_mode = (UInt16)mode; s->st_nlink = (UInt16)nlink; s->st_uid = uid; s->st_gid = gid;
+				s->st_size = size; s->st_blksize = 4096; s->st_blocks = blocks;
+				s->st_atimespec = s->st_mtimespec = s->st_ctimespec = s->st_birthtimespec = time;
+			}
+		}
+
+		/// <summary>
+		/// Fills a read-only <c>struct statvfs</c> in this platform's layout
+		/// </summary>
+		internal static void FillStatVfs(void* st, UInt64 blockSize, UInt64 blocks)
+		{
+			if (OperatingSystem.IsLinux())
+			{
+				var s = (LinuxStatVfs*)st;
+				*s = default;
+				s->f_bsize = s->f_frsize = blockSize;
+				s->f_blocks = blocks;
+				s->f_flag = ST_RDONLY | ST_NOSUID;
+				s->f_namemax = 255;
+			}
+			else
+			{
+				var s = (StatVfs*)st;
+				*s = default;
+				s->f_bsize = s->f_frsize = blockSize;
+				s->f_blocks = (UInt32)Math.Min(blocks, UInt32.MaxValue);
+				s->f_flag = ST_RDONLY | ST_NOSUID;
+				s->f_namemax = 255;
+			}
+		}
+
+		/// <summary><c>struct fuse_file_info</c> (libfuse 2.9: the same on macOS and Linux).</summary>
 		[StructLayout(LayoutKind.Explicit, Size = 40)]
 		internal struct FileInfo
 		{
@@ -145,12 +282,13 @@ namespace unp4k.fs.Fuse
 		}
 
 		/// <summary>
-		/// <c>struct fuse_operations</c> (libfuse 2.9, __APPLE__ variant). Unused entries stay null.
+		/// <c>struct fuse_operations</c> (libfuse 2.9). Linux's ends at <c>fallocate</c>; the __APPLE__
+		/// variant goes on (see <see cref="OperationsSize"/>). Unused entries stay null.
 		/// </summary>
 		[StructLayout(LayoutKind.Sequential)]
 		internal struct Operations
 		{
-			public delegate* unmanaged<Byte*, Stat*, Int32> getattr;
+			public delegate* unmanaged<Byte*, void*, Int32> getattr;
 			public IntPtr readlink;
 			public IntPtr getdir;
 			public IntPtr mknod;
@@ -167,7 +305,7 @@ namespace unp4k.fs.Fuse
 			public delegate* unmanaged<Byte*, FileInfo*, Int32> open;
 			public delegate* unmanaged<Byte*, Byte*, UIntPtr, Int64, FileInfo*, Int32> read;
 			public IntPtr write;
-			public delegate* unmanaged<Byte*, StatVfs*, Int32> statfs;
+			public delegate* unmanaged<Byte*, void*, Int32> statfs;
 			public IntPtr flush;
 			public delegate* unmanaged<Byte*, FileInfo*, Int32> release;
 			public IntPtr fsync;
@@ -176,7 +314,7 @@ namespace unp4k.fs.Fuse
 			public IntPtr listxattr;
 			public IntPtr removexattr;
 			public delegate* unmanaged<Byte*, FileInfo*, Int32> opendir;
-			public delegate* unmanaged<Byte*, IntPtr, delegate* unmanaged<IntPtr, Byte*, Stat*, Int64, Int32>, Int64, FileInfo*, Int32> readdir;
+			public delegate* unmanaged<Byte*, IntPtr, delegate* unmanaged<IntPtr, Byte*, void*, Int64, Int32>, Int64, FileInfo*, Int32> readdir;
 			public IntPtr releasedir;
 			public IntPtr fsyncdir;
 			public IntPtr init;
@@ -210,6 +348,13 @@ namespace unp4k.fs.Fuse
 			public IntPtr fsetattr_x;
 		}
 
+		/// <summary>
+		/// The size of <c>struct fuse_operations</c> as this platform's libfuse has it
+		/// </summary>
+		internal static UIntPtr OperationsSize => OperatingSystem.IsLinux()
+			? (UIntPtr)(Marshal.OffsetOf<Operations>(nameof(Operations.reserved00)).ToInt64())
+			: (UIntPtr)sizeof(Operations);
+
 		#endregion
 
 		#region functions
@@ -231,6 +376,29 @@ namespace unp4k.fs.Fuse
 
 		[DllImport(LibraryName, EntryPoint = "fuse_unmount")]
 		internal static extern void Unmount([MarshalAs(UnmanagedType.LPUTF8Str)] String mountpoint, IntPtr channel);
+
+		/// <summary>
+		/// Parses a command line (program, mount point, options), mounts, and makes the filesystem
+		/// (Linux: libfuse's own argument handling, rather than fuse_mount and fuse_new)
+		/// </summary>
+		[DllImport(LibraryName, EntryPoint = "fuse_setup")]
+		internal static extern IntPtr Setup(Int32 argc, IntPtr* argv, Operations* op, UIntPtr opSize, IntPtr* mountpoint, Int32* multithreaded, IntPtr userData);
+
+		[DllImport(LibraryName, EntryPoint = "fuse_get_session")]
+		internal static extern IntPtr GetSession(IntPtr fuse);
+
+		[DllImport(LibraryName, EntryPoint = "fuse_session_next_chan")]
+		internal static extern IntPtr SessionNextChannel(IntPtr session, IntPtr channel);
+
+		/// <summary>
+		/// Takes away the signal handlers fuse_setup puts in (they would stop the loop on Ctrl+C but
+		/// leave the mount behind: the program's own handlers unmount instead)
+		/// </summary>
+		[DllImport(LibraryName, EntryPoint = "fuse_remove_signal_handlers")]
+		internal static extern void RemoveSignalHandlers(IntPtr session);
+
+		[DllImport("libc", EntryPoint = "free")]
+		internal static extern void Free(IntPtr pointer);
 
 		[DllImport(LibraryName, EntryPoint = "fuse_destroy")]
 		internal static extern void Destroy(IntPtr fuse);

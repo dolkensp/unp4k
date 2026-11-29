@@ -7,7 +7,8 @@ using System.Threading;
 namespace unp4k.fs.Fuse
 {
 	/// <summary>
-	/// Exposes a <see cref="VirtualFileSystem"/> as a read-only FUSE mount (FUSE-T or macFUSE on macOS).
+	/// Exposes a <see cref="VirtualFileSystem"/> as a read-only FUSE mount (FUSE-T or macFUSE on
+	/// macOS, libfuse 2 on Linux).
 	/// </summary>
 	internal sealed unsafe class FuseFileSystem : IDisposable
 	{
@@ -52,13 +53,16 @@ namespace unp4k.fs.Fuse
 
 		private void Mount(VirtualFileSystem vfs)
 		{
-			var argv = new[]
+			if (OperatingSystem.IsLinux())
 			{
-				"unp4k.fs",
-				"-o", "rdonly",
-				"-o", $"volname={vfs.VolumeLabel}",
-				"-o", $"fsname={vfs.FileSystemName}",
-			};
+				this.MountLinux(vfs);
+				return;
+			}
+
+			// macFUSE / FUSE-T take rdonly and a volume name; Linux's libfuse takes ro and has no volume name
+			var argv = OperatingSystem.IsLinux()
+				? new[] { "unp4k.fs", "-o", "ro", "-o", $"fsname={vfs.FileSystemName}" }
+				: new[] { "unp4k.fs", "-o", "rdonly", "-o", $"volname={vfs.VolumeLabel}", "-o", $"fsname={vfs.FileSystemName}" };
 
 			var argvPtr = (IntPtr*)this.Alloc(sizeof(IntPtr) * (argv.Length + 1));
 			for (var i = 0; i < argv.Length; i++)
@@ -74,20 +78,13 @@ namespace unp4k.fs.Fuse
 			args->argv = (IntPtr)argvPtr;
 			args->allocated = 0;
 
-			this._operations = (FuseNative.Operations*)this.Alloc(sizeof(FuseNative.Operations));
-			this._operations->getattr = &GetAttr;
-			this._operations->open = &Open;
-			this._operations->read = &Read;
-			this._operations->release = &Release;
-			this._operations->statfs = &StatFs;
-			this._operations->opendir = &OpenDir;
-			this._operations->readdir = &ReadDir;
+			this._operations = this.Operations();
 
 			this._channel = FuseNative.Mount(this._mountPoint, args);
 			if (this._channel == IntPtr.Zero)
 				throw new InvalidOperationException($"fuse_mount failed for {this._mountPoint}");
 
-			this._fuse = FuseNative.New(this._channel, args, this._operations, (UIntPtr)sizeof(FuseNative.Operations), IntPtr.Zero);
+			this._fuse = FuseNative.New(this._channel, args, this._operations, FuseNative.OperationsSize, IntPtr.Zero);
 			if (this._fuse == IntPtr.Zero)
 				throw new InvalidOperationException("fuse_new failed");
 
@@ -98,6 +95,57 @@ namespace unp4k.fs.Fuse
 				Name = "FUSE loop",
 			};
 			this._loopThread.Start();
+		}
+
+		/// <summary>
+		/// Linux: libfuse's fuse_setup parses the command line (mount point, -o ro, -f to stay in the
+		/// foreground), mounts and makes the filesystem; fuse_teardown undoes it
+		/// </summary>
+		private void MountLinux(VirtualFileSystem vfs)
+		{
+			var argv = new[] { "unp4k.fs", this._mountPoint, "-f", "-o", $"ro,fsname={vfs.FileSystemName.Replace(",", "_")}" };
+			var argvPtr = (IntPtr*)this.Alloc(sizeof(IntPtr) * (argv.Length + 1));
+			for (var i = 0; i < argv.Length; i++)
+			{
+				var str = Marshal.StringToCoTaskMemUTF8(argv[i]);
+				this._allocations.Add(str);
+				argvPtr[i] = str;
+			}
+
+			this._operations = this.Operations();
+
+			IntPtr mountpoint;
+			Int32 multithreaded;
+			this._fuse = FuseNative.Setup(argv.Length, argvPtr, this._operations, FuseNative.OperationsSize, &mountpoint, &multithreaded, IntPtr.Zero);
+			if (this._fuse == IntPtr.Zero) throw new InvalidOperationException($"fuse_setup failed for {this._mountPoint}");
+			this._linuxMountpoint = mountpoint;
+
+			// The program's signal handlers unmount; libfuse's would only stop the loop
+			var session = FuseNative.GetSession(this._fuse);
+			FuseNative.RemoveSignalHandlers(session);
+			this._channel = FuseNative.SessionNextChannel(session, IntPtr.Zero);
+
+			var fuse = this._fuse;
+			this._loopThread = new Thread(() => FuseNative.LoopMt(fuse)) { IsBackground = true, Name = "FUSE loop" };
+			this._loopThread.Start();
+		}
+
+		/// <summary>
+		/// Linux: the mount point string fuse_setup made (freed on unmount)
+		/// </summary>
+		private IntPtr _linuxMountpoint;
+
+		private FuseNative.Operations* Operations()
+		{
+			var operations = (FuseNative.Operations*)this.Alloc(sizeof(FuseNative.Operations));
+			operations->getattr = &GetAttr;
+			operations->open = &Open;
+			operations->read = &Read;
+			operations->release = &Release;
+			operations->statfs = &StatFs;
+			operations->opendir = &OpenDir;
+			operations->readdir = &ReadDir;
+			return operations;
 		}
 
 		private IntPtr Alloc(Int32 size)
@@ -112,13 +160,14 @@ namespace unp4k.fs.Fuse
 			if (Interlocked.Exchange(ref this._disposed, 1) != 0) return;
 
 			if (this._fuse != IntPtr.Zero) FuseNative.Exit(this._fuse);
-			if (this._channel != IntPtr.Zero) FuseNative.Unmount(this._mountPoint, this._channel);
 
+			// fuse_exit only stops the loop at its next request: unmounting ends it (as fuse_teardown
+			// does on Linux, without its signal handler removal: those were taken out at mount)
+			if (this._channel != IntPtr.Zero) FuseNative.Unmount(OperatingSystem.IsLinux() && this._linuxMountpoint != IntPtr.Zero ? Marshal.PtrToStringUTF8(this._linuxMountpoint)! : this._mountPoint, this._channel);
 			this._loopThread?.Join(TimeSpan.FromSeconds(10));
-
 			FuseStats.Print();
-
 			if (this._fuse != IntPtr.Zero) FuseNative.Destroy(this._fuse);
+			if (this._linuxMountpoint != IntPtr.Zero) FuseNative.Free(this._linuxMountpoint);
 
 			foreach (var ptr in this._allocations)
 			{
@@ -134,46 +183,30 @@ namespace unp4k.fs.Fuse
 
 		private static String GetPath(Byte* path) => Marshal.PtrToStringUTF8((IntPtr)path) ?? String.Empty;
 
-		private static void FillTimes(FuseNative.Stat* st)
+		private static Int64 Seconds()
 		{
 			var ts = _vfs.Timestamp == DateTime.MinValue ? DateTimeOffset.UnixEpoch : new DateTimeOffset(DateTime.SpecifyKind(_vfs.Timestamp, DateTimeKind.Utc));
-			var spec = new FuseNative.Timespec { tv_sec = ts.ToUnixTimeSeconds() };
-
-			st->st_atimespec = spec;
-			st->st_mtimespec = spec;
-			st->st_ctimespec = spec;
-			st->st_birthtimespec = spec;
+			return ts.ToUnixTimeSeconds();
 		}
 
 		[UnmanagedCallersOnly]
-		private static Int32 GetAttr(Byte* pathPtr, FuseNative.Stat* st)
+		private static Int32 GetAttr(Byte* pathPtr, void* st)
 		{
 			using var _ = FuseStats.Track(FuseStats.Op.GetAttr);
 			try
 			{
-				*st = default;
-
 				var path = GetPath(pathPtr).Trim('/');
-
-				st->st_uid = _uid;
-				st->st_gid = _gid;
-				st->st_blksize = 4096;
-				FillTimes(st);
 
 				if (_vfs.GetDirectoryNode(path) != null)
 				{
-					st->st_mode = FuseNative.S_IFDIR | 0b101_101_101; // 0555
-					st->st_nlink = 2;
+					FuseNative.FillStat(st, directory: true, 0, _uid, _gid, Seconds());
 					return 0;
 				}
 
 				var file = _vfs.GetFileNode(path);
 				if (file == null) return -FuseNative.ENOENT;
 
-				st->st_mode = FuseNative.S_IFREG | 0b100_100_100; // 0444
-				st->st_nlink = 1;
-				st->st_size = _vfs.GetLength(file);
-				st->st_blocks = (st->st_size + 511) / 512;
+				FuseNative.FillStat(st, directory: false, _vfs.GetLength(file), _uid, _gid, Seconds());
 				return 0;
 			}
 			catch (Exception ex)
@@ -260,7 +293,7 @@ namespace unp4k.fs.Fuse
 		}
 
 		[UnmanagedCallersOnly]
-		private static Int32 ReadDir(Byte* pathPtr, IntPtr buf, delegate* unmanaged<IntPtr, Byte*, FuseNative.Stat*, Int64, Int32> filler, Int64 offset, FuseNative.FileInfo* fi)
+		private static Int32 ReadDir(Byte* pathPtr, IntPtr buf, delegate* unmanaged<IntPtr, Byte*, void*, Int64, Int32> filler, Int64 offset, FuseNative.FileInfo* fi)
 		{
 			using var _ = FuseStats.Track(FuseStats.Op.ReadDir);
 			try
@@ -288,7 +321,7 @@ namespace unp4k.fs.Fuse
 			}
 		}
 
-		private static Int32 AddEntry(IntPtr buf, delegate* unmanaged<IntPtr, Byte*, FuseNative.Stat*, Int64, Int32> filler, String name)
+		private static Int32 AddEntry(IntPtr buf, delegate* unmanaged<IntPtr, Byte*, void*, Int64, Int32> filler, String name)
 		{
 			var byteCount = Encoding.UTF8.GetByteCount(name);
 			Span<Byte> bytes = byteCount < 512 ? stackalloc Byte[byteCount + 1] : new Byte[byteCount + 1];
@@ -302,24 +335,12 @@ namespace unp4k.fs.Fuse
 		}
 
 		[UnmanagedCallersOnly]
-		private static Int32 StatFs(Byte* pathPtr, FuseNative.StatVfs* st)
+		private static Int32 StatFs(Byte* pathPtr, void* st)
 		{
 			using var _ = FuseStats.Track(FuseStats.Op.StatFs);
-			*st = default;
 
 			const UInt32 blockSize = 4096;
-			var blocks = (UInt64)Math.Max(0, _vfs.VolumeSize) / blockSize;
-
-			st->f_bsize = blockSize;
-			st->f_frsize = blockSize;
-			st->f_blocks = (UInt32)Math.Min(blocks, UInt32.MaxValue);
-			st->f_bfree = 0;
-			st->f_bavail = 0;
-			st->f_files = 0;
-			st->f_ffree = 0;
-			st->f_favail = 0;
-			st->f_flag = FuseNative.ST_RDONLY | FuseNative.ST_NOSUID;
-			st->f_namemax = 255;
+			FuseNative.FillStatVfs(st, blockSize, (UInt64)Math.Max(0, _vfs.VolumeSize) / blockSize);
 			return 0;
 		}
 

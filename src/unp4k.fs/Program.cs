@@ -84,6 +84,13 @@ namespace unp4k.fs
 				using var sighup = PosixSignalRegistration.Create(PosixSignal.SIGHUP, Shutdown);
 				using var sigquit = PosixSignalRegistration.Create(PosixSignal.SIGQUIT, Shutdown);
 
+				// No keyboard (a service, a container, a background job): stay mounted until a signal
+				if (Console.IsInputRedirected)
+				{
+					Console.WriteLine($"unp4k Filesystem mounted at {workspaceDirectory}. Stop it (Ctrl+C, or kill {Environment.ProcessId}) to unmount.");
+					Thread.Sleep(Timeout.Infinite);
+				}
+
 				{
 					// TODO: Put a menu system here for unmounting, remounting, etc.
 
@@ -193,15 +200,15 @@ namespace unp4k.fs
 		{
 			if (OperatingSystem.IsWindows()) return MountDokan(vfs, mountPoint);
 
-			if (OperatingSystem.IsMacOS())
+			if (OperatingSystem.IsMacOS() || OperatingSystem.IsLinux())
 			{
 				if (!FuseNative.IsAvailable())
-					throw new PlatformNotSupportedException("No FUSE library found. Install FUSE-T (brew install macos-fuse-t/homebrew-cask/fuse-t) or macFUSE.");
+					throw new PlatformNotSupportedException($"No FUSE library found. {FuseNative.InstallHint}");
 
 				return new FuseFileSystem(vfs, mountPoint);
 			}
 
-			throw new PlatformNotSupportedException("unp4k.fs currently supports Windows (Dokan) and macOS (FUSE-T / macFUSE)");
+			throw new PlatformNotSupportedException("unp4k.fs supports Windows (Dokan), macOS (FUSE-T / macFUSE) and Linux (libfuse 2)");
 		}
 
 		private static IDisposable MountDokan(VirtualFileSystem vfs, String mountPoint)

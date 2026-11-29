@@ -9,21 +9,21 @@ Every [release](https://github.com/dolkensp/unp4k/releases) has each tool on its
 |----------|--------------------|--------------------|
 | Windows (64-bit) | `unp4k-suite-win-x64` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
 | Windows (32-bit) | `unp4k-suite-win-x86` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
-| Linux (x64) | `unp4k-suite-linux-x64` | `unp4k`, `unforge`, `unp4k.gui` |
-| Linux (ARM64) | `unp4k-suite-linux-arm64` | `unp4k`, `unforge`, `unp4k.gui` |
+| Linux (x64) | `unp4k-suite-linux-x64` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
+| Linux (ARM64) | `unp4k-suite-linux-arm64` | `unp4k`, `unforge`, `unp4k.gui`, `unp4k.fs` |
 | macOS (Apple Silicon) | `unp4k-suite-osx-arm64` | `unp4k`, `unforge`, `unp4k.gui` (`unp4k.app`), `unp4k.fs` |
 | macOS (Intel) | `unp4k-suite-osx-x64` | `unp4k`, `unforge`, `unp4k.gui` (`unp4k.app`), `unp4k.fs` |
 
 - **unp4k**: extracts files from `Data.p4k` (command line).
 - **unforge** (`unforge.cli`): converts CryXML and the game database (`.dcb`) to XML (command line).
 - **unp4k.gui**: the explorer: browse, preview (models, textures, audio, animations…), search and export.
-- **unp4k.fs**: mounts a `.p4k` or `.dcb` as a read-only drive, to browse in Windows Explorer or Finder (Windows with [Dokan](https://github.com/dokan-dev/dokany); macOS with [FUSE-T](https://www.fuse-t.org/) or [macFUSE](https://osxfuse.github.io/); not Linux yet).
+- **unp4k.fs**: mounts a `.p4k` or `.dcb` as a read-only drive, to browse in Windows Explorer or Finder (Windows with [Dokan](https://github.com/dokan-dev/dokany); macOS with [FUSE-T](https://www.fuse-t.org/) or [macFUSE](https://osxfuse.github.io/); Linux with libfuse 2).
 
 **Windows:** right-click the zip, choose *Properties*, tick *Unblock* if it is there, then extract it.
 
 **macOS:** unzip and drag `unp4k.app` to Applications. The app is not notarised, so the first time, right-click it and choose *Open* (or run `xattr -dr com.apple.quarantine /Applications/unp4k.app`). It opens `.p4k` and `.dcb` files from Finder (*Open With*, or drop one on its Dock icon).
 
-**Linux:** unzip and run `./unp4k.gui`. It needs the usual desktop libraries (fontconfig, libX11, libICE, libSM), which most desktops have.
+**Linux:** unzip and run `./unp4k.gui`. The tools need OpenSSL and ICU (`libssl3`, `libicu`), and the explorer the usual desktop libraries (fontconfig, libX11, libICE, libSM), which most systems have.
 
 # Quickstart:
 
@@ -44,12 +44,13 @@ NOTE: The filter does not fully support wildcards. To extract files of a certain
 **Prerequisites:**
 - **Windows:** [Dokan](https://github.com/dokan-dev/dokany/releases) must be installed.
 - **macOS:** [FUSE-T](https://www.fuse-t.org/) (no kernel extension: `brew install macos-fuse-t/homebrew-cask/fuse-t`) or [macFUSE](https://osxfuse.github.io/).
+- **Linux:** libfuse 2 (Debian/Ubuntu: `sudo apt install fuse libfuse2`, or `libfuse2t64` on Ubuntu 24.04; Fedora: `sudo dnf install fuse fuse-libs`; Arch: `sudo pacman -S fuse2`).
 
 ## Usage:
 
 ```
 unp4k.fs.exe [--raw] [path-to-file] [mount-point]     (Windows)
-./unp4k.fs [--raw] [path-to-file] [mount-point]       (macOS)
+./unp4k.fs [--raw] [path-to-file] [mount-point]       (macOS, Linux)
 ```
 
 - `path-to-file` — path to a `.p4k` or `.dcb` file. Defaults to `Data.p4k` in the current directory.
@@ -63,10 +64,10 @@ unp4k.fs.exe
 unp4k.fs.exe "D:\Roberts Space Industries\StarCitizen\LIVE\Data.p4k"
 unp4k.fs.exe "D:\Roberts Space Industries\StarCitizen\LIVE\Data.p4k" S:
 unp4k.fs.exe game.dcb X:\virtual
-./unp4k.fs ~/Games/StarCitizen/LIVE/Data.p4k ~/sc-data      (macOS)
+./unp4k.fs ~/Games/StarCitizen/LIVE/Data.p4k ~/sc-data      (macOS, Linux)
 ```
 
-Once mounted, CryXML files are served as standard XML and DataForge records are extracted as XML on demand. Press `Q` or `Esc` to unmount and exit (on macOS, `Ctrl+C` also unmounts cleanly).
+Once mounted, CryXML files are served as standard XML and DataForge records are extracted as XML on demand. Press `Q` or `Esc` to unmount and exit (on macOS and Linux, `Ctrl+C` also unmounts cleanly). Without a keyboard (in the background, a service or a container) it stays mounted until it is stopped (`Ctrl+C`, `kill`).
 
 ## Interactive options (while mounted):
 
