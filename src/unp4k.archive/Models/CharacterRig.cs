@@ -13,6 +13,11 @@ namespace unp4k.archive.Models
 	public sealed class CharacterRig
 	{
 		public IvoSkeleton Skeleton { get; }
+
+		/// <summary>
+		/// A model's nodes moving its parts (a .cga), not a character's skin
+		/// </summary>
+		public Boolean IsNodeRig { get; init; }
 		public IReadOnlyList<RigPart> Parts { get; }
 
 		/// <summary>

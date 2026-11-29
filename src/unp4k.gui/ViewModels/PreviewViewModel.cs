@@ -235,6 +235,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.LoopAudio = settings.LoopAudio;
 		this.WordWrap = settings.WordWrap;
 		this.LockRoot = settings.AnimationInPlace;
+		this.AnimationSound = settings.AnimationSound;
 		this.AnimationSpeed = Speeds.Contains(settings.AnimationSpeed) ? settings.AnimationSpeed : 1.0;
 		this._settings = settings;
 	}
@@ -548,10 +549,20 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private CancellationTokenSource? _shipAnimationLookup;
 
 	[ObservableProperty] private IReadOnlyList<ClipChoice> _clips = Array.Empty<ClipChoice>();
+
+	/// <summary>
+	/// The main clip (the timeline follows it; more can be played with it: see <see cref="Tracks"/>)
+	/// </summary>
 	[ObservableProperty] private ClipChoice? _selectedClip;
 
 	/// <summary>
-	/// The frame shown, from the clip's first to its last
+	/// Every clip, to tick the ones that play together with the main one (a canopy with the gear; a
+	/// face with a body)
+	/// </summary>
+	[ObservableProperty] private IReadOnlyList<TrackItem> _tracks = Array.Empty<TrackItem>();
+
+	/// <summary>
+	/// Time on the timeline in seconds, from 0 to <see cref="AnimationEnd"/> (the longest clip playing)
 	/// </summary>
 	[ObservableProperty] private Double _animationFrame;
 	[ObservableProperty] private Double _animationStart;
@@ -564,51 +575,211 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	[ObservableProperty] private Boolean _lockRoot = true;
 
-	public static IReadOnlyList<Double> Speeds { get; } = new[] { 0.25, 0.5, 1.0, 1.5, 2.0 };
+	public static IReadOnlyList<Double> Speeds { get; } = new[] { 0.1, 0.25, 0.5, 1.0, 1.5, 2.0, 4.0 };
 	[ObservableProperty] private Double _animationSpeed = 1.0;
+
+	/// <summary>
+	/// What happens at the end: start again, stop (holding the last frame), or turn round
+	/// </summary>
+	public enum PlayMode { Loop, Once, Bounce }
+
+	public static IReadOnlyList<PlayMode> PlayModes { get; } = new[] { PlayMode.Loop, PlayMode.Once, PlayMode.Bounce };
+	[ObservableProperty] private PlayMode _animationMode = PlayMode.Loop;
+
+	/// <summary>
+	/// Play backwards (from the end); reverse sound cues play instead of forward ones
+	/// </summary>
+	[ObservableProperty] private Boolean _playReversed;
+
+	/// <summary>
+	/// Play the clips' sounds (their audio events), in step with the animation
+	/// </summary>
+	[ObservableProperty] private Boolean _animationSound = true;
+
+	/// <summary>
+	/// The sound cues of what plays, for the timeline: where they are (0 to 1) and what they play
+	/// </summary>
+	[ObservableProperty] private IReadOnlyList<CueMarker> _cueMarkers = Array.Empty<CueMarker>();
+	[ObservableProperty] private String _soundStatus = String.Empty;
+
+	public sealed record CueMarker(Double Position, String Label);
 
 	public Boolean HasClips => this.Clips.Count > 1;
 
 	/// <summary>
 	/// Something to play: a clip of an animation file (on the model its skeleton belongs to), or a
-	/// named action of a model's moving parts. <paramref name="Pose"/> gives the vertices at a frame
-	/// (and whether to keep a character in place); <paramref name="Model"/> the model they belong to.
+	/// named action of a model's moving parts, <paramref name="Seconds"/> long
 	/// </summary>
-	public sealed record ClipChoice(String Label, Double Start, Double End, Int32 FramesPerSecond,
-		Func<Double, Boolean, System.Numerics.Vector3[]?> Pose, Func<unp4k.archive.Models.LoadedModel?> Model, Boolean IsCharacter)
+	public sealed record ClipChoice(String Label, Double Seconds, unp4k.archive.Models.IvoAnimation? Clip, String? Action, String? ClipPath, Func<unp4k.archive.Models.LoadedModel?> Model, Boolean IsCharacter)
 	{
+		/// <summary>
+		/// A Mannequin fragment ("Canopy · Open"): its animations (some backwards) and sounds
+		/// </summary>
+		public unp4k.archive.Models.ShipFragment? Fragment { get; init; }
+
+		/// <summary>
+		/// The fragment that undoes this one (Close for Open), if there is one
+		/// </summary>
+		public ClipChoice? Opposite { get; set; }
+
 		public override String ToString() => this.Label;
+	}
+
+	/// <summary>
+	/// A clip placed on the timeline: when it starts, which way it plays, and its lane (composer row)
+	/// </summary>
+	public sealed partial class Placement : ObservableObject
+	{
+		public Placement(ClipChoice choice, Double start = 0, Boolean reversed = false, Int32 lane = 0)
+		{
+			this.Choice = choice;
+			this._start = start;
+			this._reversed = reversed;
+			this._lane = lane;
+		}
+
+		public ClipChoice Choice { get; }
+		[ObservableProperty] private Double _start;
+		[ObservableProperty] private Boolean _reversed;
+		[ObservableProperty] private Int32 _lane;
+
+		public Double End => this.Start + this.Choice.Seconds;
+
+		/// <summary>
+		/// Seconds into the clip at a time on the timeline (clamped: before its start, its first frame;
+		/// after its end, its last), in the direction it plays
+		/// </summary>
+		public Double Local(Double time)
+		{
+			var into = Math.Clamp(time - this.Start, 0, this.Choice.Seconds);
+			return this.Reversed ? this.Choice.Seconds - into : into;
+		}
+
+		public override String ToString() => $"{this.Choice.Label}{(this.Reversed ? " (backwards)" : String.Empty)} at {this.Start:0.00} s";
+	}
+
+	/// <summary>
+	/// The composer: clips placed on lanes, played together
+	/// </summary>
+	public System.Collections.ObjectModel.ObservableCollection<Placement> Composition { get; } = new();
+
+	[ObservableProperty] private Boolean _isComposing;
+
+	/// <summary>
+	/// Play a fragment's opposite (Close after Open) where the timeline turns round or plays
+	/// backwards, as the game does, rather than the same clip backwards
+	/// </summary>
+	[ObservableProperty] private Boolean _useOpposites = true;
+
+	partial void OnIsComposingChanged(Boolean value)
+	{
+		// Starting to compose: what plays now is the first arrangement
+		if (value && this.Composition.Count == 0) foreach (var placement in this.PlacementsNow()) this.Compose(placement.Choice, placement.Start, placement.Lane, placement.Reversed);
+		if (!this._settingClips) this.OnPlayingChanged(pose: true);
+	}
+
+	/// <summary>
+	/// Adds a clip to the composition (at a time and lane)
+	/// </summary>
+	public Placement Compose(ClipChoice choice, Double start, Int32 lane, Boolean reversed = false)
+	{
+		var placement = new Placement(choice, Math.Max(0, start), reversed, Math.Max(0, lane));
+		placement.PropertyChanged += (_, _) => this.OnCompositionChanged();
+		this.Composition.Add(placement);
+		this.OnCompositionChanged();
+		return placement;
+	}
+
+	public void RemoveFromComposition(Placement placement)
+	{
+		this.Composition.Remove(placement);
+		this.OnCompositionChanged();
+	}
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ClearComposition()
+	{
+		this.Composition.Clear();
+		this.OnCompositionChanged();
+	}
+
+	private void OnCompositionChanged()
+	{
+		if (this.IsComposing && !this._settingClips) this.OnPlayingChanged(pose: true, keepTime: true);
+	}
+
+	/// <summary>
+	/// A clip in the Tracks list: ticked, it plays along with the main one
+	/// </summary>
+	public sealed partial class TrackItem : ObservableObject
+	{
+		public TrackItem(ClipChoice choice, Action changed)
+		{
+			this.Choice = choice;
+			this._changed = changed;
+		}
+
+		private readonly Action _changed;
+		public ClipChoice Choice { get; }
+
+		[ObservableProperty] private Boolean _isOn;
+
+		partial void OnIsOnChanged(Boolean value) => this._changed();
+
+		public override String ToString() => this.Choice.Label;
+	}
+
+	/// <summary>
+	/// What plays: the composition, or the main clip with the tracks ticked to play with it, all from
+	/// the start
+	/// </summary>
+	private IReadOnlyList<Placement> Playing() => this.IsComposing ? this.Composition.ToList() : this.PlacementsNow();
+
+	private IReadOnlyList<Placement> PlacementsNow()
+	{
+		if (this.SelectedClip is not { } main) return Array.Empty<Placement>();
+		return this.Tracks.Where(t => t.IsOn && t.Choice != main).Select((t, i) => new Placement(t.Choice, 0, false, i + 1)).Prepend(new Placement(main)).ToList();
 	}
 
 	/// <summary>
 	/// The clip choices for an animation file: each plays on the model its skeleton belongs to
 	/// </summary>
-	private static IReadOnlyList<ClipChoice> FileClips(unp4k.archive.Models.LoadedAnimation animation) => animation.Clips.Select((clip, i) =>
+	private IReadOnlyList<ClipChoice> FileClips(unp4k.archive.Models.LoadedAnimation animation, VfsFile file) => animation.Clips.Select((clip, i) =>
 	{
 		unp4k.archive.Models.LoadedModel? ModelFor() => animation.ModelFor?.Invoke(clip) ?? animation.Model;
-		System.Numerics.Vector3[]? Pose(Double frame, Boolean inPlace)
-		{
-			if (ModelFor()?.Rig is not { } rig) return null;
-			var pose = clip.Pose(rig.Skeleton, (Single)frame);
-			if (inPlace) KeepInPlace(rig.Skeleton, pose);
-			return rig.Apply(pose);
-		}
-
 		var name = clip.Name is { } path ? Path.GetFileNameWithoutExtension(path) : $"Clip {i + 1}";
-		return new ClipChoice($"{name} · {clip.Duration:0.0} s", clip.StartFrame, Math.Max(clip.StartFrame + 1, clip.EndFrame), Math.Max(1, clip.FramesPerSecond), Pose, ModelFor, true);
+		var clipPath = clip.Name ?? file.RelativePath;
+		return new ClipChoice($"{name} · {clip.Duration:0.0} s", Math.Max(1.0 / 30, clip.Duration), clip, null, clipPath, ModelFor, true);
 	}).ToList();
 
 	/// <summary>
 	/// The clip choices for a model's moving parts: each action plays on every part that has it
 	/// </summary>
-	private static IReadOnlyList<ClipChoice> ShipClips(unp4k.archive.Models.ShipAnimator animator, unp4k.archive.Models.LoadedModel model) => animator.Actions.Select(action =>
+	private static IReadOnlyList<ClipChoice> ShipClips(unp4k.archive.Models.ShipAnimator animator, unp4k.archive.Models.LoadedModel model)
 	{
-		const Int32 Fps = 30;
-		var parts = animator.PartsIn(action);
-		var seconds = animator.Duration(action);
-		return new ClipChoice($"{action.Replace('_', ' ')} · {parts} part{(parts == 1 ? "" : "s")} · {seconds:0.0} s", 0, Math.Max(1, seconds * Fps), Fps,
-			(frame, _) => animator.Apply(action, (Single)(frame / Fps)), () => model, false);
-	}).ToList();
+		// The game's actions first (fragments: with their sounds, opposites, clips played backwards),
+		// then every animation on its own
+		var fragments = animator.Fragments.Select(f =>
+		{
+			var seconds = animator.Duration(f);
+			return new ClipChoice($"{f.Label} · {seconds:0.0} s", Math.Max(1.0 / 30, seconds), null, null, null, () => model, false) { Fragment = f };
+		}).ToList();
+
+		foreach (var choice in fragments)
+		{
+			var opposite = choice.Fragment!.Fragment.Opposite(animator.Fragments.Where(f => f.Member == choice.Fragment.Member).Select(f => f.Fragment));
+			choice.Opposite = opposite == null ? null : fragments.FirstOrDefault(c => c.Fragment!.Fragment == opposite && c.Fragment.Member == choice.Fragment.Member);
+		}
+
+		var actions = animator.Actions.Select(action =>
+		{
+			var parts = animator.PartsIn(action);
+			var seconds = animator.Duration(action);
+			return new ClipChoice($"Clip: {action.Replace('_', ' ')} · {parts} part{(parts == 1 ? "" : "s")} · {seconds:0.0} s", Math.Max(1.0 / 30, seconds), null, action, null, () => model, false);
+		});
+
+		return fragments.Concat(actions).ToList();
+	}
 
 	/// <summary>
 	/// Looks for the shown model's moving parts (its own and its fitted items'), off the UI thread
@@ -623,39 +794,49 @@ public sealed partial class PreviewViewModel : ObservableObject
 			if (!task.IsCompletedSuccessfully || token.IsCancellationRequested || this.Model != model || task.Result is not { } animator) return;
 
 			this._shipAnimator = animator;
-			this._settingClips = true;
-			this.Clips = ShipClips(animator, model);
-			this.SelectedClip = this.Clips.FirstOrDefault(c => c.Label.StartsWith("landing gear retract", StringComparison.OrdinalIgnoreCase)) ?? this.Clips.FirstOrDefault();
-			this._settingClips = false;
-			this.ResetTimeline(this.SelectedClip);
+			this._animationSource = file;
+			this.SetClips(ShipClips(animator, model), c => c.Fragment?.Fragment is { Scope: var scope, FragTags: var tags } && scope.Contains("Landing", StringComparison.OrdinalIgnoreCase) && tags.Equals("Retract", StringComparison.OrdinalIgnoreCase),
+				c => c.Label.StartsWith("Clip: landing gear retract", StringComparison.OrdinalIgnoreCase));
+
+			// A ship's action plays once and holds (gear stays up)
+			this.AnimationMode = PlayMode.Once;
 		}, TaskScheduler.FromCurrentSynchronizationContext());
 	}
 
 	private Boolean _settingClips;
 
 	/// <summary>
-	/// Puts the timeline at the start of a clip without posing (a model's moving parts start as loaded)
+	/// The file whose archive the sounds come from
 	/// </summary>
-	private void ResetTimeline(ClipChoice? value)
-	{
-		if (value == null) return;
+	private VfsFile? _animationSource;
 
-		this._settingFrame = true;
-		this.AnimationStart = value.Start;
-		this.AnimationEnd = value.End;
-		this.AnimationFrame = value.Start;
-		this._settingFrame = false;
-		this.UpdateAnimationTime(value.Start);
+	private void SetClips(IReadOnlyList<ClipChoice> clips, Func<ClipChoice, Boolean>? first = null, Func<ClipChoice, Boolean>? second = null)
+	{
+		this._settingClips = true;
+		this.Clips = clips;
+		this.Tracks = clips.Select(c => new TrackItem(c, this.OnTracksChanged)).ToList();
+		this.Composition.Clear();
+		this.IsComposing = false;
+		this.SelectedClip = (first != null ? clips.FirstOrDefault(first) : null) ?? (second != null ? clips.FirstOrDefault(second) : null) ?? clips.FirstOrDefault();
+		this._settingClips = false;
+		this.OnPlayingChanged(pose: false);
 	}
 
 	public Boolean IsCharacterClip => this.SelectedClip?.IsCharacter == true;
 
 	private Avalonia.Threading.DispatcherTimer? _animationTimer;
 	private System.Diagnostics.Stopwatch? _animationClock;
-	private Double _animationClockFrom;
+	private Double _lastTick;
+	private Int32 _direction = 1;
 	private Boolean _posing;
-	private Double? _pendingFrame;
+	private Double? _pendingTime;
 	private Boolean _settingFrame;
+	private Boolean _settingOpposite;
+
+	/// <summary>
+	/// The timeline's length in seconds (the composer draws to it)
+	/// </summary>
+	public Double AnimationLength => this.AnimationEnd;
 
 	partial void OnClipsChanged(IReadOnlyList<ClipChoice> value)
 	{
@@ -663,11 +844,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.OnPropertyChanged(nameof(HasAnimation));
 	}
 
-	private void ShowAnimation(unp4k.archive.Models.LoadedAnimation animation)
+	private void ShowAnimation(unp4k.archive.Models.LoadedAnimation animation, VfsFile file)
 	{
 		this.Animation = animation;
-		this.Clips = FileClips(animation);
-		this.SelectedClip = this.Clips.FirstOrDefault();
+		this._animationSource = file;
+		this.SetClips(this.FileClips(animation, file));
+		this.AnimationMode = PlayMode.Loop;
 		this.PlayAnimation();
 	}
 
@@ -676,15 +858,42 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.OnPropertyChanged(nameof(IsCharacterClip));
 		if (value == null || this._settingClips) return;
 
-		this.ResetTimeline(value);
-		this._animationClockFrom = 0;
-		this._animationClock?.Restart();
-		this.PoseAt(value.Start);
+		this.OnPlayingChanged(pose: true);
+	}
+
+	private void OnTracksChanged()
+	{
+		if (!this._settingClips) this.OnPlayingChanged(pose: true);
+	}
+
+	/// <summary>
+	/// What plays changed: the timeline takes the longest clip, the sounds are found again, and
+	/// (unless a model's parts start as loaded) the start is shown
+	/// </summary>
+	private void OnPlayingChanged(Boolean pose, Boolean keepTime = false)
+	{
+		var playing = this.Playing();
+		var length = playing.Count == 0 ? 1 : Math.Max(1.0 / 30, playing.Max(c => c.End));
+
+		this._settingFrame = true;
+		this.AnimationStart = 0;
+		this.AnimationEnd = length;
+		this.AnimationFrame = keepTime ? Math.Min(this.AnimationFrame, length) : this.PlayReversed ? length : 0;
+		this._settingFrame = false;
+		this.OnPropertyChanged(nameof(AnimationLength));
+		this._direction = this.PlayReversed ? -1 : 1;
+		this.UpdateAnimationTime(this.AnimationFrame);
+
+		this._soundtracks.Clear();
+		this.StopSound();
+		this.FindSounds();
+		if (this.IsAnimating) this.StartSound();
+		if (pose) this.PoseAt(this.AnimationFrame);
 	}
 
 	partial void OnAnimationFrameChanged(Double value)
 	{
-		// Dragging the timeline shows that frame (and pauses)
+		// Dragging the timeline shows that moment (and pauses)
 		if (this._settingFrame) return;
 		if (this.IsAnimating) this.PauseAnimation();
 		this.PoseAt(value);
@@ -699,8 +908,26 @@ public sealed partial class PreviewViewModel : ObservableObject
 	partial void OnAnimationSpeedChanged(Double value)
 	{
 		if (this._settings is { } settings) { settings.AnimationSpeed = value; settings.Save(); }
-		// Carry on from where it is at the new speed
-		if (this.IsAnimating) { this._animationClockFrom = this.AnimationFrame - this.AnimationStart; this._animationClock?.Restart(); }
+
+		// The sound is recorded at normal speed
+		this.StopSound();
+		if (this.IsAnimating) this.StartSound();
+	}
+
+	partial void OnPlayReversedChanged(Boolean value)
+	{
+		if (this._settingOpposite) return;
+		this._direction = value ? -1 : 1;
+		this.FindSounds();
+		this.StopSound();
+		if (this.IsAnimating) this.StartSound();
+	}
+
+	partial void OnAnimationSoundChanged(Boolean value)
+	{
+		if (this._settings is { } settings) { settings.AnimationSound = value; settings.Save(); }
+		this.StopSound();
+		if (value && this.IsAnimating) this.StartSound();
 	}
 
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
@@ -710,96 +937,202 @@ public sealed partial class PreviewViewModel : ObservableObject
 		else this.PlayAnimation();
 	}
 
+	/// <summary>
+	/// To the start (or the end, playing backwards)
+	/// </summary>
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void RewindAnimation() => this.SeekAnimation(this.PlayReversed ? this.AnimationEnd : 0);
+
+	/// <summary>
+	/// One frame (a thirtieth of a second) back or forward
+	/// </summary>
+	public void StepAnimation(Int32 frames)
+	{
+		if (this.IsAnimating) this.PauseAnimation();
+		this.SeekAnimation(Math.Clamp(this.AnimationFrame + frames / 30.0, 0, this.AnimationEnd));
+	}
+
+	private void SeekAnimation(Double time)
+	{
+		this._settingFrame = true;
+		this.AnimationFrame = time;
+		this._settingFrame = false;
+		this.PoseAt(time);
+		if (this.IsAnimating) { this.StopSound(); this.StartSound(); }
+	}
+
 	private void PlayAnimation()
 	{
 		if (this.SelectedClip == null) return;
 
-		// From the start again if at the end
-		if (this.AnimationFrame >= this.AnimationEnd - 0.5) this.AnimationFrameSilently(this.AnimationStart);
-		this._animationClockFrom = this.AnimationFrame - this.AnimationStart;
+		// Backwards, a fragment with an opposite plays that instead (Close rather than Open backwards)
+		if (this.PlayReversed && this.UseOpposites && !this.IsComposing && this.SelectedClip.Opposite is { } opposite)
+		{
+			this._settingOpposite = true;
+			this.PlayReversed = false;
+			this.SelectedClip = opposite;
+			this._settingOpposite = false;
+		}
+
+		// Played to the end (once): from the start again
+		this._direction = this.PlayReversed ? -1 : 1;
+		if (this._direction > 0 && this.AnimationFrame >= this.AnimationEnd - 1e-3) this.SeekAnimation(0);
+		if (this._direction < 0 && this.AnimationFrame <= 1e-3) this.SeekAnimation(this.AnimationEnd);
+
 		this._animationClock = System.Diagnostics.Stopwatch.StartNew();
+		this._lastTick = 0;
 		this.IsAnimating = true;
 		this._animationTimer ??= new Avalonia.Threading.DispatcherTimer(TimeSpan.FromMilliseconds(16), Avalonia.Threading.DispatcherPriority.Render, (_, _) => this.TickAnimation());
 		this._animationTimer.Start();
+		this.StartSound();
 	}
 
 	private void PauseAnimation()
 	{
 		this._animationTimer?.Stop();
 		this.IsAnimating = false;
+		this.StopSound();
 	}
 
 	private void StopAnimation()
 	{
 		this._animationTimer?.Stop();
 		this.IsAnimating = false;
-		this._pendingFrame = null;
+		this._pendingTime = null;
+		this.StopSound();
 	}
 
-	private void AnimationFrameSilently(Double frame)
+	private void AnimationFrameSilently(Double time)
 	{
 		this._settingFrame = true;
-		this.AnimationFrame = frame;
+		this.AnimationFrame = time;
 		this._settingFrame = false;
 	}
 
+	/// <summary>
+	/// Moves the time on by the real time since the last tick (times speed, in the current
+	/// direction), handling the ends: loop round, stop, or turn round
+	/// </summary>
 	private void TickAnimation()
 	{
-		if (this.SelectedClip is not { } choice || this._animationClock == null) return;
+		if (this.SelectedClip == null || this._animationClock == null) return;
 
-		var length = Math.Max(1, this.AnimationEnd - this.AnimationStart);
-		var frames = this._animationClockFrom + this._animationClock.Elapsed.TotalSeconds * choice.FramesPerSecond * this.AnimationSpeed;
+		var now = this._animationClock.Elapsed.TotalSeconds;
+		var time = this.AnimationFrame + (now - this._lastTick) * this.AnimationSpeed * this._direction;
+		this._lastTick = now;
+		var end = this.AnimationEnd;
 
-		// Characters loop; a ship's action plays once and holds (gear stays up)
-		if (!choice.IsCharacter && frames >= length)
+		if (time > end || time < 0)
 		{
-			this.AnimationFrameSilently(this.AnimationEnd);
-			this.PoseAt(this.AnimationEnd);
-			this.PauseAnimation();
-			return;
+			switch (this.AnimationMode)
+			{
+				case PlayMode.Once:
+					time = Math.Clamp(time, 0, end);
+					this.AnimationFrameSilently(time);
+					this.PoseAt(time);
+					this.PauseAnimation();
+					return;
+
+				case PlayMode.Bounce when this.UseOpposites && !this.IsComposing && this.SelectedClip?.Opposite is { } opposite:
+					// Turned round by the opposite fragment, as the game does (Open, then Close)
+					this.StopSound();
+					this.SelectedClip = opposite;
+					this._direction = 1;
+					this.AnimationFrameSilently(0);
+					this._lastTick = now;
+					this.PoseAt(0);
+					this.StartSound();
+					return;
+
+				case PlayMode.Bounce:
+					time = time > end ? end - (time - end) : -time;
+					this._direction = -this._direction;
+					break;
+
+				default:
+					time = this._direction > 0 ? time - end : end + time;
+					break;
+			}
+
+			time = Math.Clamp(time, 0, end);
+
+			// The sound starts again from the new place (turned round: the other direction's cues)
+			this.StopSound();
+			this.AnimationFrameSilently(time);
+			this.StartSound();
 		}
 
-		var frame = this.AnimationStart + frames % length;
-
-		this.AnimationFrameSilently(frame);
-		this.PoseAt(frame);
+		this.AnimationFrameSilently(time);
+		this.PoseAt(time);
 	}
 
 	/// <summary>
-	/// Poses the character at a frame, off the UI thread; while one pose is being made, the latest
-	/// frame asked for waits (so a slow character drops frames rather than falling behind)
+	/// Poses at a time, off the UI thread; while one pose is being made, the latest asked for waits
+	/// (so a slow model drops frames rather than falling behind)
 	/// </summary>
-	private void PoseAt(Double frame)
+	private void PoseAt(Double time)
 	{
-		if (this.SelectedClip is not { } choice) return;
+		var playing = this.Playing();
+		if (playing.Count == 0) return;
 
-		this.UpdateAnimationTime(frame);
+		this.UpdateAnimationTime(time);
 		if (this._posing)
 		{
-			this._pendingFrame = frame;
+			this._pendingTime = time;
 			return;
 		}
 
 		this._posing = true;
 		var lockRoot = this.LockRoot;
-		BackgroundWork.Shared.Run(() =>
-		{
-			var model = choice.Model();
-			return (Model: model, Positions: model == null ? null : choice.Pose(frame, lockRoot));
-		}).ContinueWith(task =>
+		var animator = this._shipAnimator;
+		BackgroundWork.Shared.Run(() => Pose(playing, time, lockRoot, animator)).ContinueWith(task =>
 		{
 			this._posing = false;
-			if (this.SelectedClip != choice || !this.Clips.Contains(choice)) return;
+			if (this.SelectedClip == null || !ReferenceEquals(this.Playing().FirstOrDefault()?.Choice, playing[0].Choice)) return;
 
 			if (task.IsCompletedSuccessfully && task.Result is { Model: { } model, Positions: { } positions }) this.Model = model.WithPositions(positions);
 			else if (task.IsFaulted) this.Message = $"Could not play this clip: {task.Exception?.GetBaseException().Message}";
 
-			if (this._pendingFrame is { } next)
+			if (this._pendingTime is { } next)
 			{
-				this._pendingFrame = null;
+				this._pendingTime = null;
 				this.PoseAt(next);
 			}
 		}, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	/// <summary>
+	/// The vertices with the clips playing at a time (seconds; each clip holds its last frame once
+	/// it has ended): a ship's actions together, or an animation file's clips layered on one model
+	/// </summary>
+	private static (unp4k.archive.Models.LoadedModel? Model, System.Numerics.Vector3[]? Positions) Pose(IReadOnlyList<Placement> playing, Double time, Boolean inPlace, unp4k.archive.Models.ShipAnimator? animator)
+	{
+		var main = playing[0].Choice;
+		var model = main.Model();
+		if (model == null) return (null, null);
+
+		if (animator != null && main.Clip == null)
+		{
+			var motions = new List<unp4k.archive.Models.ShipMotion>();
+			foreach (var placement in playing)
+			{
+				var local = (Single)placement.Local(time);
+				if (placement.Choice.Fragment is { } fragment) motions.AddRange(animator.Motions(fragment, local));
+				else if (placement.Choice.Action is { } action) motions.Add(new unp4k.archive.Models.ShipMotion(action, local));
+			}
+
+			return (model, animator.Apply(motions));
+		}
+
+		if (model.Rig is not { } rig) return (model, null);
+
+		// Clips of another model (another landing gear leg) cannot layer on this one
+		var layers = playing.Where(p => p.Choice.Clip != null && ReferenceEquals(p.Choice.Model(), model))
+			.Select(p => (p.Choice.Clip!, p.Choice.Clip!.StartFrame + (Single)Math.Min(p.Local(time) * p.Choice.Clip.FramesPerSecond, p.Choice.Clip.EndFrame - p.Choice.Clip.StartFrame)))
+			.ToList();
+		var pose = unp4k.archive.Models.IvoAnimation.PoseLayers(rig.Skeleton, layers, rig.IsNodeRig);
+		if (inPlace) KeepInPlace(rig.Skeleton, pose);
+		return (model, rig.Apply(pose));
 	}
 
 	/// <summary>
@@ -822,13 +1155,151 @@ public sealed partial class PreviewViewModel : ObservableObject
 		for (var i = 0; i < pose.Length; i++) pose[i].Translation -= shift;
 	}
 
-	private void UpdateAnimationTime(Double frame)
+	private void UpdateAnimationTime(Double time)
 	{
-		if (this.SelectedClip is not { } choice) return;
-
-		var fps = Math.Max(1, choice.FramesPerSecond);
-		this.AnimationTime = $"{(frame - this.AnimationStart) / fps:0.00} s / {(this.AnimationEnd - this.AnimationStart) / fps:0.00} s · frame {frame - this.AnimationStart:0} of {this.AnimationEnd - this.AnimationStart:0}";
+		var frames = (Int32)Math.Round(time * 30);
+		var total = (Int32)Math.Round(this.AnimationEnd * 30);
+		this.AnimationTime = $"{time:0.00} s / {this.AnimationEnd:0.00} s · frame {frames} of {total}{(this._direction < 0 ? " · backwards" : String.Empty)}";
 	}
+
+	#region Sound
+
+	/// <summary>
+	/// Mixed sound for what plays, each way, made once
+	/// </summary>
+	private readonly Dictionary<Boolean, unp4k.archive.Audio.AudioClip?> _soundtracks = new();
+	private Int32 _soundRequest;
+
+	/// <summary>
+	/// The clips playing, placed on the timeline, for their sound cues
+	/// </summary>
+	private (IReadOnlyList<unp4k.archive.Models.SoundtrackClip> Clips, IReadOnlyList<(Double Time, String Trigger)> Triggers) SoundClips(Boolean reverse)
+	{
+		var end = this.AnimationEnd;
+		var clips = new List<unp4k.archive.Models.SoundtrackClip>();
+		var triggers = new List<(Double, String)>();
+
+		// A time on the timeline as heard: backwards, the end comes first
+		Double At(Double time) => reverse ? end - time : time;
+
+		foreach (var placement in this.Playing())
+		{
+			var choice = placement.Choice;
+			var backwards = reverse != placement.Reversed;
+
+			if (choice.Fragment is { } fragment && this._shipAnimator is { } shipAnimator)
+			{
+				// The fragment's own sounds (forwards only: the game plays the opposite fragment's for the way back)
+				if (!backwards) foreach (var sound in fragment.Fragment.Sounds) triggers.Add((At(placement.Start + sound.Time), sound.Trigger));
+
+				// And its animations' events, each the way it plays
+				foreach (var animation in fragment.Fragment.Animations)
+				{
+					foreach (var (path, duration) in shipAnimator.ClipsOf(animation.Name))
+					{
+						var length = duration / Math.Max(0.01, Math.Abs(animation.Speed));
+						var start = placement.Start + animation.Start;
+						clips.Add(new unp4k.archive.Models.SoundtrackClip(path, reverse ? end - start - length : start, length, backwards != animation.Reversed));
+					}
+				}
+
+				continue;
+			}
+
+			IEnumerable<(String Path, Double Duration)> parts = choice.Action != null && this._shipAnimator is { } animator
+				? animator.ClipsOf(choice.Action).Select(c => (c.Path, (Double)c.Duration))
+				: choice.ClipPath != null ? new[] { (choice.ClipPath, choice.Seconds) } : Array.Empty<(String, Double)>();
+
+			foreach (var (path, duration) in parts) clips.Add(new unp4k.archive.Models.SoundtrackClip(path, reverse ? end - placement.Start - duration : placement.Start, duration, backwards));
+		}
+
+		return (clips, triggers);
+	}
+
+	/// <summary>
+	/// Finds the cues of what plays (for the timeline's marks), off the UI thread
+	/// </summary>
+	private void FindSounds()
+	{
+		this.CueMarkers = Array.Empty<CueMarker>();
+		if (this._animationSource is not { } file || this.Playing().Count == 0) return;
+
+		var request = ++this._soundRequest;
+		var reverse = this.PlayReversed;
+		var (clips, triggers) = this.SoundClips(reverse);
+		var end = Math.Max(1e-3, this.AnimationEnd);
+		var root = unp4k.archive.Models.ModelLoader.TopRoot(file);
+		this.SoundStatus = "Finding sounds…";
+
+		BackgroundWork.Shared.Run(() => unp4k.archive.Models.Soundtrack.Cues(root, clips, triggers)).ContinueWith(task =>
+		{
+			if (request != this._soundRequest) return;
+
+			if (!task.IsCompletedSuccessfully)
+			{
+				this.SoundStatus = "No sounds";
+				return;
+			}
+
+			var cues = task.Result;
+			this.CueMarkers = cues.Select(c => new CueMarker(Math.Clamp((reverse ? end - c.Time : c.Time) / end, 0, 1), $"{c.Time:0.00} s: {c.EventName}{(c.Media.Count == 0 ? " (not found)" : String.Empty)}")).ToList();
+			var heard = cues.Count(c => c.Media.Count > 0);
+			this.SoundStatus = cues.Count == 0 ? "No sounds" : $"{cues.Count} sound cue{(cues.Count == 1 ? "" : "s")}{(heard < cues.Count ? $" ({cues.Count - heard} not found)" : String.Empty)}";
+		}, TaskScheduler.FromCurrentSynchronizationContext());
+	}
+
+	/// <summary>
+	/// The mixed sound for what plays, one way (made on first use)
+	/// </summary>
+	public unp4k.archive.Audio.AudioClip? Soundtrack(Boolean reverse)
+	{
+		lock (this._soundtracks)
+		{
+			if (this._soundtracks.TryGetValue(reverse, out var made)) return made;
+		}
+
+		if (this._animationSource is not { } file) return null;
+
+		var root = unp4k.archive.Models.ModelLoader.TopRoot(file);
+		var (clips, triggers) = this.SoundClips(reverse);
+		var cues = unp4k.archive.Models.Soundtrack.Cues(root, clips, triggers);
+		var mix = cues.Count == 0 ? null : unp4k.archive.Models.Soundtrack.Mix(root, cues, this.AnimationEnd + 1);
+
+		lock (this._soundtracks) this._soundtracks[reverse] = mix;
+		return mix;
+	}
+
+	/// <summary>
+	/// Plays the sound from where the animation is, in its direction (only at normal speed: the
+	/// recordings are not stretched)
+	/// </summary>
+	private void StartSound()
+	{
+		if (!this.AnimationSound || Math.Abs(this.AnimationSpeed - 1) > 1e-6 || this._animationSource == null) return;
+
+		var request = ++this._soundRequest;
+		var reverse = this._direction < 0;
+		var at = reverse ? this.AnimationEnd - this.AnimationFrame : this.AnimationFrame;
+		var playing = this.Playing();
+
+		BackgroundWork.Shared.Run(() =>
+		{
+			var mix = this.Soundtrack(reverse);
+			if (mix == null || request != this._soundRequest) return;
+
+			var from = (Int32)(Math.Max(0, at) * mix.SampleRate);
+			if (from >= mix.Frames) return;
+			unp4k.gui.Views.AudioPlayer.Play(mix.ToWav(from), mix.Duration - TimeSpan.FromSeconds(at), unp4k.gui.Views.AudioPlayer.NextGeneration());
+		});
+	}
+
+	private void StopSound()
+	{
+		this._soundRequest++;
+		if (this.HasAnimation) unp4k.gui.Views.AudioPlayer.Stop();
+	}
+
+	#endregion
 
 	#endregion
 
@@ -1588,7 +2059,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 			case PreviewKind.Model when result.Animation != null:
 				this.Model = result.Model;
-				this.ShowAnimation(result.Animation);
+				this.ShowAnimation(result.Animation, result.File!);
 				break;
 
 			case PreviewKind.Model:
@@ -1653,6 +2124,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this._settingMedia = false;
 		this._shipAnimationLookup?.Cancel();
 		this._shipAnimator = null;
+		this._animationSource = null;
+		this.Tracks = Array.Empty<TrackItem>();
+		this.CueMarkers = Array.Empty<CueMarker>();
+		this.SoundStatus = String.Empty;
 		this._settingClips = true;
 		this.Clips = Array.Empty<ClipChoice>();
 		this.SelectedClip = null;

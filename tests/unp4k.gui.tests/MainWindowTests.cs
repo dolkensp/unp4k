@@ -1206,7 +1206,7 @@ public sealed class MainWindowTests : IDisposable
 
 			var preview = viewModel.Preview;
 			Assert.False(preview.IsAnimationFile);
-			var retract = preview.Clips.First(c => c.Label.StartsWith("landing gear retract"));
+			var retract = preview.Clips.First(c => c.Label.StartsWith("Clip: landing gear retract"));
 			Assert.Contains("4 parts", retract.Label);
 			preview.SelectedClip = retract;
 

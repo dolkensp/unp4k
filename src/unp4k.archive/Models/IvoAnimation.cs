@@ -126,6 +126,42 @@ namespace unp4k.archive.Models
 			this.Tracks = tracks;
 		}
 
+		private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<IvoAnimationTrack, Dictionary<UInt32, (Quaternion Rotation, Vector3 Offset)?>> Corrections = new();
+
+		/// <summary>
+		/// For a track whose first and last keys both miss its bone's bind pose (by a few centimetres
+		/// or degrees), the change of frame that puts its first key on the bind pose; null for a track
+		/// that starts or ends at the bind pose (the usual case: keys and model agree)
+		/// </summary>
+		private static (Quaternion Rotation, Vector3 Offset)? Correction(IvoAnimationTrack track, IvoBone bone)
+		{
+			var cache = Corrections.GetValue(track, _ => new Dictionary<UInt32, (Quaternion, Vector3)?>());
+			lock (cache)
+			{
+				if (cache.TryGetValue(bone.Id, out var known)) return known;
+
+				(Quaternion, Vector3)? result = null;
+				if (bone.LocalRotation != default && (track.RotationTimes.Length > 0 || track.PositionTimes.Length > 0))
+				{
+					var first = (Rotation: track.RotationTimes.Length > 0 ? track.RotationAt(track.RotationTimes[0])!.Value : bone.LocalRotation, Position: track.PositionTimes.Length > 0 ? track.PositionAt(track.PositionTimes[0])!.Value : bone.LocalPosition);
+					var last = (Rotation: track.RotationTimes.Length > 0 ? track.RotationAt(track.RotationTimes[^1])!.Value : bone.LocalRotation, Position: track.PositionTimes.Length > 0 ? track.PositionAt(track.PositionTimes[^1])!.Value : bone.LocalPosition);
+
+					Boolean AtBind((Quaternion Rotation, Vector3 Position) key) =>
+						Math.Abs(Quaternion.Dot(Quaternion.Normalize(key.Rotation), Quaternion.Normalize(bone.LocalRotation))) > 0.985f // within ~10°
+						&& Vector3.Distance(key.Position, bone.LocalPosition) < 0.02f;
+
+					if (!AtBind(first) && !AtBind(last))
+					{
+						var rotation = Quaternion.Normalize(bone.LocalRotation) * Quaternion.Inverse(Quaternion.Normalize(first.Rotation));
+						result = (rotation, bone.LocalPosition - Vector3.Transform(first.Position, rotation));
+					}
+				}
+
+				cache[bone.Id] = result;
+				return result;
+			}
+		}
+
 		/// <summary>
 		/// The id an animation track uses for a bone: CRC-32 (IEEE) of its name as written in the skeleton
 		/// </summary>
@@ -149,12 +185,21 @@ namespace unp4k.archive.Models
 		/// to its parent come from the clip, the rest keep the bind pose. Bones come after their parents in a
 		/// skeleton, so one pass composes them.
 		/// </summary>
-		public Matrix4x4[] Pose(IvoSkeleton skeleton, Single frame)
+		public Matrix4x4[] Pose(IvoSkeleton skeleton, Single frame, Boolean correctFrames = false) => PoseLayers(skeleton, new[] { (this, frame) }, correctFrames);
+
+		/// <summary>
+		/// The skeleton posed by several clips at once (tracks): each bone takes its keys from the last
+		/// clip that animates it, so clips moving different parts play together (a canopy and the gear;
+		/// a body and a face)
+		/// </summary>
+		/// <param name="correctFrames">A model's nodes (not a character's bones): tracks whose keys never
+		/// touch the bind pose were authored in another frame and are carried into the node's</param>
+		public static Matrix4x4[] PoseLayers(IvoSkeleton skeleton, IReadOnlyList<(IvoAnimation Clip, Single Frame)> layers, Boolean correctFrames = false)
 		{
 			var bones = skeleton.Bones;
 			var world = new Matrix4x4[bones.Count];
-			var tracks = new Dictionary<UInt32, IvoAnimationTrack>(this.Tracks.Count);
-			foreach (var track in this.Tracks) tracks[track.BoneHash] = track;
+			var tracks = new Dictionary<UInt32, (IvoAnimationTrack Track, Single Frame)>();
+			foreach (var (clip, at) in layers) foreach (var track in clip.Tracks) tracks[track.BoneHash] = (track, at);
 
 			// Parents first: a skeleton lists them first, but a model's node table need not
 			var done = new Boolean[bones.Count];
@@ -169,10 +214,18 @@ namespace unp4k.archive.Models
 
 				var rotation = bone.LocalRotation;
 				var position = bone.LocalPosition;
-				if (tracks.TryGetValue(bone.Id, out var track))
+				if (tracks.TryGetValue(bone.Id, out var layer))
 				{
-					rotation = track.RotationAt(frame) ?? rotation;
-					position = track.PositionAt(frame) ?? position;
+					rotation = layer.Track.RotationAt(layer.Frame) ?? rotation;
+					position = layer.Track.PositionAt(layer.Frame) ?? position;
+
+					// Keys authored in another frame (a model's part moved since: a joystick turned over):
+					// the motion is carried into the part's own frame, from its bind pose
+					if (correctFrames && Correction(layer.Track, bone) is { } fix)
+					{
+						rotation = fix.Rotation * rotation;
+						position = Vector3.Transform(position, fix.Rotation) + fix.Offset;
+					}
 				}
 
 				var local = Matrix4x4.CreateFromQuaternion(Quaternion.Normalize(rotation)) * Matrix4x4.CreateTranslation(position);

@@ -2,6 +2,7 @@ using System.ComponentModel;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Avalonia.VisualTree;
 using Avalonia.Media.Imaging;
 using Avalonia.Platform.Storage;
 using AvaloniaEdit.Document;
@@ -15,6 +16,8 @@ namespace unp4k.gui.Views;
 public partial class PreviewView : UserControl
 {
 	private PreviewViewModel? _preview;
+	private PreviewViewModel.ClipChoice? _paletteDrag;
+	private Point _paletteFrom;
 
 	/// <summary>
 	/// The preview on screen (the window's menu resets its camera)
@@ -55,6 +58,37 @@ public partial class PreviewView : UserControl
 			if (MainWindow.Current is { } window && this._preview?.ModelFile is { } file) window.ModelExportMenu(new[] { file }).ShowAt(this.ExportModelButton);
 		};
 		this.Waveform.Seek += fraction => this._preview?.SeekAudio(fraction);
+
+		// Composer: drag a clip from the list onto a lane, or double-click it to add it at the playhead
+		this.ComposerPalette.DoubleTapped += (_, _) =>
+		{
+			if (this._preview is not { } preview || this.ComposerPalette.SelectedItem is not PreviewViewModel.ClipChoice choice) return;
+			var lane = preview.Composition.Count == 0 ? 0 : preview.Composition.Max(p => p.Lane) + 1;
+			preview.Compose(choice, preview.AnimationFrame, lane);
+		};
+		this.ComposerPalette.AddHandler(PointerPressedEvent, (_, e) =>
+		{
+			this._paletteDrag = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as PreviewViewModel.ClipChoice;
+			this._paletteFrom = e.GetPosition(this);
+		}, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+		this.ComposerPalette.AddHandler(PointerMovedEvent, (_, e) =>
+		{
+			if (this._paletteDrag == null) return;
+			var over = this.Composer.Bounds.Contains(e.GetPosition(this.Composer)) || new Rect(this.Composer.Bounds.Size).Contains(e.GetPosition(this.Composer));
+			this.Composer.Cursor = over ? new Avalonia.Input.Cursor(Avalonia.Input.StandardCursorType.DragCopy) : null;
+		}, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+		this.ComposerPalette.AddHandler(PointerReleasedEvent, (_, e) =>
+		{
+			var choice = this._paletteDrag;
+			this._paletteDrag = null;
+			this.Composer.Cursor = null;
+			if (choice == null || (e.GetPosition(this) - this._paletteFrom) is var moved && Math.Abs(moved.X) + Math.Abs(moved.Y) < 8) return;
+
+			var point = e.GetPosition(this.Composer);
+			if (new Rect(this.Composer.Bounds.Size).Contains(point)) this.Composer.Drop(choice, point);
+		}, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
+
+		this.SaveSoundtrackButton.Click += async (_, _) => await this.SaveSoundtrackAsync();
 		this.ExportSoundsButton.Click += async (_, _) => await this.ExportSoundsAsync();
 		this.CopyHexButton.Click += async (_, _) => await this.CopyHexAsync();
 		this.HexOffsetBox.KeyDown += (_, e) =>
@@ -174,6 +208,43 @@ public partial class PreviewView : UserControl
 	}
 
 	/// <summary>
+	/// Saves the sounds of what plays, mixed as heard (in the direction it plays), as WAV
+	/// </summary>
+	private async Task SaveSoundtrackAsync()
+	{
+		if (this._preview is not { } preview || TopLevel.GetTopLevel(this) is not { } top) return;
+
+		var reverse = preview.PlayReversed;
+		var mix = await BackgroundWork.Shared.Run(() => preview.Soundtrack(reverse));
+		if (mix == null)
+		{
+			MainWindow.Current?.Notify("There are no sounds to save for this animation", null, isError: true);
+			return;
+		}
+
+		var name = Path.GetFileNameWithoutExtension(preview.Title) + "_" + (preview.SelectedClip?.Label.Split(" · ")[0] ?? "animation").Replace(' ', '_');
+		var target = await top.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+		{
+			Title = "Save the animation's sound",
+			SuggestedFileName = name + ".wav",
+			DefaultExtension = "wav",
+			FileTypeChoices = new[] { new FilePickerFileType("WAV audio") { Patterns = new[] { "*.wav" } } },
+		});
+
+		if (target?.TryGetLocalPath() is not { } path) return;
+
+		try
+		{
+			await File.WriteAllBytesAsync(path, mix.ToWav());
+			MainWindow.Current?.Notify($"Saved {Path.GetFileName(path)} ({mix.Duration.TotalSeconds:0.0} s)", path);
+		}
+		catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+		{
+			MainWindow.Current?.Notify($"Could not save the sound: {ex.Message}", null, isError: true);
+		}
+	}
+
+	/// <summary>
 	/// Back to the model's starting view
 	/// </summary>
 	public void ResetCamera() => this.ModelPreview.ResetView();
@@ -200,7 +271,7 @@ public partial class PreviewView : UserControl
 
 			// , and . step a frame back or forward
 			case PreviewKind.Model when preview.HasAnimation && e.Key is Avalonia.Input.Key.OemComma or Avalonia.Input.Key.OemPeriod:
-				preview.AnimationFrame = Math.Clamp(Math.Round(preview.AnimationFrame) + (e.Key == Avalonia.Input.Key.OemComma ? -1 : 1), preview.AnimationStart, preview.AnimationEnd);
+				preview.StepAnimation(e.Key == Avalonia.Input.Key.OemComma ? -1 : 1);
 				break;
 
 			case PreviewKind.Model when e.Key is Avalonia.Input.Key.D1 or Avalonia.Input.Key.NumPad1:

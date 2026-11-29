@@ -159,8 +159,29 @@
         <views:ZoomImage Name="ImageView" Source="{Binding Image}" />
       </DockPanel>
 
-      <!-- 3D models -->
-      <Panel IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}">
+      <!-- 3D models (and the animation composer below them) -->
+      <DockPanel IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}">
+      <Border DockPanel.Dock="Bottom" Height="200" BorderThickness="0,1,0,0" BorderBrush="{DynamicResource PaneBorder}" IsVisible="{Binding IsComposing}">
+        <Grid ColumnDefinitions="200,4,*">
+          <DockPanel>
+            <TextBlock DockPanel.Dock="Top" Text="Drag clips onto the lanes (or double-click)" FontSize="11" Classes="muted" Margin="6,4" TextWrapping="Wrap" />
+            <Button DockPanel.Dock="Bottom" Content="Clear" Command="{Binding ClearCompositionCommand}" Margin="6,4" HorizontalAlignment="Left" />
+            <ListBox Name="ComposerPalette" ItemsSource="{Binding Clips}" FontSize="11" Background="Transparent">
+              <ListBox.Styles>
+                <Style Selector="ListBoxItem">
+                  <Setter Property="Padding" Value="6,2" />
+                  <Setter Property="MinHeight" Value="20" />
+                </Style>
+              </ListBox.Styles>
+            </ListBox>
+          </DockPanel>
+          <GridSplitter Grid.Column="1" ResizeDirection="Columns" Background="{DynamicResource PaneBorder}" />
+          <ScrollViewer Grid.Column="2" HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" Name="ComposerScroll">
+            <views:AnimationComposer Name="Composer" HorizontalAlignment="Left" VerticalAlignment="Top" />
+          </ScrollViewer>
+        </Grid>
+      </Border>
+      <Panel>
         <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" PreferGpu="{Binding UseGpu}" AutoOrbit="{Binding AutoOrbit}" Name="ModelPreview"
                             AutomationProperties.Name="3D view" />
 
@@ -197,31 +218,70 @@
           </StackPanel>
         </Border>
 
-        <!-- Animation: clip, play/pause, timeline, speed, keep in place -->
+        <!-- Animation: transport, timeline with its sound cues, and how it plays -->
         <Border Classes="overlay" VerticalAlignment="Bottom" Margin="8,8,8,34" Padding="8,4" IsVisible="{Binding HasAnimation}">
-          <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto" ColumnSpacing="8" RowSpacing="2">
-            <Button Grid.RowSpan="2" Command="{Binding PlayPauseAnimationCommand}" VerticalAlignment="Center" ToolTip.Tip="Play or pause (Space)" AutomationProperties.Name="Play or pause the animation">
-              <Panel>
-                <PathIcon Data="{StaticResource Icon.Play}" Width="11" Height="11" IsVisible="{Binding !IsAnimating}" />
-                <PathIcon Data="{StaticResource Icon.Pause}" Width="11" Height="11" IsVisible="{Binding IsAnimating}" />
-              </Panel>
-            </Button>
-            <Slider Grid.Column="1" Minimum="{Binding AnimationStart}" Maximum="{Binding AnimationEnd}" Value="{Binding AnimationFrame}"
-                    VerticalAlignment="Center" Margin="0,-6" AutomationProperties.Name="Animation frame" />
-            <StackPanel Grid.Column="2" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
-              <ComboBox ItemsSource="{x:Static vm:PreviewViewModel.Speeds}" SelectedItem="{Binding AnimationSpeed}" FontSize="11" MinWidth="64"
-                        ToolTip.Tip="Playback speed" AutomationProperties.Name="Speed">
-                <ComboBox.ItemTemplate>
-                  <DataTemplate x:DataType="x:Double">
-                    <TextBlock Text="{Binding StringFormat='{}{0}×'}" />
-                  </DataTemplate>
-                </ComboBox.ItemTemplate>
-              </ComboBox>
-              <ToggleButton IsChecked="{Binding LockRoot}" Content="In place" IsVisible="{Binding IsCharacterClip}" ToolTip.Tip="Keep the character in place: the clip's movement across the floor is taken out" />
+          <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="6" RowSpacing="3">
+            <StackPanel Orientation="Horizontal" Spacing="2" VerticalAlignment="Center">
+              <Button Command="{Binding RewindAnimationCommand}" ToolTip.Tip="To the start" AutomationProperties.Name="Rewind">
+                <PathIcon Data="{StaticResource Icon.Previous}" Width="10" Height="10" />
+              </Button>
+              <Button Command="{Binding PlayPauseAnimationCommand}" ToolTip.Tip="Play or pause (Space)" AutomationProperties.Name="Play or pause the animation">
+                <Panel>
+                  <PathIcon Data="{StaticResource Icon.Play}" Width="11" Height="11" IsVisible="{Binding !IsAnimating}" />
+                  <PathIcon Data="{StaticResource Icon.Pause}" Width="11" Height="11" IsVisible="{Binding IsAnimating}" />
+                </Panel>
+              </Button>
+              <ToggleButton IsChecked="{Binding PlayReversed}" ToolTip.Tip="Play backwards (with the reverse sounds; a fragment with an opposite plays that instead when Opposites is on)" AutomationProperties.Name="Backwards">
+                <PathIcon Data="{StaticResource Icon.Back}" Width="11" Height="11" />
+              </ToggleButton>
             </StackPanel>
-            <TextBlock Grid.Row="1" Grid.Column="1" Text="{Binding AnimationTime}" FontSize="11" />
-            <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" IsVisible="{Binding HasClips}" PlaceholderText="Moving parts"
-                      FontSize="11" MaxWidth="260" MaxDropDownHeight="420" ToolTip.Tip="The clips in this animation database" AutomationProperties.Name="Clip" />
+            <Panel Grid.Column="1" VerticalAlignment="Center">
+              <Slider Minimum="{Binding AnimationStart}" Maximum="{Binding AnimationEnd}" Value="{Binding AnimationFrame}" Margin="0,-6" AutomationProperties.Name="Time" />
+              <views:CueStrip Markers="{Binding CueMarkers}" Height="6" VerticalAlignment="Top" Margin="0,-4,0,0" />
+            </Panel>
+            <ComboBox Grid.Column="2" ItemsSource="{x:Static vm:PreviewViewModel.Speeds}" SelectedItem="{Binding AnimationSpeed}" FontSize="11" MinWidth="64"
+                      ToolTip.Tip="Playback speed (sound plays at 1× only)" AutomationProperties.Name="Speed">
+              <ComboBox.ItemTemplate>
+                <DataTemplate x:DataType="x:Double">
+                  <TextBlock Text="{Binding StringFormat='{}{0}×'}" />
+                </DataTemplate>
+              </ComboBox.ItemTemplate>
+            </ComboBox>
+
+            <TextBlock Grid.Row="1" Grid.ColumnSpan="2" Text="{Binding AnimationTime}" FontSize="11" VerticalAlignment="Center" />
+            <ComboBox Grid.Row="1" Grid.Column="2" ItemsSource="{x:Static vm:PreviewViewModel.PlayModes}" SelectedItem="{Binding AnimationMode}" FontSize="11" MinWidth="80"
+                      ToolTip.Tip="At the end: loop round, stop (holding the last frame), or bounce back" AutomationProperties.Name="Play mode" />
+
+            <WrapPanel Grid.Row="2" Grid.ColumnSpan="3" Orientation="Horizontal" ItemSpacing="4" LineSpacing="3">
+              <ComboBox ItemsSource="{Binding Clips}" SelectedItem="{Binding SelectedClip}" IsVisible="{Binding HasClips}" IsEnabled="{Binding !IsComposing}"
+                        FontSize="11" MaxWidth="300" MaxDropDownHeight="420" ToolTip.Tip="What to play: the game's actions (fragments) first, then each animation" AutomationProperties.Name="Clip" />
+              <Button Content="Tracks…" IsVisible="{Binding HasClips}" IsEnabled="{Binding !IsComposing}" ToolTip.Tip="Play other clips at the same time (layered)">
+                <Button.Flyout>
+                  <Flyout Placement="TopEdgeAlignedLeft">
+                    <ScrollViewer MaxHeight="360" MaxWidth="420">
+                      <ItemsControl ItemsSource="{Binding Tracks}">
+                        <ItemsControl.ItemTemplate>
+                          <DataTemplate x:DataType="vm:PreviewViewModel+TrackItem">
+                            <CheckBox IsChecked="{Binding IsOn}" Content="{Binding Choice.Label}" FontSize="12" />
+                          </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                      </ItemsControl>
+                    </ScrollViewer>
+                  </Flyout>
+                </Button.Flyout>
+              </Button>
+              <ToggleButton IsChecked="{Binding IsComposing}" Content="Composer" IsVisible="{Binding HasClips}" ToolTip.Tip="Arrange clips on lanes against time, and play them together" />
+              <ToggleButton IsChecked="{Binding UseOpposites}" Content="Opposites" IsVisible="{Binding !IsAnimationFile}"
+                            ToolTip.Tip="Backwards and bouncing play a fragment's opposite (Close after Open), as the game does, instead of running it backwards" />
+              <ToggleButton IsChecked="{Binding AnimationSound}" ToolTip.Tip="Play the clips' sounds (their audio events)" AutomationProperties.Name="Sound">
+                <StackPanel Orientation="Horizontal" Spacing="4">
+                  <TextBlock Text="♪" />
+                  <TextBlock Text="{Binding SoundStatus}" />
+                </StackPanel>
+              </ToggleButton>
+              <Button Content="Save sound…" Name="SaveSoundtrackButton" ToolTip.Tip="Saves what plays (its sounds mixed, as heard) as a WAV file" />
+              <ToggleButton IsChecked="{Binding LockRoot}" Content="In place" IsVisible="{Binding IsCharacterClip}" ToolTip.Tip="Keep the character in place: the clip's movement across the floor is taken out" />
+            </WrapPanel>
           </Grid>
         </Border>
 
@@ -233,6 +293,7 @@
         <TextBlock Text="Drag: orbit · Right-drag: pan · Scroll: zoom · Double-click: reset" FontSize="11" Classes="muted" Opacity="0.8"
                    HorizontalAlignment="Right" VerticalAlignment="Bottom" Margin="10,6" IsHitTestVisible="False" />
       </Panel>
+      </DockPanel>
 
       <!-- Audio: waveform with a playhead (click to seek), play/pause, loop, save -->
       <StackPanel Margin="12,4,12,12" Spacing="8" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Audio}}">

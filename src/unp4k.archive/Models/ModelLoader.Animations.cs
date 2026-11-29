@@ -128,7 +128,7 @@ namespace unp4k.archive.Models
 				.Select(p => new RigPart(p.FirstVertex, p.VertexCount, null, null, p.Node))
 				.ToList();
 
-			return parts.Select(p => p.Bone).Distinct().Count() < 2 ? null : new CharacterRig(skeleton, parts, mesh.Positions);
+			return parts.Select(p => p.Bone).Distinct().Count() < 2 ? null : new CharacterRig(skeleton, parts, mesh.Positions) { IsNodeRig = true };
 		}
 
 

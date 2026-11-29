@@ -532,7 +532,7 @@ namespace unp4k.archive.Models
 		/// <summary>
 		/// The outermost root (a model inside an opened .socpak still refers to Data paths in Data.p4k)
 		/// </summary>
-		internal static VfsFolder TopRoot(VfsNode node)
+		public static VfsFolder TopRoot(VfsNode node)
 		{
 			var folder = node as VfsFolder ?? node.Parent!;
 			while (folder.Parent != null) folder = folder.Parent;
