@@ -652,7 +652,7 @@ public partial class MainWindow : Window
 			items = results;
 		}
 
-		var models = items.Select(i => i.Node).OfType<VfsFile>().Where(MainWindowViewModel.IsModel).ToList();
+		var models = items.Select(i => i.Node).OfType<VfsFile>().Where(f => MainWindowViewModel.IsModel(f) || MainWindowViewModel.IsAnimation(f)).ToList();
 		if (models.Count > 0 && models.Count == items.Count)
 		{
 			this.ModelExportMenu(models).ShowAt(anchor);
@@ -695,8 +695,9 @@ public partial class MainWindow : Window
 		menu.Items.Add(new MenuItem { Header = new TextBlock { Text = about }, IsEnabled = false });
 		menu.Items.Add(new Separator());
 
-		menu.Items.Add(Item("Raw file…", "The file exactly as stored in the archive", ModelExportKind.Raw, "Model"));
-		menu.Items.Add(Item("Raw file + related files (.zip)…", "The model, its geometry and levels of detail, its materials and every texture they use, with their archive paths", ModelExportKind.Zip, "Zip archive"));
+		var animationFiles = files.All(MainWindowViewModel.IsAnimation);
+		menu.Items.Add(Item("Raw file…", "The file exactly as stored in the archive", ModelExportKind.Raw, animationFiles ? "Animation" : "Model"));
+		if (!animationFiles) menu.Items.Add(Item("Raw file + related files (.zip)…", "The model, its geometry and levels of detail, its materials and every texture they use, with their archive paths", ModelExportKind.Zip, "Zip archive"));
 		menu.Items.Add(new Separator());
 		menu.Items.Add(Item("Blender (.glb)…", "glTF 2.0, textures included: File > Import > glTF 2.0", ModelExportKind.Blender, "glTF binary"));
 		menu.Items.Add(Item("Unreal Engine (.gltf + textures)…", "glTF 2.0 with its textures beside it: drag into the Content Browser (Unreal 5 imports glTF natively)", ModelExportKind.Unreal, "glTF"));
@@ -726,7 +727,39 @@ public partial class MainWindow : Window
 		interiors.Click += (_, _) => preview.IncludeInteriors = !preview.IncludeInteriors;
 		menu.Items.Add(interiors);
 
+		var animations = new MenuItem
+		{
+			Header = "Include animations",
+			ToggleType = MenuItemToggleType.CheckBox,
+			IsChecked = preview.ExportAnimations || animationFiles,
+			IsEnabled = !animationFiles,
+			StaysOpenOnClick = true,
+			[ToolTip.TipProperty] = "Rig the model and put in every animation it has (the game's actions, such as Canopy · Open, then each clip), baked at 30 fps; their sounds go beside it as .wav files. Animation files always export their clips.",
+		};
+		animations.Click += (_, _) => preview.ExportAnimations = !preview.ExportAnimations;
+		menu.Items.Add(animations);
+
 		return menu;
+	}
+
+	/// <summary>
+	/// Exports the composer's timeline as one animation on the model shown (glTF, with its sound)
+	/// </summary>
+	public async Task ExportCompositionAsync()
+	{
+		if (this._viewModel?.Preview is not { ModelFile: { } file } preview || preview.CompositionForExport() is not { } composition) return;
+
+		var target = await this.StorageProvider.SaveFilePickerAsync(new FilePickerSaveOptions
+		{
+			Title = "Export the composition",
+			SuggestedFileName = $"{Path.GetFileNameWithoutExtension(file.Name)} composition.glb",
+			DefaultExtension = "glb",
+			FileTypeChoices = new[] { new FilePickerFileType("glTF binary") { Patterns = new[] { "*.glb" } }, new FilePickerFileType("glTF") { Patterns = new[] { "*.gltf" } } },
+		});
+		if (target?.TryGetLocalPath() is not { } path) return;
+
+		var kind = Path.GetExtension(path).Equals(".gltf", StringComparison.OrdinalIgnoreCase) ? ModelExportKind.Unreal : ModelExportKind.Blender;
+		await this._viewModel.ExportModelAsync(file, kind, path, composition);
 	}
 
 	private async Task SaveModelsAsync(IReadOnlyList<VfsFile> files, ModelExportKind kind, String type)

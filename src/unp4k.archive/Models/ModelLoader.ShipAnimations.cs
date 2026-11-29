@@ -20,6 +20,12 @@ namespace unp4k.archive.Models
 	/// backwards, on every part that has it or only on one (<paramref name="Member"/>, an index into
 	/// <see cref="ShipAnimator.Members"/>)
 	/// </summary>
+	/// <summary>
+	/// Every part's pose at a moment: each member's bones (its own space; null where nothing moves it)
+	/// and each fitted item's move with what it hangs from (model space; null where it stays put)
+	/// </summary>
+	public sealed record ShipPose(Matrix4x4[]?[] Members, Matrix4x4?[] Carried);
+
 	public readonly record struct ShipMotion(String Action, Single Seconds, Boolean Reversed = false, Int32 Member = -1);
 
 	/// <summary>
@@ -133,11 +139,46 @@ namespace unp4k.archive.Models
 		/// </summary>
 		public Vector3[] Apply(IReadOnlyList<ShipMotion> motions)
 		{
+			var pose = this.Pose(motions);
 			var result = (Vector3[])this._bind.Clone();
 
-			List<(IvoAnimation Clip, Single Frame)> Layers(Member member)
+			// Each part as its clips pose it (the model's own first; their nodes carry fitted items)
+			foreach (var member in this.Members.Where(m => m.Attachment < 0))
 			{
-				var index = this.IndexOfMember(member);
+				if (pose.Members[this.IndexOfMember(member)] is { } bones) member.Rig.ApplyInto(bones, this._bind, result, member.Offset, member.World);
+			}
+
+			// Each fitted item: its own animation in place, then carried by the node it hangs from
+			// (gear on a folding wing goes up with the wing)
+			for (var a = 0; a < this._attachments.Count; a++)
+			{
+				var attachment = this._attachments[a];
+				if (this.Members.FirstOrDefault(m => m.Attachment == a) is { } member && pose.Members[this.IndexOfMember(member)] is { } bones)
+				{
+					member.Rig.ApplyInto(bones, this._bind, result, member.Offset, member.World);
+				}
+
+				if (pose.Carried[a] is not { } by) continue;
+
+				var end = Math.Min(result.Length, attachment.FirstVertex + attachment.VertexCount);
+				for (var v = attachment.FirstVertex; v < end; v++) result[v] = Vector3.Transform(result[v], by);
+			}
+
+			return result;
+		}
+
+		/// <summary>
+		/// The pose of every part with several actions playing at once (as <see cref="Apply(IReadOnlyList{ShipMotion})"/>
+		/// plays them): each member's bones in its own space (null: not moved), and each fitted item's
+		/// move with the node it hangs from (model space; null: not moved)
+		/// </summary>
+		public ShipPose Pose(IReadOnlyList<ShipMotion> motions)
+		{
+			var poses = new Matrix4x4[]?[this.Members.Count];
+
+			List<(IvoAnimation Clip, Single Frame)> Layers(Int32 index)
+			{
+				var member = this.Members[index];
 				var layers = new List<(IvoAnimation, Single)>();
 				foreach (var motion in motions)
 				{
@@ -152,46 +193,62 @@ namespace unp4k.archive.Models
 				return layers;
 			}
 
-			// The model's own moving parts first: their nodes carry what is fitted to them
 			Matrix4x4[]? nodeMoves = null;
-			foreach (var member in this.Members.Where(m => m.Attachment < 0))
+			for (var i = 0; i < this.Members.Count; i++)
 			{
-				var layers = Layers(member);
-				if (layers.Count == 0) continue;
+				var member = this.Members[i];
+				if (Layers(i) is not { Count: > 0 } layers) continue;
 
-				var pose = IvoAnimation.PoseLayers(member.Rig.Skeleton, layers, member.Rig.IsNodeRig);
-				member.Rig.ApplyInto(pose, this._bind, result, member.Offset, member.World);
-				if (ReferenceEquals(member.Rig, this._baseRig)) nodeMoves = Moves(member.Rig.Skeleton, pose);
+				poses[i] = IvoAnimation.PoseLayers(member.Rig.Skeleton, layers, member.Rig.IsNodeRig);
+				if (ReferenceEquals(member.Rig, this._baseRig)) nodeMoves = Moves(member.Rig.Skeleton, poses[i]!);
 			}
 
-			// Each fitted item: its own animation in place, then carried by the node it hangs from
-			// (gear on a folding wing goes up with the wing)
+			// What each fitted item hangs from: a node of the model, or its parent item, carried with it
 			var carried = new Matrix4x4?[this._attachments.Count];
 			for (var a = 0; a < this._attachments.Count; a++)
 			{
 				var attachment = this._attachments[a];
-
-				if (this.Members.FirstOrDefault(m => m.Attachment == a) is { } member && Layers(member) is { Count: > 0 } layers)
-				{
-					member.Rig.ApplyInto(IvoAnimation.PoseLayers(member.Rig.Skeleton, layers, member.Rig.IsNodeRig), this._bind, result, member.Offset, member.World);
-				}
-
-				// The node it hangs from (on the model, or carried with its parent item)
 				Matrix4x4? move = attachment.Parent >= 0 && attachment.Parent < a ? carried[attachment.Parent] : null;
-				if (attachment.Parent < 0 && nodeMoves != null && this._baseRig != null)
-				{
-					var node = IndexOf(this._baseRig.Skeleton, attachment.Entry.Helper);
-					if (node >= 0 && !nodeMoves[node].IsIdentity) move = nodeMoves[node];
-				}
-
+				if (attachment.Parent < 0 && nodeMoves != null && this._baseRig != null && this.CarrierOf(a) is var node and >= 0 && !nodeMoves[node].IsIdentity) move = nodeMoves[node];
 				carried[a] = move;
-				if (move is not { } by) continue;
-
-				var end = Math.Min(result.Length, attachment.FirstVertex + attachment.VertexCount);
-				for (var v = attachment.FirstVertex; v < end; v++) result[v] = Vector3.Transform(result[v], by);
 			}
 
-			return result;
+			return new ShipPose(poses, carried);
+		}
+
+		/// <summary>
+		/// The model's node a fitted item hangs from (an index into the model's own rig: -1 if it
+		/// hangs from another item, or from nothing that moves)
+		/// </summary>
+		public Int32 CarrierOf(Int32 attachment) =>
+			this._baseRig != null && attachment >= 0 && attachment < this._attachments.Count && this._attachments[attachment].Parent < 0
+				? IndexOf(this._baseRig.Skeleton, this._attachments[attachment].Entry.Helper)
+				: -1;
+
+		/// <summary>
+		/// The model's own moving parts (null if it has none), and what is fitted to it
+		/// </summary>
+		public CharacterRig? BaseRig => this._baseRig;
+		public IReadOnlyList<ModelAttachment> Attachments => this._attachments;
+
+		/// <summary>
+		/// Clips playing on one rig as an animator (a character and its animations, say): one member,
+		/// its clips by name
+		/// </summary>
+		public static ShipAnimator ForRig(LoadedModel model, IEnumerable<(String Name, IvoAnimation Clip, String? Path)> clips)
+		{
+			if (model.Rig is not { } rig) throw new ArgumentException("The model has no rig", nameof(model));
+
+			var byName = new Dictionary<String, IvoAnimation>(StringComparer.OrdinalIgnoreCase);
+			var paths = new Dictionary<String, String>(StringComparer.OrdinalIgnoreCase);
+			foreach (var (name, clip, path) in clips)
+			{
+				if (!byName.TryAdd(name, clip)) continue;
+				if (path != null) paths[name] = path;
+			}
+
+			var member = new Member("model", rig, 0, Matrix4x4.Identity, byName) { ClipPaths = paths };
+			return new ShipAnimator(model.Mesh.Positions, new[] { member }, rig.IsNodeRig ? rig : null, Array.Empty<ModelAttachment>());
 		}
 
 		private Dictionary<Member, Int32>? _memberIndex;

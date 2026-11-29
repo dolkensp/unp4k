@@ -196,6 +196,63 @@ namespace unp4k.archive.Models
 
 		public Boolean IsSkinned => this.Skin is { SkinInfluences: > 0 } && this.BoneMap != null;
 
+		/// <summary>
+		/// The skeleton bones vertex <paramref name="v"/> of this part (counted from its start) follows,
+		/// heaviest first, with weights summing to 1, at most <paramref name="bones"/>' length of them (a
+		/// stray vertex takes its neighbour's, as when posed); a rigid part's its one bone. The count found.
+		/// </summary>
+		public Int32 Influences(Int32 v, Span<Int32> bones, Span<Single> weights)
+		{
+			if (!this.IsSkinned)
+			{
+				if (this.Bone < 0 || bones.Length == 0) return 0;
+				bones[0] = this.Bone;
+				weights[0] = 1;
+				return 1;
+			}
+
+			var mesh = this.Skin!;
+			var map = this.BoneMap!;
+			var n = mesh.SkinInfluences;
+			if (v < 0 || (v + 1) * n > mesh.SkinWeights.Length) return 0;
+
+			var w = this._follow != null && this._follow[v] >= 0 ? this._follow[v] : v;
+
+			// Each skeleton bone once (a skin may name one twice), heaviest first
+			Span<Int32> found = stackalloc Int32[n];
+			Span<Int32> total = stackalloc Int32[n];
+			var count = 0;
+			for (var k = 0; k < n; k++)
+			{
+				var weight = mesh.SkinWeights[w * n + k];
+				var bone = mesh.SkinBones[w * n + k];
+				var target = bone < map.Length ? map[bone] : -1;
+				if (weight == 0 || target < 0) continue;
+
+				var at = found[..count].IndexOf(target);
+				if (at >= 0) { total[at] += weight; continue; }
+				found[count] = target;
+				total[count] = weight;
+				count++;
+			}
+
+			var kept = Math.Min(count, bones.Length);
+			var sum = 0;
+			for (var i = 0; i < kept; i++)
+			{
+				// Selection of the heaviest left
+				var best = i;
+				for (var j = i + 1; j < count; j++) if (total[j] > total[best]) best = j;
+				(found[i], found[best]) = (found[best], found[i]);
+				(total[i], total[best]) = (total[best], total[i]);
+				bones[i] = found[i];
+				sum += total[i];
+			}
+
+			for (var i = 0; i < kept; i++) weights[i] = sum > 0 ? total[i] / (Single)sum : 0;
+			return sum > 0 ? kept : 0;
+		}
+
 		internal void Apply(Vector3[] bind, Vector3[] result, Matrix4x4[] moves, Int32 offset = 0)
 		{
 			var start = this.VertexStart + offset;

@@ -118,6 +118,7 @@ public partial class PreviewView : UserControl
 		}, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
 
 		this.SaveSoundtrackItem.Click += async (_, _) => await this.SaveSoundtrackAsync();
+		this.ExportCompositionItem.Click += async (_, _) => { if (MainWindow.Current is { } window) await window.ExportCompositionAsync(); };
 		this.ExportSoundsButton.Click += async (_, _) => await this.ExportSoundsAsync();
 		this.CopyHexButton.Click += async (_, _) => await this.CopyHexAsync();
 		this.HexOffsetBox.KeyDown += (_, e) =>

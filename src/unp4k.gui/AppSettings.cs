@@ -27,6 +27,11 @@ public sealed class AppSettings
 	public Boolean IncludeInteriors { get; set; }
 
 	/// <summary>
+	/// glTF exports rig the model and include its animations (with their sounds beside it)
+	/// </summary>
+	public Boolean ExportAnimations { get; set; } = true;
+
+	/// <summary>
 	/// Blend the game database's records into Data (the game sees them as one file system)
 	/// </summary>
 	public Boolean BlendDatabase { get; set; }

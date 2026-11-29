@@ -1404,6 +1404,21 @@ public sealed class MainWindowTests : IDisposable
 			Dispatcher.UIThread.RunJobs();
 			Screenshot(window, "19-composer");
 
+			// The composition exports as one animation, its length the timeline's, its sound beside it
+			Assert.True(preview.CanExportComposition);
+			var composed = Path.Combine(this._directory, "composition.glb");
+			var exporting = viewModel.ExportModelAsync(preview.ModelFile!, ModelExportKind.Blender, composed, preview.CompositionForExport());
+			WaitFor(() => exporting.IsCompleted, "the composition to export", timeoutMs: 300000);
+			Assert.Contains("1 animation", viewModel.StatusText);
+			var glb = File.ReadAllBytes(composed);
+			var json = System.Text.Json.JsonDocument.Parse(glb.AsMemory(20, BitConverter.ToInt32(glb, 12))).RootElement;
+			var exported = Assert.Single(json.GetProperty("animations").EnumerateArray());
+			Assert.Equal("Composition", exported.GetProperty("name").GetString());
+			var input = json.GetProperty("accessors")[exported.GetProperty("samplers")[0].GetProperty("input").GetInt32()];
+			Assert.Equal(retract.Seconds + deploy.Seconds, input.GetProperty("max")[0].GetDouble(), 1);
+			// Sound only where the timeline has cues (the bare clips here have none; the actions do)
+			Assert.Equal(preview.CueMarkers.Count > 0, File.Exists(Path.Combine(this._directory, "composition - Composition.wav")));
+
 			// Another paint reloads the ship: the composition, and the time, stay
 			Assert.True(preview.Variants.Count > 1);
 			{

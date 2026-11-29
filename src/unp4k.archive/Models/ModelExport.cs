@@ -19,7 +19,13 @@ namespace unp4k.archive.Models
 	/// </summary>
 	public enum ModelExportTarget { Blender, Godot, Unreal, Unity }
 
-	public sealed record ModelExportResult(String Path, Int32 Files, Int32 Textures, IReadOnlyList<String> Warnings);
+	public sealed record ModelExportResult(String Path, Int32 Files, Int32 Textures, IReadOnlyList<String> Warnings)
+	{
+		/// <summary>
+		/// How many animations went in (0 for a model exported still)
+		/// </summary>
+		public Int32 Animations { get; init; }
+	}
 
 	/// <summary>
 	/// Exports a model: its file and everything it uses as a .zip, or the model put together as
@@ -139,11 +145,53 @@ namespace unp4k.archive.Models
 		/// moved or hidden on their own.
 		/// </summary>
 		/// <param name="records">Where entity records are read from for the loadout (default: the archive's .dcb)</param>
-		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null)
+		/// <param name="includeAnimations">Rig the model and put in every animation it has (the game's actions, then each clip), with their sounds as .wav files beside it</param>
+		/// <param name="animations">These animations instead (a composition, say); null for all of them</param>
+		public static ModelExportResult WriteGltf(VfsFile model, String path, ModelVariant? variant = null, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default, Boolean includeLoadout = false, EntityRecordSource? records = null, Boolean includeInteriors = false, String? loadoutEntity = null, Boolean includeAnimations = false, IReadOnlyList<ExportAnimation>? animations = null)
 		{
 			var loaded = ModelLoader.Load(model, maxTextureSize: textureSize, cancellationToken, usePalette: true, variant: variant, includeLoadout: includeLoadout, records: records, includeInteriors: includeInteriors, loadoutEntity: loadoutEntity);
-			var root = ModelLoader.TopRoot(model);
 			var warnings = new List<String>(loaded.Warnings);
+
+			ShipAnimator? animator = null;
+			if (includeAnimations || animations != null)
+			{
+				// Nothing in it moves: exported still
+				animator = ModelLoader.FindShipAnimations(loaded, model, cancellationToken);
+			}
+
+			return WriteGltf(loaded, ModelLoader.TopRoot(model), path, animator, animator == null ? null : animations ?? ExportAnimation.All(animator), textureSize, warnings, cancellationToken);
+		}
+
+		/// <summary>
+		/// Writes an animation file's clips (a .caf, or every clip of a .dba) as glTF 2.0: the model they
+		/// play on (a character for its skeleton, or the ship part), rigged, with each clip that plays on
+		/// it as an animation, and their sounds as .wav files beside it
+		/// </summary>
+		public static ModelExportResult WriteAnimationGltf(VfsFile animationFile, String path, Int32 textureSize = DefaultTextureSize, CancellationToken cancellationToken = default)
+		{
+			var animation = ModelLoader.LoadAnimation(animationFile, textureSize, cancellationToken);
+			if (animation.Clips.Count == 0) throw new InvalidDataException("This file has no clips to export");
+
+			// The model the first clip plays on, and every clip that plays on that model
+			LoadedModel ModelOf(IvoAnimation clip) => animation.ModelFor?.Invoke(clip) ?? animation.Model;
+			var model = ModelOf(animation.Clips[0]);
+			if (model.Rig == null) throw new InvalidDataException("No skeleton was found for these clips, so there is nothing to move");
+
+			var clips = animation.Clips.Select((clip, i) => (Clip: clip, Index: i))
+				.Where(c => ReferenceEquals(ModelOf(c.Clip), model))
+				.Select(c => (Name: c.Clip.Name is { } clipPath ? Path.GetFileNameWithoutExtension(clipPath) : $"Clip {c.Index + 1}", c.Clip, Path: c.Clip.Name ?? animationFile.RelativePath))
+				.ToList();
+
+			var warnings = new List<String>(model.Warnings);
+			var skipped = animation.Clips.Count - clips.Count;
+			if (skipped > 0) warnings.Add($"{skipped} clip{(skipped == 1 ? " plays" : "s play")} on another model: left out");
+
+			var animator = ShipAnimator.ForRig(model, clips);
+			return WriteGltf(model, ModelLoader.TopRoot(animationFile), path, animator, ExportAnimation.All(animator), textureSize, warnings, cancellationToken);
+		}
+
+		private static ModelExportResult WriteGltf(LoadedModel loaded, VfsFolder root, String path, ShipAnimator? animator, IReadOnlyList<ExportAnimation>? animations, Int32 textureSize, List<String> warnings, CancellationToken cancellationToken)
+		{
 			var binary = Path.GetExtension(path).Equals(".glb", StringComparison.OrdinalIgnoreCase);
 			var name = Path.GetFileNameWithoutExtension(path);
 
@@ -200,6 +248,9 @@ namespace unp4k.archive.Models
 			// material (submeshes sharing one are merged)
 			var mesh = loaded.Mesh;
 
+			// Animated: one skeleton for every moving part, and every mesh skinned to it
+			var skeleton = animator != null && animations is { Count: > 0 } ? ExportSkeleton.Build(loaded, animator) : null;
+
 			Int32? Mesh(String meshName, ArraySegment<IvoSubmesh> submeshes, Matrix4x4? transform)
 			{
 				gltf.BeginMesh(meshName);
@@ -214,13 +265,24 @@ namespace unp4k.archive.Models
 
 					var tiling = group.Key >= 0 ? loaded.Materials[group.Key]!.UvTiling : 1;
 					var material = group.Key >= 0 && materialIndex.TryGetValue(group.Key, out var index) ? index : gltf.DefaultMaterial();
-					gltf.AddPrimitive(mesh, group, tiling, material, transform);
+					gltf.AddPrimitive(mesh, group, tiling, material, skeleton != null ? null : transform, skeleton);
 				}
 
 				return gltf.EndMesh();
 			}
 
 			var baseSubmeshes = loaded.Attachments.Count > 0 ? loaded.Attachments.Min(a => a.FirstSubmesh) : mesh.Submeshes.Length;
+
+			if (skeleton != null)
+			{
+				var exported = WriteAnimated(gltf, loaded, name, skeleton, animator!, animations!, baseSubmeshes, Mesh, cancellationToken);
+				if (gltf.PrimitiveCount == 0) throw new InvalidDataException("Nothing to export: every part of this model is hidden");
+
+				written.AddRange(gltf.Write(path));
+				written.AddRange(WriteSounds(root, path, animations!, warnings, cancellationToken));
+				return new ModelExportResult(path, written.Count, textures.Count, warnings) { Animations = exported };
+			}
+
 			var rootNode = gltf.AddNode(name, Mesh(name, new ArraySegment<IvoSubmesh>(mesh.Submeshes, 0, baseSubmeshes), null), null, null);
 			var nodes = new Int32[loaded.Attachments.Count];
 
@@ -283,7 +345,7 @@ namespace unp4k.archive.Models
 		private sealed class GltfBuilder
 		{
 			private const Int32 ArrayBuffer = 34962, ElementArrayBuffer = 34963;
-			private const Int32 Float = 5126, UnsignedInt = 5125;
+			private const Int32 Float = 5126, UnsignedInt = 5125, UnsignedShort = 5123;
 
 			private readonly Boolean _binary;
 			private readonly String _name;
@@ -292,7 +354,21 @@ namespace unp4k.archive.Models
 			private readonly List<Action<Utf8JsonWriter>> _accessors = new();
 			private readonly List<Action<Utf8JsonWriter>> _materials = new();
 			private readonly List<(String Name, List<Action<Utf8JsonWriter>> Primitives)> _meshes = new();
-			private readonly List<(String Name, Int32? Mesh, Matrix4x4? Matrix, List<Int32> Children, Boolean IsChild)> _nodes = new();
+			private sealed class Node
+			{
+				public required String Name;
+				public Int32? Mesh;
+				public Matrix4x4? Matrix;
+				public Vector3? Translation;
+				public Quaternion? Rotation;
+				public Int32? Skin;
+				public readonly List<Int32> Children = new();
+				public Boolean IsChild;
+			}
+
+			private readonly List<Node> _nodes = new();
+			private readonly List<Action<Utf8JsonWriter>> _skins = new();
+			private readonly List<Action<Utf8JsonWriter>> _animations = new();
 			private List<Action<Utf8JsonWriter>> _primitives = new();
 			private String _meshName = String.Empty;
 			private Int32 _primitiveCount;
@@ -335,10 +411,128 @@ namespace unp4k.archive.Models
 			/// </summary>
 			public Int32 AddNode(String name, Int32? mesh, Matrix4x4? matrix, Int32? parent)
 			{
-				this._nodes.Add((name, mesh, matrix, new List<Int32>(), parent != null));
+				this._nodes.Add(new Node { Name = name, Mesh = mesh, Matrix = matrix, IsChild = parent != null });
 				var index = this._nodes.Count - 1;
 				if (parent is { } p) this._nodes[p].Children.Add(index);
 				return index;
+			}
+
+			/// <summary>
+			/// Adds a joint: a node placed by translation and rotation (from a CryEngine matrix relative to
+			/// its parent), so animations can move it
+			/// </summary>
+			public Int32 AddJoint(String name, Matrix4x4 local, Int32? parent)
+			{
+				var (translation, rotation) = Trs(local);
+				this._nodes.Add(new Node { Name = name, Translation = translation, Rotation = rotation, IsChild = parent != null });
+				var index = this._nodes.Count - 1;
+				if (parent is { } p) this._nodes[p].Children.Add(index);
+				return index;
+			}
+
+			public void SetMesh(Int32 node, Int32? mesh, Int32? skin)
+			{
+				this._nodes[node].Mesh = mesh;
+				this._nodes[node].Skin = mesh != null ? skin : null;
+			}
+
+			/// <summary>
+			/// A CryEngine (Z-up, row-vector) matrix as glTF's Y-up translation and rotation
+			/// </summary>
+			public static (Vector3 Translation, Quaternion Rotation) Trs(Matrix4x4 local)
+			{
+				var yUp = YUpToZUp * local * ZUpToYUp;
+				return Matrix4x4.Decompose(yUp, out _, out var rotation, out var translation)
+					? (translation, Quaternion.Normalize(rotation))
+					: (yUp.Translation, Quaternion.Identity);
+			}
+
+			/// <summary>
+			/// A skin: its joints (nodes) and where each rests (CryEngine, model space), the first joint its root
+			/// </summary>
+			public Int32 AddSkin(IReadOnlyList<Int32> joints, IReadOnlyList<Matrix4x4> rest)
+			{
+				var inverse = new Single[joints.Count * 16];
+				for (var j = 0; j < joints.Count; j++)
+				{
+					// glTF wants model to joint: the inverse of where the joint rests (Y-up)
+					var yUp = YUpToZUp * rest[j] * ZUpToYUp;
+					if (!Matrix4x4.Invert(yUp, out var unbind)) unbind = Matrix4x4.Identity;
+					for (var r = 0; r < 4; r++) for (var c = 0; c < 4; c++) inverse[j * 16 + r * 4 + c] = unbind[r, c];
+				}
+
+				var accessor = this.Accessor(this.BufferView(MemoryMarshal.AsBytes(inverse.AsSpan()), null), Float, joints.Count, "MAT4");
+				var list = joints.ToArray();
+				this._skins.Add(w =>
+				{
+					w.WriteStartObject();
+					w.WriteNumber("inverseBindMatrices", accessor);
+					w.WriteNumber("skeleton", list[0]);
+					w.WriteStartArray("joints"); foreach (var j in list) w.WriteNumberValue(j); w.WriteEndArray();
+					w.WriteEndObject();
+				});
+
+				return this._skins.Count - 1;
+			}
+
+			/// <summary>
+			/// An animation: shared key times (seconds), and for each moving node its translations (x, y, z)
+			/// and rotations (x, y, z, w), linearly interpolated
+			/// </summary>
+			public void AddAnimation(String name, Single[] times, IReadOnlyList<(Int32 Node, Single[] Translations, Single[] Rotations)> channels)
+			{
+				if (channels.Count == 0 || times.Length == 0) return;
+
+				var input = this.ScalarAccessor(times);
+				var samplers = new List<(Int32 Output, Int32 Node, String Path)>();
+				foreach (var (node, translations, rotations) in channels)
+				{
+					if (translations.Length > 0) samplers.Add((this.Accessor(this.BufferView(MemoryMarshal.AsBytes(translations.AsSpan()), null), Float, times.Length, "VEC3"), node, "translation"));
+					if (rotations.Length > 0) samplers.Add((this.Accessor(this.BufferView(MemoryMarshal.AsBytes(rotations.AsSpan()), null), Float, times.Length, "VEC4"), node, "rotation"));
+				}
+
+				this._animations.Add(w =>
+				{
+					w.WriteStartObject();
+					w.WriteString("name", name);
+					w.WriteStartArray("samplers");
+					foreach (var (output, _, _) in samplers)
+					{
+						w.WriteStartObject(); w.WriteNumber("input", input); w.WriteNumber("output", output); w.WriteString("interpolation", "LINEAR"); w.WriteEndObject();
+					}
+					w.WriteEndArray();
+					w.WriteStartArray("channels");
+					for (var s = 0; s < samplers.Count; s++)
+					{
+						w.WriteStartObject();
+						w.WriteNumber("sampler", s);
+						w.WriteStartObject("target"); w.WriteNumber("node", samplers[s].Node); w.WriteString("path", samplers[s].Path); w.WriteEndObject();
+						w.WriteEndObject();
+					}
+					w.WriteEndArray();
+					w.WriteEndObject();
+				});
+			}
+
+			public Int32 AnimationCount => this._animations.Count;
+
+			private Int32 ScalarAccessor(Single[] values)
+			{
+				var view = this.BufferView(MemoryMarshal.AsBytes(values.AsSpan()), null);
+				var min = values.Min();
+				var max = values.Max();
+				this._accessors.Add(w =>
+				{
+					w.WriteStartObject();
+					w.WriteNumber("bufferView", view);
+					w.WriteNumber("componentType", Float);
+					w.WriteNumber("count", values.Length);
+					w.WriteString("type", "SCALAR");
+					w.WriteStartArray("min"); w.WriteNumberValue(min); w.WriteEndArray();
+					w.WriteStartArray("max"); w.WriteNumberValue(max); w.WriteEndArray();
+					w.WriteEndObject();
+				});
+				return this._accessors.Count - 1;
 			}
 
 			private Int32 BufferView(ReadOnlySpan<Byte> data, Int32? target)
@@ -444,7 +638,7 @@ namespace unp4k.archive.Models
 			/// Submeshes as one primitive: their vertices (each once), moved by <paramref name="transform"/>
 			/// if given, converted to Y-up
 			/// </summary>
-			public void AddPrimitive(IvoModel mesh, IEnumerable<IvoSubmesh> submeshes, Single uvTiling, Int32 material, Matrix4x4? transform = null)
+			public void AddPrimitive(IvoModel mesh, IEnumerable<IvoSubmesh> submeshes, Single uvTiling, Int32 material, Matrix4x4? transform = null, ExportSkeleton? skeleton = null)
 			{
 				var remap = new Dictionary<Int32, Int32>();
 				var vertices = new List<Int32>();
@@ -516,6 +710,23 @@ namespace unp4k.archive.Models
 				var uv0 = this.Accessor(this.BufferView(MemoryMarshal.AsBytes(uvs.AsSpan()), ArrayBuffer), Float, vertices.Count, "VEC2");
 				var index = this.Accessor(this.BufferView(MemoryMarshal.AsBytes(CollectionsMarshal.AsSpan(indices)), ElementArrayBuffer), UnsignedInt, indices.Count, "SCALAR");
 
+				// Skinned: the joints each vertex follows, and how much
+				Int32? jointsAccessor = null, weightsAccessor = null;
+				if (skeleton != null)
+				{
+					const Int32 n = ExportSkeleton.Influences;
+					var joints = new UInt16[vertices.Count * n];
+					var weights = new Single[vertices.Count * n];
+					for (var i = 0; i < vertices.Count; i++)
+					{
+						Array.Copy(skeleton.VertexJoints, vertices[i] * n, joints, i * n, n);
+						Array.Copy(skeleton.VertexWeights, vertices[i] * n, weights, i * n, n);
+					}
+
+					jointsAccessor = this.Accessor(this.BufferView(MemoryMarshal.AsBytes(joints.AsSpan()), ArrayBuffer), UnsignedShort, vertices.Count, "VEC4");
+					weightsAccessor = this.Accessor(this.BufferView(MemoryMarshal.AsBytes(weights.AsSpan()), ArrayBuffer), Float, vertices.Count, "VEC4");
+				}
+
 				this._primitives.Add(w =>
 				{
 					w.WriteStartObject();
@@ -523,6 +734,8 @@ namespace unp4k.archive.Models
 					w.WriteNumber("POSITION", position);
 					w.WriteNumber("NORMAL", normal);
 					w.WriteNumber("TEXCOORD_0", uv0);
+					if (jointsAccessor is { } ja) w.WriteNumber("JOINTS_0", ja);
+					if (weightsAccessor is { } wa) w.WriteNumber("WEIGHTS_0", wa);
 					w.WriteEndObject();
 					w.WriteNumber("indices", index);
 					w.WriteNumber("material", material);
@@ -572,11 +785,23 @@ namespace unp4k.archive.Models
 					w.WriteEndArray(); w.WriteEndObject(); w.WriteEndArray();
 
 					w.WriteStartArray("nodes");
-					foreach (var (nodeName, mesh, matrix, children, _) in this._nodes)
+					foreach (var node in this._nodes)
 					{
+						var (nodeName, mesh, matrix, children) = (node.Name, node.Mesh, node.Matrix, node.Children);
 						w.WriteStartObject();
 						w.WriteString("name", nodeName);
 						if (mesh is { } m) w.WriteNumber("mesh", m);
+						if (node.Skin is { } skin) w.WriteNumber("skin", skin);
+
+						if (node.Translation is { } translation && translation != Vector3.Zero)
+						{
+							w.WriteStartArray("translation"); w.WriteNumberValue(translation.X); w.WriteNumberValue(translation.Y); w.WriteNumberValue(translation.Z); w.WriteEndArray();
+						}
+
+						if (node.Rotation is { } rotation && !rotation.IsIdentity)
+						{
+							w.WriteStartArray("rotation"); w.WriteNumberValue(rotation.X); w.WriteNumberValue(rotation.Y); w.WriteNumberValue(rotation.Z); w.WriteNumberValue(rotation.W); w.WriteEndArray();
+						}
 
 						if (matrix is { } local && !local.IsIdentity)
 						{
@@ -603,6 +828,8 @@ namespace unp4k.archive.Models
 					w.WriteEndArray();
 
 					WriteArray(w, "materials", this._materials);
+					WriteArray(w, "skins", this._skins);
+					WriteArray(w, "animations", this._animations);
 
 					if (this._images.Count > 0)
 					{

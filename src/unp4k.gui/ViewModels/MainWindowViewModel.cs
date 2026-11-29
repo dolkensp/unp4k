@@ -1230,20 +1230,25 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// <summary>
 	/// Models get export choices (raw, with related files, or for a 3D tool); other files are extracted
 	/// </summary>
+	/// <summary>
+	/// Animation clips (.caf) and databases (.dba): exported with the model they play on
+	/// </summary>
+	public static Boolean IsAnimation(VfsNode node) => node is VfsFile file && Path.GetExtension(file.Name).ToLowerInvariant() is ".caf" or ".dba";
+
 	public static Boolean IsModel(VfsNode node) => node is VfsFile file && Path.GetExtension(file.Name).ToLowerInvariant() is ".cgf" or ".cga" or ".skin" or ".chr" or ".cdf";
 
 	/// <summary>
 	/// Exports a model: the file as stored, it and everything it uses as a .zip, or glTF for a 3D
 	/// tool (with the paint chosen in the preview, if it is the model shown there)
 	/// </summary>
-	public async Task ExportModelAsync(VfsFile file, ModelExportKind kind, String target)
+	public async Task ExportModelAsync(VfsFile file, ModelExportKind kind, String target, IReadOnlyList<unp4k.archive.Models.ExportAnimation>? animations = null)
 	{
 		if (this.BeginExport($"Exporting {file.Name}…") is not { } cancellation) return;
 		var stopwatch = Stopwatch.StartNew();
 
 		try
 		{
-			var (summary, warnings) = await BackgroundWork.Shared.Run(() => this.ExportOne(file, kind, target, cancellation.Token), cancellation.Token);
+			var (summary, warnings) = await BackgroundWork.Shared.Run(() => this.ExportOne(file, kind, target, cancellation.Token, animations), cancellation.Token);
 			var text = $"Exported {file.Name} to {target} · {summary} · {stopwatch.Elapsed.TotalSeconds:0.0} s";
 			if (warnings.Count > 0) this.Notify($"{text} · {warnings.Count} warning{(warnings.Count == 1 ? "" : "s")}", reveal: target, details: warnings);
 			else this.Notify(text, reveal: target);
@@ -1324,7 +1329,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	public Boolean IncludeLoadout => this.Preview.IncludeLoadout;
 
-	private (String Summary, IReadOnlyList<String> Warnings) ExportOne(VfsFile file, ModelExportKind kind, String target, CancellationToken token)
+	private (String Summary, IReadOnlyList<String> Warnings) ExportOne(VfsFile file, ModelExportKind kind, String target, CancellationToken token, IReadOnlyList<unp4k.archive.Models.ExportAnimation>? animations = null)
 	{
 		// The paint and loadout chosen in the preview, if this is the model shown there
 		var isShown = this.Preview.Model is { } shown && shown.Source == file.FullPath;
@@ -1344,8 +1349,13 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 				return ($"{files.Count:N0} files", Array.Empty<String>());
 
 			default:
-				var result = unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors, loadoutEntity: loadoutEntity);
-				return ($"{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}", result.Warnings);
+				// An animation file: the model its clips play on, rigged, with every clip
+				var result = IsAnimation(file)
+					? unp4k.archive.Models.ModelExport.WriteAnimationGltf(file, target, cancellationToken: token)
+					: unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors, loadoutEntity: loadoutEntity,
+						includeAnimations: this.Preview.ExportAnimations, animations: animations);
+				var moving = result.Animations > 0 ? $"{result.Animations} animation{(result.Animations == 1 ? "" : "s")}, " : String.Empty;
+				return ($"{moving}{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}", result.Warnings);
 		}
 	}
 
