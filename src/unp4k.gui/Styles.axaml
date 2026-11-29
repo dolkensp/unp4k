@@ -229,4 +229,25 @@
     <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
     <Setter Property="Foreground" Value="{DynamicResource AccentButtonForeground}" />
   </Style>
+  <!-- The animation heading under a model: a pane title bar that unfolds the composer -->
+  <Style Selector="Border.accordion">
+    <Setter Property="Background" Value="{DynamicResource PaneBackground}" />
+    <Setter Property="BorderBrush" Value="{DynamicResource PaneBorder}" />
+    <Setter Property="BorderThickness" Value="0,1,0,1" />
+    <Setter Property="Padding" Value="4,3" />
+  </Style>
+  <Style Selector="ToggleButton.accordion, Button.accordion">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+    <Setter Property="Padding" Value="6,4" />
+    <Setter Property="MinHeight" Value="24" />
+    <Setter Property="VerticalAlignment" Value="Stretch" />
+  </Style>
+  <Style Selector="ToggleButton.accordion:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="Foreground" Value="{DynamicResource SystemControlForegroundBaseHighBrush}" />
+  </Style>
+  <Style Selector="ToggleButton.accordion:checked:pointerover /template/ ContentPresenter, ToggleButton.accordion:pointerover /template/ ContentPresenter, Button.accordion:pointerover /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource SystemControlHighlightListLowBrush}" />
+  </Style>
 </Styles>

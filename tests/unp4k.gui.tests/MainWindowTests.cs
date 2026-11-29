@@ -808,6 +808,46 @@ public sealed class MainWindowTests : IDisposable
 		}
 	}
 
+	/// <summary>
+	/// Opening a file (double-click, Enter) brings the preview forward and gives it the keyboard:
+	/// shown if hidden, and its window activated if it floats
+	/// </summary>
+	[AvaloniaFact]
+	public void OpeningAFileRevealsThePreview()
+	{
+		var path = Path.Combine(this._directory, "Models.p4k");
+		IvoBuilder.CubeArchive().Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			var factory = window.DockFactory!;
+			factory.TogglePane(explorer: false);
+			Dispatcher.UIThread.RunJobs();
+			Assert.False(factory.ShowPreview);
+
+			window.RevealPreview();
+			Dispatcher.UIThread.RunJobs();
+			Assert.True(factory.ShowPreview);
+			var view = Assert.Single(window.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>());
+			Assert.Same(view, unp4k.gui.Views.PreviewView.Current);
+			WaitFor(() => view.IsKeyboardFocusWithin, "the preview to take the keyboard");
+
+			// Floating: its window comes forward with it
+			factory.FloatDockable(factory.Preview!);
+			Dispatcher.UIThread.RunJobs();
+			window.RevealPreview();
+			Dispatcher.UIThread.RunJobs();
+			var host = factory.PreviewHost()!;
+			WaitFor(() => host.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>().SingleOrDefault()?.IsKeyboardFocusWithin == true, "the floating preview to take the keyboard");
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
 	[AvaloniaFact]
 	public void PreviewPaneFloatsInItsOwnWindowAndDocksBack()
 	{
@@ -1361,6 +1401,8 @@ public sealed class MainWindowTests : IDisposable
 			preview.AnimationFrame = half;
 			WaitFor(() => !ReferenceEquals(preview.Model, before), "the composition halfway", timeoutMs: 30000);
 			Assert.Equal(halfway, preview.Model!.Mesh.Positions);
+			Dispatcher.UIThread.RunJobs();
+			Screenshot(window, "19-composer");
 
 			// Another paint reloads the ship: the composition, and the time, stay
 			Assert.True(preview.Variants.Count > 1);
@@ -1368,7 +1410,7 @@ public sealed class MainWindowTests : IDisposable
 				var placements = preview.Composition.Select(p => (p.Choice.Label, p.Start)).ToList();
 				var clips = preview.Clips;
 				preview.SelectedVariant = preview.Variants.First(v => v != preview.SelectedVariant);
-				WaitFor(() => !ReferenceEquals(preview.Clips, clips), "the ship to reload with the new paint", timeoutMs: 120000);
+				WaitFor(() => !ReferenceEquals(preview.Clips, clips) && preview.Clips.Count > 0, "the ship to reload with the new paint", timeoutMs: 120000);
 				Assert.True(preview.IsComposing);
 				Assert.Equal(placements, preview.Composition.Select(p => (p.Choice.Label, p.Start)));
 				Assert.Equal(half, preview.AnimationFrame, 3);
@@ -1388,6 +1430,54 @@ public sealed class MainWindowTests : IDisposable
 			preview.ShowComposer = true;
 			Assert.True(preview.IsComposing);
 			Assert.Equal(arranged, preview.Composition);
+
+			// The paint reloaded the ship, making its clips anew
+			retract = preview.Clips.Single(c => c.Action == retract.Action && c.Fragment == null);
+			deploy = preview.Clips.Single(c => c.Action == deploy.Action && c.Fragment == null);
+
+			// The clip menu offers the composition while it has clips; choosing it plays it again
+			preview.ShowComposer = false;
+			preview.MenuSelection = deploy;
+			Assert.False(preview.IsComposing);
+			var entry = Assert.IsType<PreviewViewModel.CompositionEntry>(preview.ClipMenu[0]);
+			Assert.Equal("Composition (2 clips)", entry.Label);
+			preview.MenuSelection = entry;
+			Assert.True(preview.IsComposing);
+			Assert.Same(preview.ClipMenu[0], preview.MenuSelection);
+			Dispatcher.UIThread.RunJobs();
+			var menu = window.GetVisualDescendants().OfType<ComboBox>().Single(c => Avalonia.Automation.AutomationProperties.GetName(c) == "Animation");
+			Assert.Equal("Composition (2 clips)", menu.SelectedItem?.ToString());
+			Screenshot(window, "19b-composition-collapsed");
+
+			// Add chains after the composition; Layer goes on a free lane at the playhead
+			preview.ShowComposer = true;
+			var end = preview.Composition.Max(p => p.End);
+			preview.AddAfter(new[] { retract, deploy });
+			Assert.Equal(4, preview.Composition.Count);
+			Assert.Equal(end, preview.Composition[2].Start, 3);
+			Assert.Equal(end + retract.Seconds, preview.Composition[3].Start, 3);
+			Assert.All(preview.Composition.Skip(2), p => Assert.Equal(0, p.Lane));
+			preview.AnimationFrame = 1;
+			preview.LayerAtPlayhead(new[] { deploy });
+			Assert.Equal(1, preview.Composition[4].Lane);
+			Assert.Equal(2, preview.PaletteItems.Single(i => i.Choice == retract).Count);
+			Dispatcher.UIThread.RunJobs();
+			Screenshot(window, "19c-composer-expanded");
+
+			// Undo goes back a step at a time; redo forward
+			preview.UndoComposition();
+			Assert.Equal(4, preview.Composition.Count);
+			preview.UndoComposition();
+			Assert.Equal(arranged.Select(p => (p.Choice, p.Start)), preview.Composition.Select(p => (p.Choice, p.Start)));
+			preview.RedoComposition();
+			Assert.Equal(4, preview.Composition.Count);
+
+			// Cleared, then closed: back to the clip chosen
+			preview.ClearCompositionCommand.Execute(null);
+			Assert.Empty(preview.Composition);
+			preview.ShowComposer = false;
+			Assert.False(preview.IsComposing);
+			Assert.IsType<PreviewViewModel.ClipChoice>(preview.ClipMenu[0]);
 		}
 		finally
 		{

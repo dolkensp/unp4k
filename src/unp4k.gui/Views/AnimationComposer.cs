@@ -11,8 +11,9 @@ namespace unp4k.gui.Views;
 /// <summary>
 /// The animation composer: clips as blocks on lanes against a time ruler, like a music sequencer.
 /// Drag a block to move it in time or to another lane; right-click it to play it backwards, add its
-/// opposite after it, copy or remove it; click the ruler to move the playhead; scroll with Ctrl/Cmd
-/// to zoom. Clips are dropped in from the list beside it (or double-clicked there).
+/// opposite after it, copy or remove it; click a block to choose it (Delete removes it); click the
+/// ruler to move the playhead; Ctrl/Cmd+wheel zooms; Ctrl/Cmd+Z undoes. Clips come from the list
+/// beside it (dragged, double-clicked, or added with Enter / Shift+Enter).
 /// </summary>
 public sealed class AnimationComposer : Control
 {
@@ -21,6 +22,8 @@ public sealed class AnimationComposer : Control
 	private PreviewViewModel? _preview;
 	private Double _pixelsPerSecond = 80;
 	private PreviewViewModel.Placement? _dragging;
+	private PreviewViewModel.Placement? _selected;
+	private Boolean _dragSnapshotTaken;
 	private Point _dragFrom;
 	private Double _dragStart;
 	private Int32 _dragLane;
@@ -30,6 +33,7 @@ public sealed class AnimationComposer : Control
 	{
 		this.ClipToBounds = true;
 		this.Focusable = true;
+		Avalonia.Automation.AutomationProperties.SetName(this, "Timeline");
 	}
 
 	/// <summary>
@@ -66,6 +70,7 @@ public sealed class AnimationComposer : Control
 
 	private void OnCompositionChanged(Object? sender, NotifyCollectionChangedEventArgs e)
 	{
+		if (this._selected != null && this._preview?.Composition.Contains(this._selected) != true) this._selected = null;
 		if (e.NewItems != null) foreach (PreviewViewModel.Placement p in e.NewItems) p.PropertyChanged += (_, _) => this.InvalidateVisual();
 		this.InvalidateMeasure();
 		this.InvalidateVisual();
@@ -123,7 +128,8 @@ public sealed class AnimationComposer : Control
 			foreach (var p in this._preview.Composition)
 			{
 				var rect = this.BlockRect(p);
-				context.DrawRectangle(new SolidColorBrush(Color.FromArgb(p == this._dragging ? (Byte)230 : (Byte)190, 70, 120, 200)), new Pen(accent, 1), rect, 3, 3);
+				var chosen = p == this._selected;
+				context.DrawRectangle(new SolidColorBrush(Color.FromArgb(p == this._dragging || chosen ? (Byte)230 : (Byte)190, 70, 120, 200)), new Pen(chosen ? playhead : accent, chosen ? 2 : 1), rect, 3, 3);
 
 				// Backwards: an arrow at the start
 				var label = $"{(p.Reversed ? "◀ " : String.Empty)}{p.Choice.Label}";
@@ -131,6 +137,14 @@ public sealed class AnimationComposer : Control
 				{
 					context.DrawText(new FormattedText(label, System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, 11, Brushes.White), new Point(rect.X + 5, rect.Y + 4));
 				}
+			}
+
+			// Nothing yet: how to start
+			if (this._preview.Composition.Count == 0)
+			{
+				var hint = new FormattedText("Double-click a clip to add it, or drag it onto a lane", System.Globalization.CultureInfo.CurrentCulture, FlowDirection.LeftToRight, typeface, 12, muted);
+				var visible = this.Parent is ScrollViewer viewer ? viewer.Viewport : bounds.Size;
+				context.DrawText(hint, new Point(Math.Max(8, (visible.Width - hint.Width) / 2), RulerHeight + Math.Max(8, (Math.Min(visible.Height, bounds.Height) - RulerHeight - hint.Height) / 2)));
 			}
 
 			// Playhead
@@ -151,6 +165,7 @@ public sealed class AnimationComposer : Control
 		// The ruler (or empty space): move the playhead
 		if (point.Y < RulerHeight || (this.BlockAt(point) is null && properties.IsLeftButtonPressed))
 		{
+			this._selected = null;
 			this._seeking = true;
 			this.Seek(point.X);
 			e.Pointer.Capture(this);
@@ -159,8 +174,10 @@ public sealed class AnimationComposer : Control
 
 		if (this.BlockAt(point) is not { } block) return;
 
+		this._selected = block;
 		if (properties.IsRightButtonPressed)
 		{
+			this.InvalidateVisual();
 			this.MenuFor(block).Open(this);
 			e.Handled = true;
 			return;
@@ -170,6 +187,7 @@ public sealed class AnimationComposer : Control
 		this._dragFrom = point;
 		this._dragStart = block.Start;
 		this._dragLane = block.Lane;
+		this._dragSnapshotTaken = false;
 		e.Pointer.Capture(this);
 		this.InvalidateVisual();
 	}
@@ -183,6 +201,14 @@ public sealed class AnimationComposer : Control
 		if (this._dragging is not { } block) return;
 
 		// Snap to a tenth of a second, or another clip's end (within a few pixels)
+		// The first real move is one undo step
+		if (!this._dragSnapshotTaken)
+		{
+			if (Math.Abs(point.X - this._dragFrom.X) + Math.Abs(point.Y - this._dragFrom.Y) < 3) return;
+			this._preview!.Snapshot();
+			this._dragSnapshotTaken = true;
+		}
+
 		var start = Math.Max(0, this._dragStart + (point.X - this._dragFrom.X) / this._pixelsPerSecond);
 		start = this.Snap(block, start);
 		block.Start = start;
@@ -230,14 +256,33 @@ public sealed class AnimationComposer : Control
 	protected override void OnKeyDown(KeyEventArgs e)
 	{
 		base.OnKeyDown(e);
-		if (e.Key is Key.Delete or Key.Back && this._preview?.Composition.LastOrDefault() is { } last && this._dragging == null)
+		if (this._preview == null) return;
+
+		// Delete removes the chosen block
+		if (e.Key is Key.Delete or Key.Back && this._selected is { } chosen && this._dragging == null)
 		{
-			// Delete removes the clip under the playhead (the last added if none)
-			var at = this._preview.AnimationFrame;
-			var target = this._preview.Composition.LastOrDefault(p => p.Start <= at && at <= p.End) ?? last;
-			this._preview.RemoveFromComposition(target);
+			this._preview.Snapshot();
+			this._preview.RemoveFromComposition(chosen);
+			this._selected = null;
 			e.Handled = true;
 		}
+		else if (UndoKey(e) is { } redo)
+		{
+			if (redo) this._preview.RedoComposition();
+			else this._preview.UndoComposition();
+			e.Handled = true;
+		}
+	}
+
+	/// <summary>
+	/// Ctrl/Cmd+Z: false (undo); with Shift, or Ctrl+Y: true (redo); null for other keys
+	/// </summary>
+	public static Boolean? UndoKey(KeyEventArgs e)
+	{
+		var command = e.KeyModifiers.HasFlag(KeyModifiers.Control) || e.KeyModifiers.HasFlag(KeyModifiers.Meta);
+		if (!command) return null;
+		if (e.Key == Key.Z) return e.KeyModifiers.HasFlag(KeyModifiers.Shift);
+		return e.Key == Key.Y ? true : null;
 	}
 
 	private void Seek(Double x)
@@ -257,16 +302,16 @@ public sealed class AnimationComposer : Control
 			return item;
 		}
 
-		menu.Items.Add(Item(block.Reversed ? "Play Forwards" : "Play Backwards", () => block.Reversed = !block.Reversed));
+		menu.Items.Add(Item(block.Reversed ? "Play Forwards" : "Play Backwards", () => { this._preview!.Snapshot(); block.Reversed = !block.Reversed; }));
 		if (block.Choice.Opposite is { } opposite)
 		{
-			menu.Items.Add(Item($"Add the Opposite After ({opposite.Label})", () => this._preview!.Compose(opposite, block.End, block.Lane)));
+			menu.Items.Add(Item($"Add the Opposite After ({opposite.Label})", () => { this._preview!.Snapshot(); this._preview.Compose(opposite, block.End, block.Lane); }));
 		}
 
-		menu.Items.Add(Item("Copy After It", () => this._preview!.Compose(block.Choice, block.End, block.Lane, block.Reversed)));
-		menu.Items.Add(Item("Move to the Playhead", () => block.Start = this._preview!.AnimationFrame));
+		menu.Items.Add(Item("Copy After It", () => { this._preview!.Snapshot(); this._preview.Compose(block.Choice, block.End, block.Lane, block.Reversed); }));
+		menu.Items.Add(Item("Move to the Playhead", () => { this._preview!.Snapshot(); block.Start = this._preview.AnimationFrame; }));
 		menu.Items.Add(new Separator());
-		menu.Items.Add(Item("Remove", () => this._preview!.RemoveFromComposition(block)));
+		menu.Items.Add(Item("Remove", () => { this._preview!.Snapshot(); this._preview.RemoveFromComposition(block); }));
 		return menu;
 	}
 
@@ -277,6 +322,7 @@ public sealed class AnimationComposer : Control
 	{
 		if (this._preview == null) return;
 
+		this._preview.Snapshot();
 		var placement = this._preview.Compose(choice, this.TimeAt(point.X), this.LaneAt(point.Y));
 		placement.Start = this.Snap(placement, placement.Start);
 	}

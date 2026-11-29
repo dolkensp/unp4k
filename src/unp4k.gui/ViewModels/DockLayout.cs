@@ -283,6 +283,26 @@ public sealed class DockFactory : Factory
 	}
 
 	/// <summary>
+	/// Brings the preview forward wherever it is: shown if hidden, out of the side bar if pinned
+	/// there, its tab chosen, its window activated if it floats
+	/// </summary>
+	public void RevealPreview()
+	{
+		if (this.Preview is not { } preview) return;
+
+		Log("revealing the preview");
+		if (!this.ShowPreview) this.TogglePane(explorer: false);
+
+		var root = this.FindRoot(preview, _ => true);
+		if (root != null && this.IsDockablePinned(preview, root)) this.UnpinDockable(preview);
+
+		if (preview.Owner is IDock owner) owner.ActiveDockable = preview;
+		this.SetActiveDockable(preview);
+		if (preview.Owner is IDock dock) this.SetFocusedDockable(dock, preview);
+		this.PreviewHost()?.Activate();
+	}
+
+	/// <summary>
 	/// Puts the preview's floating window above other windows when Always on Top is on (and only
 	/// that window: the others are not)
 	/// </summary>

@@ -20,6 +20,12 @@ public partial class ExplorerView : UserControl
 		this.InitializeComponent();
 		this.FolderTree.ContextRequested += this.OnContextRequested;
 
+		// Double-clicking a file brings the preview forward with it
+		this.FolderTree.DoubleTapped += (_, e) =>
+		{
+			if ((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext is FolderNodeViewModel { File: not null }) MainWindow.Current?.RevealPreview();
+		};
+
 		// Typing a name selects it (among the rows shown)
 		var typeAhead = new TypeAhead();
 		this.FolderTree.TextInput += (_, e) =>

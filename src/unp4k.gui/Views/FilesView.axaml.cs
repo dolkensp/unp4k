@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.LogicalTree;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using unp4k.archive.Vfs;
 using unp4k.gui.ViewModels;
 
 namespace unp4k.gui.Views;
@@ -33,7 +34,7 @@ public partial class FilesView : UserControl
 		{
 			if (e.Source is Visual source && source.FindAncestorOfType<ListBoxItem>() != null && this._viewModel?.SelectedItem is { } item)
 			{
-				await this._viewModel.OpenItemAsync(item);
+				await this.OpenAsync(item);
 			}
 		};
 
@@ -45,7 +46,7 @@ public partial class FilesView : UserControl
 			{
 				case Key.Enter when this._viewModel.SelectedItem is { } item:
 					e.Handled = true;
-					await this._viewModel.OpenItemAsync(item);
+					await this.OpenAsync(item);
 					break;
 
 				// Show or hide nested companion files
@@ -248,6 +249,17 @@ public partial class FilesView : UserControl
 	{
 		if (this.FileList.ContainerFromItem(this.FileList.SelectedItem ?? new Object()) is Control row) row.Focus();
 		else this.FileList.Focus();
+	}
+
+	/// <summary>
+	/// Opens a folder or container; a file (outside search results) brings the preview forward and
+	/// gives it the keyboard
+	/// </summary>
+	private async Task OpenAsync(ItemViewModel item)
+	{
+		var file = item.Node is VfsFile { IsContainer: false } plain && !this._viewModel!.IsSearchMode ? plain : null;
+		await this._viewModel!.OpenItemAsync(item);
+		if (file != null) MainWindow.Current?.RevealPreview();
 	}
 
 	protected override void OnDataContextChanged(EventArgs e)

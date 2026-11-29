@@ -24,6 +24,18 @@ public partial class PreviewView : UserControl
 	/// </summary>
 	public static PreviewView? Current { get; private set; }
 
+	/// <summary>
+	/// A preview view was put in a window (made anew when its pane is shown again or floats)
+	/// </summary>
+	public static event Action<PreviewView>? Attached;
+
+	protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e)
+	{
+		base.OnAttachedToVisualTree(e);
+		Current = this;
+		Attached?.Invoke(this);
+	}
+
 	public PreviewView()
 	{
 		this.InitializeComponent();
@@ -59,16 +71,33 @@ public partial class PreviewView : UserControl
 		};
 		this.Waveform.Seek += fraction => this._preview?.SeekAudio(fraction);
 
-		// Composer: drag a clip from the list onto a lane, or double-click it to add it at the playhead
-		this.ComposerPalette.DoubleTapped += (_, _) =>
+		// Composer: choose clips in the list, then Add (Enter, or double-click) puts them after the
+		// composition, Layer (Shift+Enter) at the playhead; or drag one onto a lane
+		this.ComposerPalette.DoubleTapped += (_, _) => this.AddChosenClips(layer: false);
+		this.ComposerAdd.Click += (_, _) => this.AddChosenClips(layer: false);
+		this.ComposerLayer.Click += (_, _) => this.AddChosenClips(layer: true);
+		this.ComposerPalette.KeyDown += (_, e) =>
 		{
-			if (this._preview is not { } preview || this.ComposerPalette.SelectedItem is not PreviewViewModel.ClipChoice choice) return;
-			var lane = preview.Composition.Count == 0 ? 0 : preview.Composition.Max(p => p.Lane) + 1;
-			preview.Compose(choice, preview.AnimationFrame, lane);
+			if (e.Key == Avalonia.Input.Key.Enter)
+			{
+				this.AddChosenClips(layer: e.KeyModifiers.HasFlag(Avalonia.Input.KeyModifiers.Shift));
+				e.Handled = true;
+			}
+			else if (AnimationComposer.UndoKey(e) is { } redo && this._preview is { } preview)
+			{
+				if (redo) preview.RedoComposition();
+				else preview.UndoComposition();
+				e.Handled = true;
+			}
 		};
+		this.ComposerPalette.SelectionChanged += (_, _) => this.UpdateComposerButtons();
+		this.UpdateComposerButtons();
+		this.ComposerSplitter.DragCompleted += (_, _) => this.SaveComposerLayout();
+		this.ComposerListSplitter.DragCompleted += (_, _) => this.SaveComposerLayout();
+		this.ModelArea.SizeChanged += (_, _) => this.ApplyComposerLayout();
 		this.ComposerPalette.AddHandler(PointerPressedEvent, (_, e) =>
 		{
-			this._paletteDrag = (e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as PreviewViewModel.ClipChoice;
+			this._paletteDrag = ((e.Source as Visual)?.FindAncestorOfType<ListBoxItem>(includeSelf: true)?.DataContext as PreviewViewModel.PaletteItem)?.Choice;
 			this._paletteFrom = e.GetPosition(this);
 		}, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
 		this.ComposerPalette.AddHandler(PointerMovedEvent, (_, e) =>
@@ -88,7 +117,7 @@ public partial class PreviewView : UserControl
 			if (new Rect(this.Composer.Bounds.Size).Contains(point)) this.Composer.Drop(choice, point);
 		}, Avalonia.Interactivity.RoutingStrategies.Tunnel, handledEventsToo: true);
 
-		this.SaveSoundtrackButton.Click += async (_, _) => await this.SaveSoundtrackAsync();
+		this.SaveSoundtrackItem.Click += async (_, _) => await this.SaveSoundtrackAsync();
 		this.ExportSoundsButton.Click += async (_, _) => await this.ExportSoundsAsync();
 		this.CopyHexButton.Click += async (_, _) => await this.CopyHexAsync();
 		this.HexOffsetBox.KeyDown += (_, e) =>
@@ -129,6 +158,7 @@ public partial class PreviewView : UserControl
 			this._preview.PropertyChanged += this.OnPreviewChanged;
 
 			// Docked again or floated: show what is already loaded
+			this.ApplyComposerLayout();
 			this.ShowText();
 			this.ApplyHighlighting();
 			this.LayOutText();
@@ -150,6 +180,11 @@ public partial class PreviewView : UserControl
 
 			case nameof(PreviewViewModel.Kind):
 				this.LayOutText();
+				break;
+
+			case nameof(PreviewViewModel.ShowComposer):
+				if (!this._preview!.ShowComposer) this.SaveComposerLayout();
+				this.ApplyComposerLayout();
 				break;
 
 			// Another file: its image starts fitted (another channel of the same one keeps the view)
@@ -249,6 +284,79 @@ public partial class PreviewView : UserControl
 	/// </summary>
 	public void ResetCamera() => this.ModelPreview.ResetView();
 
+	#region Composer
+
+	/// <summary>
+	/// Adds the clips chosen in the composer's list (in list order): one after another after the
+	/// composition, or together at the playhead
+	/// </summary>
+	private void AddChosenClips(Boolean layer)
+	{
+		if (this._preview is not { } preview) return;
+
+		var chosen = this.ComposerPalette.SelectedItems?.OfType<PreviewViewModel.PaletteItem>()
+			.OrderBy(i => preview.PaletteItems.ToList().FindIndex(p => p.Choice == i.Choice))
+			.Select(i => i.Choice).ToList() ?? new List<PreviewViewModel.ClipChoice>();
+		if (chosen.Count == 0) return;
+
+		if (layer) preview.LayerAtPlayhead(chosen);
+		else preview.AddAfter(chosen);
+	}
+
+	private void UpdateComposerButtons()
+	{
+		var any = this.ComposerPalette.SelectedItems?.Count > 0;
+		this.ComposerAdd.IsEnabled = any;
+		this.ComposerLayer.IsEnabled = any;
+	}
+
+	private const Double DefaultComposerHeight = 230, MinComposerHeight = 150, DefaultComposerListWidth = 160;
+
+	private static AppSettings? Settings => MainWindow.Current?.ViewModel?.Settings;
+
+	/// <summary>
+	/// The heading's row: its own height while collapsed; with the composer, the height last left
+	/// (at most 60% of the model's area). Its clip list's width as last left.
+	/// </summary>
+	private void ApplyComposerLayout()
+	{
+		var row = this.ModelArea.RowDefinitions[2];
+		var shown = this._preview?.ShowComposer == true;
+		var max = Math.Max(MinComposerHeight, this.ModelArea.Bounds.Height * 0.6);
+
+		if (!shown)
+		{
+			row.MinHeight = 0;
+			row.MaxHeight = Double.PositiveInfinity;
+			row.Height = GridLength.Auto;
+		}
+		else
+		{
+			row.MinHeight = MinComposerHeight;
+			row.MaxHeight = max;
+			if (!row.Height.IsAbsolute) row.Height = new GridLength(Math.Clamp(Settings?.ComposerHeight ?? DefaultComposerHeight, MinComposerHeight, max));
+		}
+
+		var list = this.ComposerColumns.ColumnDefinitions[0];
+		list.MinWidth = 110;
+		if (this._composerListApplied) return;
+		this._composerListApplied = true;
+		list.Width = new GridLength(Math.Max(110, Settings?.ComposerListWidth ?? DefaultComposerListWidth));
+	}
+
+	private Boolean _composerListApplied;
+
+	private void SaveComposerLayout()
+	{
+		if (Settings is not { } settings) return;
+
+		if (this._preview?.ShowComposer == true && this.ModelArea.RowDefinitions[2].ActualHeight is > 0 and var height) settings.ComposerHeight = height;
+		settings.ComposerListWidth = this.ComposerColumns.ColumnDefinitions[0].ActualWidth;
+		settings.Save();
+	}
+
+	#endregion
+
 	/// <summary>
 	/// Keys for what is shown: Space plays or pauses a sound; 1/2/3 set the 3D view mode, F or Home
 	/// resets it, O turns auto-orbit on or off; images zoom with + and - (handled by the image)
@@ -270,6 +378,11 @@ public partial class PreviewView : UserControl
 				break;
 
 			// , and . step a frame back or forward
+			// C shows or hides the composer
+			case PreviewKind.Model when preview.HasClips && e.Key == Avalonia.Input.Key.C:
+				preview.ShowComposer = !preview.ShowComposer;
+				break;
+
 			case PreviewKind.Model when preview.HasAnimation && e.Key is Avalonia.Input.Key.OemComma or Avalonia.Input.Key.OemPeriod:
 				preview.StepAnimation(e.Key == Avalonia.Input.Key.OemComma ? -1 : 1);
 				break;

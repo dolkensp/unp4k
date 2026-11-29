@@ -44,6 +44,12 @@ public sealed class AppSettings
 	public Boolean LoopAudio { get; set; }
 	public Boolean WordWrap { get; set; }
 	public Boolean AnimationInPlace { get; set; } = true;
+
+	/// <summary>
+	/// The animation composer's height and its clip list's width, as last left (null: defaults)
+	/// </summary>
+	public Double? ComposerHeight { get; set; }
+	public Double? ComposerListWidth { get; set; }
 	public Boolean AnimationSound { get; set; } = true;
 	public Double AnimationSpeed { get; set; } = 1.0;
 	public String SortColumn { get; set; } = "Name";

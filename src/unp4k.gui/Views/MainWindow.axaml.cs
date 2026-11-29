@@ -61,6 +61,7 @@ public partial class MainWindow : Window
 		this.SetUpAddressBar();
 		this.SetUpSearchBox();
 		this.SetUpShortcuts();
+		PreviewView.Attached += this.OnPreviewAttached;
 	}
 
 	public MainWindowViewModel? ViewModel => this._viewModel;
@@ -237,6 +238,44 @@ public partial class MainWindow : Window
 
 		this.DockFactory?.SaveProportions();
 		settings.Save();
+	}
+
+	/// <summary>
+	/// Brings the preview forward (shown, unpinned, its tab chosen, its window activated) and gives
+	/// it the keyboard
+	/// </summary>
+	public void RevealPreview()
+	{
+		this.DockFactory?.RevealPreview();
+
+		// Shown again or floated, it is made anew: focused once it is in its window
+		if (PreviewView.Current is { } view && TopLevel.GetTopLevel(view) is not null) Dispatcher.UIThread.Post(() => FocusPreview(view), DispatcherPriority.Loaded);
+		else this._focusPreviewWhenShown = true;
+	}
+
+	private Boolean _focusPreviewWhenShown;
+
+	protected override void OnClosed(EventArgs e)
+	{
+		PreviewView.Attached -= this.OnPreviewAttached;
+		base.OnClosed(e);
+	}
+
+	private void OnPreviewAttached(PreviewView view)
+	{
+		if (!this._focusPreviewWhenShown) return;
+
+		this._focusPreviewWhenShown = false;
+		Dispatcher.UIThread.Post(() => FocusPreview(view), DispatcherPriority.Loaded);
+	}
+
+	/// <summary>
+	/// Gives the preview the keyboard, its window first (focus goes only to an active window)
+	/// </summary>
+	private static void FocusPreview(PreviewView view)
+	{
+		if (TopLevel.GetTopLevel(view) is Window window) window.Activate();
+		view.Focus();
 	}
 
 	private void OnShowExplorerMenu(Object? sender, EventArgs e) => this.TogglePane(explorer: true);

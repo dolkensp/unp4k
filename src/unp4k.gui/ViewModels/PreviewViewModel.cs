@@ -551,15 +551,9 @@ public sealed partial class PreviewViewModel : ObservableObject
 	[ObservableProperty] private IReadOnlyList<ClipChoice> _clips = Array.Empty<ClipChoice>();
 
 	/// <summary>
-	/// The main clip (the timeline follows it; more can be played with it: see <see cref="Tracks"/>)
+	/// The clip that plays (when not composing; clips play together in the composer)
 	/// </summary>
 	[ObservableProperty] private ClipChoice? _selectedClip;
-
-	/// <summary>
-	/// Every clip, to tick the ones that play together with the main one (a canopy with the gear; a
-	/// face with a body)
-	/// </summary>
-	[ObservableProperty] private IReadOnlyList<TrackItem> _tracks = Array.Empty<TrackItem>();
 
 	/// <summary>
 	/// Time on the timeline in seconds, from 0 to <see cref="AnimationEnd"/> (the longest clip playing)
@@ -677,9 +671,30 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	[ObservableProperty] private Boolean _showComposer;
 
+	/// <summary>
+	/// Opposites only matter for a single clip (a composition says what plays)
+	/// </summary>
+	public String OppositesHeader => this.IsComposing ? "Play Opposites (single clips only)" : "Play Opposites";
+
+	/// <summary>
+	/// The sound button shows its status while sounds are being found; otherwise in its tooltip
+	/// </summary>
+	public Boolean IsFindingSounds => this.SoundStatus.EndsWith('…');
+
+	public String SoundTip => $"Play the clips' sounds (their audio events){(this.SoundStatus.Length > 0 ? $": {this.SoundStatus}" : String.Empty)}";
+
+	partial void OnSoundStatusChanged(String value)
+	{
+		this.OnPropertyChanged(nameof(this.IsFindingSounds));
+		this.OnPropertyChanged(nameof(this.SoundTip));
+	}
+
 	partial void OnShowComposerChanged(Boolean value)
 	{
 		if (value && !this.IsComposing) this.IsComposing = true;
+
+		// Closed with nothing arranged: back to the clip chosen
+		else if (!value && this.IsComposing && this.Composition.Count == 0 && !this._settingClips) this.IsComposing = false;
 	}
 
 	partial void OnIsComposingChanged(Boolean value)
@@ -687,6 +702,8 @@ public sealed partial class PreviewViewModel : ObservableObject
 		// Starting to compose: what plays now is the first arrangement
 		if (value && this.Composition.Count == 0) foreach (var placement in this.PlacementsNow()) this.Compose(placement.Choice, placement.Start, placement.Lane, placement.Reversed);
 		if (!this._settingClips) this.OnPlayingChanged(pose: true);
+		this.OnMenuChanged();
+		this.OnPropertyChanged(nameof(this.OppositesHeader));
 	}
 
 	/// <summary>
@@ -707,38 +724,205 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.OnCompositionChanged();
 	}
 
+	/// <summary>
+	/// Empties the timeline (undoable) and stops playing
+	/// </summary>
 	[CommunityToolkit.Mvvm.Input.RelayCommand]
 	private void ClearComposition()
 	{
+		if (this.Composition.Count == 0) return;
+
+		this.Snapshot();
+		if (this.IsAnimating) this.PlayPauseAnimation();
 		this.Composition.Clear();
 		this.OnCompositionChanged();
+		this.AnimationFrame = 0;
 	}
 
 	private void OnCompositionChanged()
 	{
 		if (this.IsComposing && !this._settingClips) this.OnPlayingChanged(pose: true, keepTime: true);
+		this.OnMenuChanged();
 	}
 
 	/// <summary>
-	/// A clip in the Tracks list: ticked, it plays along with the main one
+	/// Adds clips one after another on the first lane, from where the composition ends (Open, then
+	/// Close: the usual arrangement)
 	/// </summary>
-	public sealed partial class TrackItem : ObservableObject
+	public void AddAfter(IReadOnlyList<ClipChoice> choices)
 	{
-		public TrackItem(ClipChoice choice, Action changed)
+		if (choices.Count == 0) return;
+
+		this.Snapshot();
+		var at = this.Composition.Count == 0 ? 0 : this.Composition.Max(p => p.End);
+		foreach (var choice in choices)
 		{
-			this.Choice = choice;
-			this._changed = changed;
+			this.Compose(choice, at, 0);
+			at += choice.Seconds;
 		}
+	}
 
-		private readonly Action _changed;
-		public ClipChoice Choice { get; }
+	/// <summary>
+	/// Adds clips at the playhead, each on the first lane where nothing else plays then (so they
+	/// play together)
+	/// </summary>
+	public void LayerAtPlayhead(IReadOnlyList<ClipChoice> choices)
+	{
+		if (choices.Count == 0) return;
 
-		[ObservableProperty] private Boolean _isOn;
+		this.Snapshot();
+		var at = this.AnimationFrame;
+		foreach (var choice in choices)
+		{
+			var lane = 0;
+			while (this.Composition.Any(p => p.Lane == lane && p.Start < at + choice.Seconds && at < p.End)) lane++;
+			this.Compose(choice, at, lane);
+		}
+	}
 
-		partial void OnIsOnChanged(Boolean value) => this._changed();
+	#region Undo
 
+	private readonly List<IReadOnlyList<(ClipChoice Choice, Double Start, Boolean Reversed, Int32 Lane)>> _undo = new();
+	private readonly List<IReadOnlyList<(ClipChoice Choice, Double Start, Boolean Reversed, Int32 Lane)>> _redo = new();
+	private const Int32 UndoDepth = 20;
+
+	private IReadOnlyList<(ClipChoice, Double, Boolean, Int32)> Arrangement() => this.Composition.Select(p => (p.Choice, p.Start, p.Reversed, p.Lane)).ToList();
+
+	/// <summary>
+	/// Remembers the composition before a change, for Undo
+	/// </summary>
+	public void Snapshot()
+	{
+		this._undo.Add(this.Arrangement());
+		if (this._undo.Count > UndoDepth) this._undo.RemoveAt(0);
+		this._redo.Clear();
+	}
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	public void UndoComposition() => this.Step(this._undo, this._redo);
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	public void RedoComposition() => this.Step(this._redo, this._undo);
+
+	private void Step(List<IReadOnlyList<(ClipChoice Choice, Double Start, Boolean Reversed, Int32 Lane)>> from, List<IReadOnlyList<(ClipChoice Choice, Double Start, Boolean Reversed, Int32 Lane)>> to)
+	{
+		if (from.Count == 0) return;
+
+		to.Add(this.Arrangement());
+		var arrangement = from[^1];
+		from.RemoveAt(from.Count - 1);
+
+		this._settingClips = true;
+		this.Composition.Clear();
+		foreach (var p in arrangement) this.Compose(p.Choice, p.Start, p.Lane, p.Reversed);
+		this._settingClips = false;
+		this.OnCompositionChanged();
+	}
+
+	#endregion
+
+	#region The clip menu
+
+	/// <summary>
+	/// The composition, as an entry in the clip menu (above the clips) while it has clips
+	/// </summary>
+	public sealed class CompositionEntry(String label)
+	{
+		// Compared by reference: a list re-made for a changed composition must not find the old entry
+		public String Label { get; } = label;
+		public override String ToString() => this.Label;
+	}
+
+	private CompositionEntry? _compositionEntry;
+	private Boolean _menuChanging;
+
+	/// <summary>
+	/// "Composition (3 clips)", or "(empty)"
+	/// </summary>
+	public String CompositionSummary => this.Composition.Count == 0 ? "Composition (empty)" : $"Composition ({Count(this.Composition.Count, "clip")})";
+
+	/// <summary>
+	/// What the clip menu lists: the composition (if there is one), then every clip
+	/// </summary>
+	/// <remarks>One list, changed in place: a menu given a new list keeps (and writes back) what it
+	/// had chosen rather than taking the new choice</remarks>
+	public System.Collections.ObjectModel.ObservableCollection<Object> ClipMenu { get; } = new();
+
+	private IReadOnlyList<ClipChoice>? _menuClips;
+
+	/// <summary>
+	/// What the clip menu shows chosen: the composition while it plays, else the clip. Choosing
+	/// the composition plays it; choosing a clip plays that clip (the composition is kept).
+	/// </summary>
+	public Object? MenuSelection
+	{
+		get => this.IsComposing && this._compositionEntry != null ? this._compositionEntry : this.SelectedClip;
+		set
+		{
+			// A menu given a new list re-asserts what it had chosen: not a choice
+			if (this._menuChanging) return;
+
+			if (value is CompositionEntry) this.IsComposing = true;
+			else if (value is ClipChoice clip)
+			{
+				if (this.IsComposing && !this.ShowComposer) this.IsComposing = false;
+				this.SelectedClip = clip;
+			}
+		}
+	}
+
+	/// <summary>
+	/// The clip list in the composer: each clip with how many times it is on the timeline
+	/// </summary>
+	public sealed record PaletteItem(ClipChoice Choice, Int32 Count)
+	{
+		public String Uses => this.Count > 0 ? $"×{this.Count}" : String.Empty;
 		public override String ToString() => this.Choice.Label;
 	}
+
+	public IReadOnlyList<PaletteItem> PaletteItems => this.Clips.Select(c => new PaletteItem(c, this.Composition.Count(p => p.Choice == c))).ToList();
+
+	private void OnMenuChanged()
+	{
+		var summary = this.CompositionSummary;
+		this.OnPropertyChanged(nameof(this.CompositionSummary));
+
+		this._menuChanging = true;
+		try
+		{
+			// The clips, when they change
+			if (!ReferenceEquals(this._menuClips, this.Clips))
+			{
+				this._menuClips = this.Clips;
+				this.ClipMenu.Clear();
+				this._compositionEntry = null;
+				foreach (var clip in this.Clips) this.ClipMenu.Add(clip);
+			}
+
+			// The composition's entry at the top, while it has clips (made again when its label changes)
+			if (this.Composition.Count == 0)
+			{
+				if (this._compositionEntry != null) this.ClipMenu.Remove(this._compositionEntry);
+				this._compositionEntry = null;
+			}
+			else if (this._compositionEntry?.Label != summary)
+			{
+				var entry = new CompositionEntry(summary);
+				if (this._compositionEntry != null) this.ClipMenu[0] = entry;
+				else this.ClipMenu.Insert(0, entry);
+				this._compositionEntry = entry;
+			}
+		}
+		finally
+		{
+			this._menuChanging = false;
+		}
+
+		this.OnPropertyChanged(nameof(this.MenuSelection));
+		this.OnPropertyChanged(nameof(this.PaletteItems));
+	}
+
+	#endregion
 
 	/// <summary>
 	/// What plays: the composition, or the main clip with the tracks ticked to play with it, all from
@@ -746,11 +930,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	private IReadOnlyList<Placement> Playing() => this.IsComposing ? this.Composition.ToList() : this.PlacementsNow();
 
-	private IReadOnlyList<Placement> PlacementsNow()
-	{
-		if (this.SelectedClip is not { } main) return Array.Empty<Placement>();
-		return this.Tracks.Where(t => t.IsOn && t.Choice != main).Select((t, i) => new Placement(t.Choice, 0, false, i + 1)).Prepend(new Placement(main)).ToList();
-	}
+	private IReadOnlyList<Placement> PlacementsNow() => this.SelectedClip is { } main ? new[] { new Placement(main) } : Array.Empty<Placement>();
 
 	/// <summary>
 	/// The clip choices for an animation file: each plays on the model its skeleton belongs to
@@ -805,7 +985,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 			if (!task.IsCompletedSuccessfully || token.IsCancellationRequested || this.Model != model || task.Result is not { } animator) return;
 
 			// The same ship again (another paint or loadout): what was set up carries over
-			var same = this._animationSource == file && this.Clips.Count > 0;
+			var same = this._animationSource == file;
 
 			this._shipAnimator = animator;
 			this._animationSource = file;
@@ -820,13 +1000,18 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private Boolean _settingClips;
 
 	/// <summary>
+	/// The clip chosen before a reload (another paint or loadout) emptied the list
+	/// </summary>
+	private ClipChoice? _selectedBeforeReload;
+
+	/// <summary>
 	/// The file whose archive the sounds come from
 	/// </summary>
 	private VfsFile? _animationSource;
 
 	/// <summary>
 	/// Sets the clips that can play. With <paramref name="keep"/> (the same model reloaded with
-	/// another paint or loadout) the composition, the clip shown, the tracks ticked and the time stay,
+	/// another paint or loadout) the composition, the clip shown and the time stay,
 	/// each moved to its clip in the new list; any the new list lacks (an item no longer fitted) go.
 	/// </summary>
 	private void SetClips(IReadOnlyList<ClipChoice> clips, Func<ClipChoice, Boolean>? first = null, Func<ClipChoice, Boolean>? second = null, Boolean keep = false)
@@ -838,20 +1023,22 @@ public sealed partial class PreviewViewModel : ObservableObject
 		var composition = keep ? this.Composition.Select(p => (Choice: Match(p.Choice), p.Start, p.Reversed, p.Lane)).Where(p => p.Choice != null).ToList() : null;
 		var composing = keep && this.IsComposing;
 		var showing = keep && this.ShowComposer;
-		var selected = keep ? Match(this.SelectedClip) : null;
-		var ticked = keep ? this.Tracks.Where(t => t.IsOn).Select(t => Match(t.Choice)).OfType<ClipChoice>().ToHashSet() : null;
+		var selected = keep ? Match(this.SelectedClip ?? this._selectedBeforeReload) : null;
+		this._selectedBeforeReload = null;
 		var time = this.AnimationFrame;
+
+		// Undo steps name the clips of the model before (a reload makes new ones)
+		this._undo.Clear();
+		this._redo.Clear();
 
 		this._settingClips = true;
 		this.Clips = clips;
-		this.Tracks = clips.Select(c => new TrackItem(c, this.OnTracksChanged)).ToList();
 		this.Composition.Clear();
 		this.IsComposing = false;
 		this.SelectedClip = selected ?? (first != null ? clips.FirstOrDefault(first) : null) ?? (second != null ? clips.FirstOrDefault(second) : null) ?? clips.FirstOrDefault();
 
 		if (keep)
 		{
-			foreach (var track in this.Tracks) if (ticked!.Contains(track.Choice)) track.IsOn = true;
 			foreach (var p in composition!) this.Compose(p.Choice!, p.Start, p.Lane, p.Reversed);
 			this.IsComposing = composing;
 		}
@@ -859,6 +1046,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.ShowComposer = showing;
 
 		this._settingClips = false;
+		this.OnMenuChanged();
 		this.OnPlayingChanged(pose: keep, keepTime: keep);
 		if (keep) this.AnimationFrame = Math.Min(time, this.AnimationEnd);
 
@@ -884,6 +1072,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 
 	partial void OnClipsChanged(IReadOnlyList<ClipChoice> value)
 	{
+		this.OnMenuChanged();
 		this.OnPropertyChanged(nameof(HasClips));
 		this.OnPropertyChanged(nameof(HasAnimation));
 	}
@@ -900,17 +1089,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 	partial void OnSelectedClipChanged(ClipChoice? value)
 	{
 		this.OnPropertyChanged(nameof(IsCharacterClip));
+		this.OnPropertyChanged(nameof(this.MenuSelection));
 		if (value == null || this._settingClips) return;
 
 		// Choosing a clip with the composer closed plays that clip (the composition is kept for later)
-		if (this.IsComposing && !this.ShowComposer) { this.IsComposing = false; return; }
-
-		this.OnPlayingChanged(pose: true);
-	}
-
-	private void OnTracksChanged()
-	{
-		if (this._settingClips) return;
 		if (this.IsComposing && !this.ShowComposer) { this.IsComposing = false; return; }
 
 		this.OnPlayingChanged(pose: true);
@@ -1902,8 +2084,10 @@ public sealed partial class PreviewViewModel : ObservableObject
 			this.IsReloading = false;
 			if (task.IsCompletedSuccessfully)
 			{
-				// Moving parts belong to the model as loaded: found again for the new one
+				// Moving parts belong to the model as loaded: found again for the new one (the
+				// composition and the clip chosen carry over to it)
 				this.StopAnimation();
+				this._selectedBeforeReload = this.SelectedClip ?? this._selectedBeforeReload;
 				this._settingClips = true;
 				this.Clips = Array.Empty<ClipChoice>();
 				this.SelectedClip = null;
@@ -2210,7 +2394,6 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this._shipAnimationLookup?.Cancel();
 		this._shipAnimator = null;
 		this._animationSource = null;
-		this.Tracks = Array.Empty<TrackItem>();
 		this.CueMarkers = Array.Empty<CueMarker>();
 		this.SoundStatus = String.Empty;
 		this._settingClips = true;
