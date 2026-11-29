@@ -113,7 +113,7 @@ public sealed class DataForgeWriterTests : IDisposable
 		Assert.Equal("owned", (String?)record.Element("Owned")!.Element("Part")!.Attribute("Label"));
 		Assert.Equal(new[] { "owns-a", "owns-b" }, record.Element("Owns")!.Elements("Part").Select(e => (String?)e.Attribute("Label")));
 
-		// A weak pointer links to its target by struct and place (in an array, written once in place)
+		// A weak pointer links to its target (in an array, written once in place)
 		Assert.Equal("Part[0004]", (String?)record.Element("Linked")!.Attribute("value"));
 		Assert.Equal("link", (String?)record.Element("Links")!.Element("Part")!.Attribute("Label"));
 
@@ -124,6 +124,61 @@ public sealed class DataForgeWriterTests : IDisposable
 		// Empty strings and null pointers are left out
 		Assert.Null(record.Attribute("Unset"));
 		Assert.Null(record.Element("Nowhere"));
+	}
+
+	/// <summary>
+	/// A weak pointer: its target's struct and place, and its name where it has one (here StateName);
+	/// a target with no name field has none
+	/// </summary>
+	[Fact]
+	public void NamesWeakPointerTargets()
+	{
+		var record = this.Record(DcbFixture.EverythingPath);
+
+		var state = record.Element("DefaultState")!;
+		Assert.Equal("State[0001]", (String?)state.Attribute("value"));
+		Assert.Equal("Open", (String?)state.Attribute("friendlyValue"));
+
+		Assert.Null(record.Element("Linked")!.Attribute("friendlyValue"));
+	}
+
+	/// <summary>
+	/// With paths on, a weak pointer names its target by the place that owns it
+	/// </summary>
+	[Fact]
+	public void NamesWeakPointerTargetsByTheirOwnersPath()
+	{
+		var paths = DataForge.WeakPointerPaths;
+		DataForge.WeakPointerPaths = true;
+		try
+		{
+			var record = this.Record(DcbFixture.EverythingPath);
+			var state = record.Element("DefaultState")!;
+			Assert.Equal("Everything.States[1]", (String?)state.Attribute("value"));
+			Assert.Equal("Open", (String?)state.Attribute("friendlyValue"));
+
+			// Nothing owns this one: its struct and place
+			Assert.Equal("Part[0004]", (String?)record.Element("Linked")!.Attribute("value"));
+		}
+		finally
+		{
+			DataForge.WeakPointerPaths = paths;
+		}
+	}
+
+	/// <summary>
+	/// A strong pointer to a subtype of what it declares says both
+	/// </summary>
+	[Fact]
+	public void MarksPointersToSubtypes()
+	{
+		var light = this.Record(DcbFixture.EverythingPath).Element("Component")!.Element("LightComponent")!;
+		Assert.Equal("3", (String?)light.Attribute("Brightness"));
+		Assert.Equal("Component", (String?)light.Attribute("__type"));
+		Assert.Equal("LightComponent", (String?)light.Attribute("__polymorphicType"));
+
+		// The same type as declared: no marks
+		Assert.Null(this.Record(DcbFixture.EverythingPath).Element("Owned")!.Element("Part")!.Attribute("__type"));
 	}
 
 	[Fact]

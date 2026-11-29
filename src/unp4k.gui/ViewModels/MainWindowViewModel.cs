@@ -166,6 +166,24 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[RelayCommand]
 	private void ToggleBlendDatabase() => this.BlendDatabase = !this.BlendDatabase;
 
+	/// <summary>
+	/// Game database records name a weak pointer's target by the path of what owns it, rather than
+	/// by its struct and place (a little slower: owners are found as they are needed)
+	/// </summary>
+	[ObservableProperty] private Boolean _weakPointerPaths;
+
+	[RelayCommand]
+	private void ToggleWeakPointerPaths() => this.WeakPointerPaths = !this.WeakPointerPaths;
+
+	partial void OnWeakPointerPathsChanged(Boolean value)
+	{
+		unforge.DataForge.WeakPointerPaths = value;
+		if (this.Settings is { } settings) { settings.WeakPointerPaths = value; settings.Save(); }
+
+		// The record shown: again, the new way
+		if (this.SelectedItem?.Node is DataForgeRecordFile record) _ = this.Preview.ShowAsync(record, force: true);
+	}
+
 	#region Tree filter
 
 	/// <summary>
@@ -307,6 +325,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this.Columns.Load(settings);
 		this.DecodeContents = settings.DecodeContents;
 		this._blendDatabase = settings.BlendDatabase;
+		this._weakPointerPaths = settings.WeakPointerPaths;
+		unforge.DataForge.WeakPointerPaths = settings.WeakPointerPaths;
 		this._treeFilter = (AssetKinds)settings.TreeFilter & (AssetKinds)127;
 		this.Tree.Filter(this._treeFilter);
 		this.ShowMemory = settings.ShowMemory;

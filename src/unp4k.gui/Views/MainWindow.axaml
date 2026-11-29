@@ -42,6 +42,8 @@
                           ToolTip="Convert CryXML to XML and open .dcb/.socpak/.pak files as folders. Off shows and exports files exactly as stored." />
           <NativeMenuItem Header="Blend Game Database into Data" ToggleType="CheckBox" IsChecked="{Binding BlendDatabase}" Command="{Binding ToggleBlendDatabaseCommand}"
                           ToolTip="The game reads Data and the game database (Game2.dcb) as one file system: show its records in Data's folders, marked with a database badge" />
+          <NativeMenuItem Header="Name Weak Pointers by Owner Path" ToggleType="CheckBox" IsChecked="{Binding WeakPointerPaths}" Command="{Binding ToggleWeakPointerPathsCommand}"
+                          ToolTip="In game database records, a weak pointer's value is the path of what owns its target (Record.Components[2].States[1]) rather than its struct and place (SInteractionState[B79C]); a little slower. Its name is shown either way (friendlyValue)." />
           <NativeMenuItemSeparator />
           <NativeMenuItem Header="View Mode">
             <NativeMenu>

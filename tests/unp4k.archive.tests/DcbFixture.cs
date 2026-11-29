@@ -31,6 +31,9 @@ public static class DcbFixture
 		var part = dcb.AddStruct("Part").Property("Label", EDataType.varString);
 		var empty = dcb.AddStruct("Nothing");
 		var baseType = dcb.AddStruct("Base").Property("BaseFlag", EDataType.varBoolean);
+		var state = dcb.AddStruct("State").Property("StateName", EDataType.varString);
+		var component = dcb.AddStruct("Component");
+		var light = dcb.AddStruct("LightComponent", component).Property("Brightness", EDataType.varInt32);
 
 		// Every type, once as a value and once as an array
 		var everything = dcb.AddStruct("Everything", baseType)
@@ -53,7 +56,10 @@ public static class DcbFixture
 			.Pointer("Owned", part).Pointer("Owns", part, array: true)
 			.Pointer("Linked", part, strong: false).Pointer("Links", part, strong: false, array: true)
 			.Property("Inline", part).Property("Parts", part, array: true)
-			.Property("Unset", EDataType.varString).Pointer("Nowhere", part);
+			.Property("Unset", EDataType.varString).Pointer("Nowhere", part)
+			// Weak pointers name their target (StateName), or by its owner's path; a pointer to a subtype
+			.Pointer("States", state, array: true).Pointer("DefaultState", state, strong: false)
+			.Pointer("Component", component);
 
 		var target = dcb.AddRecord("Target", TargetPath, dcb.NewInstance(part).Set("Label", "target"), TargetId, "Design");
 
@@ -81,6 +87,11 @@ public static class DcbFixture
 			.Set("Links", new[] { dcb.NewInstance(part).Set("Label", "link") })
 			.Set("Inline", new DataForgeInstance(part).Set("Label", "inline"))
 			.Set("Parts", new[] { new DataForgeInstance(part).Set("Label", "first"), new DataForgeInstance(part).Set("Label", "second") });
+
+		var closed = dcb.NewInstance(state).Set("StateName", "Closed");
+		var open = dcb.NewInstance(state).Set("StateName", "Open");
+		root.Set("States", new[] { closed, open }).Set("DefaultState", open)
+			.Set("Component", dcb.NewInstance(light).Set("Brightness", 3));
 
 		dcb.AddRecord("Everything", EverythingPath, root, EverythingId, "Engineering");
 

@@ -173,7 +173,7 @@ namespace unforge
 
 							var target = this.StreamReader.ReadStructAtIndex(new DataForgeElement(dataStruct.Name), pointer.StructIndex, pointer.VariantIndex);
 
-							if (target != null && !target.IsEmpty) child = DataForgeElement.Wrapping(name, target);
+							if (target != null && !target.IsEmpty) child = DataForgeElement.Wrapping(name, this.Typed(target, propertyDefinition, pointer.StructIndex));
 							break;
 						}
 					case EDataType.varWeakPointer:
@@ -182,10 +182,8 @@ namespace unforge
 
 							if (pointer.IsNull) break;
 
-							var dataStruct = this.StreamReader.ReadStructDefinitionAtIndex(pointer.StructIndex);
-
-							// Weak pointers are written as references to their target
-							child = DataForgeElement.WithValue(name, String.Format("{0}[{1:X4}]", dataStruct.Name, pointer.VariantIndex));
+							// Weak pointers name their target: the path of what owns it, and its name where it has one
+							child = this.StreamReader.WeakPointerElement(name, pointer.StructIndex, pointer.VariantIndex);
 							break;
 						}
 					case EDataType.varLocale: attribute = this.StreamReader.ReadTextAtOffset(this.StreamReader.ReadUInt32()); break;
@@ -226,6 +224,19 @@ namespace unforge
 			}
 
 			return false;
+		}
+
+		/// <summary>
+		/// A strong pointer's target that is a subtype of what the property declares: marked with the
+		/// declared type and its own (__type, __polymorphicType)
+		/// </summary>
+		private DataForgeElement Typed(DataForgeElement target, DataForgePropertyDefinition propertyDefinition, UInt32 structIndex)
+		{
+			if (propertyDefinition.Index == structIndex || propertyDefinition.Index >= this.StreamReader.StructDefinitionCount) return target;
+
+			target.AppendAttribute("__type", this.StreamReader.ReadStructDefinitionAtIndex(propertyDefinition.Index).Name);
+			target.AppendAttribute("__polymorphicType", this.StreamReader.ReadStructDefinitionAtIndex(structIndex).Name);
+			return target;
 		}
 
 		internal IEnumerable<DataForgeElement> ReadArray(DataForgePropertyDefinition propertyDefinition)
@@ -290,7 +301,7 @@ namespace unforge
 							// record meets it, and as a reference (like a single weak pointer) after that.
 							// Inlining every time let sibling instances that point at each other expand
 							// into every path through them (gigabytes).
-							if (this.StreamReader.WrittenStructs.Contains((pointer.StructIndex, pointer.VariantIndex))) return DataForgeElement.WithValue(dataMapping.Name, String.Format("{0}[{1:X4}]", dataMapping.Name, pointer.VariantIndex));
+							if (this.StreamReader.WrittenStructs.Contains((pointer.StructIndex, pointer.VariantIndex))) return this.StreamReader.WeakPointerElement(dataMapping.Name, pointer.StructIndex, pointer.VariantIndex);
 
 							return this.StreamReader.ReadStructAtIndex(new DataForgeElement(dataMapping.Name), pointer.StructIndex, pointer.VariantIndex);
 						}
@@ -301,7 +312,8 @@ namespace unforge
 
 							var dataMapping = this.StreamReader.ReadDataMappingAtIndex(pointer.StructIndex);
 
-							return this.StreamReader.ReadStructAtIndex(new DataForgeElement(dataMapping.Name), pointer.StructIndex, pointer.VariantIndex);
+							var target = this.StreamReader.ReadStructAtIndex(new DataForgeElement(dataMapping.Name), pointer.StructIndex, pointer.VariantIndex);
+							return target == null ? null : this.Typed(target, propertyDefinition, pointer.StructIndex);
 						}
 					case EDataType.varClass:
 						{
