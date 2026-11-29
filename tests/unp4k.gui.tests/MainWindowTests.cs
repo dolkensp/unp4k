@@ -768,6 +768,46 @@ public sealed class MainWindowTests : IDisposable
 		}
 	}
 
+	/// <summary>
+	/// Started with the preview hidden, then shown: one tab, and one preview when its dock floats
+	/// (it was listed in its dock while hidden, so showing it made a second tab)
+	/// </summary>
+	[AvaloniaFact]
+	public void AHiddenPreviewShownAgainIsOnePane()
+	{
+		var path = Path.Combine(this._directory, "Models.p4k");
+		IvoBuilder.CubeArchive().Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			var factory = new DockFactory(viewModel) { ShowPreview = false };
+			var layout = factory.CreateLayout();
+			factory.InitLayout(layout);
+			window.Dock.Factory = factory;
+			window.Dock.Layout = layout;
+			Dispatcher.UIThread.RunJobs();
+
+			factory.TogglePane(explorer: false);
+			Dispatcher.UIThread.RunJobs();
+			var dock = (Dock.Model.Core.IDock)factory.Preview!.Owner!;
+			Assert.Single(dock.VisibleDockables!, d => d == factory.Preview);
+			Assert.Single(window.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>());
+
+			// The whole dock pulled out into a window: the preview once, there only
+			factory.FloatDockable(dock);
+			Dispatcher.UIThread.RunJobs();
+			var host = (Window)Assert.Single(factory.HostWindows);
+			Assert.Single(host.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>());
+			Assert.Empty(window.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>());
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
 	[AvaloniaFact]
 	public void PreviewPaneFloatsInItsOwnWindowAndDocksBack()
 	{

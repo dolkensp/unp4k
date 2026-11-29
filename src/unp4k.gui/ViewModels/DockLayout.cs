@@ -205,8 +205,9 @@ public sealed class DockFactory : Factory
 			Id = "Left",
 			Proportion = settings?.ExplorerProportion is > 0.05 and < 0.8 ? settings.ExplorerProportion.Value : 0.2,
 			Alignment = Alignment.Left,
-			ActiveDockable = explorer,
-			VisibleDockables = this.CreateList<IDockable>(explorer),
+			// A hidden pane is not in its dock (View > Show … puts it there; listed already, it would show twice)
+			ActiveDockable = this.ShowExplorer ? explorer : null,
+			VisibleDockables = this.ShowExplorer ? this.CreateList<IDockable>(explorer) : this.CreateList<IDockable>(),
 		};
 
 		var middle = new DocumentDock
@@ -223,8 +224,8 @@ public sealed class DockFactory : Factory
 			Id = "Right",
 			Proportion = settings?.PreviewProportion is > 0.05 and < 0.8 ? settings.PreviewProportion.Value : 0.33,
 			Alignment = Alignment.Right,
-			ActiveDockable = preview,
-			VisibleDockables = this.CreateList<IDockable>(preview),
+			ActiveDockable = this.ShowPreview ? preview : null,
+			VisibleDockables = this.ShowPreview ? this.CreateList<IDockable>(preview) : this.CreateList<IDockable>(),
 		};
 
 		var main = this._mainDock = new ProportionalDock
@@ -359,7 +360,9 @@ public sealed class DockFactory : Factory
 				}
 			}
 
-			this.AddDockable(home, tool);
+			// Once: never a second tab for the same pane
+			if (home.VisibleDockables?.Contains(tool) != true) this.AddDockable(home, tool);
+			else tool.Owner = home;
 			home.ActiveDockable = tool;
 		}
 
