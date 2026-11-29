@@ -1,3 +1,4 @@
+using Avalonia.VisualTree;
 using Dock.Avalonia.Controls;
 using Dock.Model.Controls;
 using Dock.Model.Core;
@@ -85,6 +86,108 @@ public sealed class DockFactory : Factory
 	/// A pane was closed (the View menu's ticks follow)
 	/// </summary>
 	public event Action? PanesChanged;
+
+	/// <summary>
+	/// Every floating window made for this layout that is still open (the dock library forgets a
+	/// window once it is emptied, but does not always close it)
+	/// </summary>
+	private readonly List<HostWindow> _created = new();
+	internal IReadOnlyList<HostWindow> OpenWindows => this._created;
+	private Int32 _windowNumber;
+
+	/// <summary>
+	/// Closes floating windows that hold no pane any more (moved out, or closed): the dock library
+	/// stops tracking such a window, but on macOS it can stay open, its stale copy of a pane still
+	/// showing (and, bound to the same preview, still updating)
+	/// </summary>
+	public void CloseEmptyWindows()
+	{
+		foreach (var window in this._created.ToList())
+		{
+			var tracked = this.HostWindows.Contains(window);
+			var holds = window.Window?.Layout is IDock root && this.FindDockable(root, d => d is Tool) != null;
+			if (tracked && holds) continue;
+
+			Log($"window #{window.Tag} {(tracked ? "is empty" : "is no longer tracked")}: closing it");
+			window.Close();
+		}
+	}
+
+	#region Log
+
+	/// <summary>
+	/// What the panes do (docked, floated, moved, closed; windows made and closed), written to
+	/// dock.log beside the settings, for reproducing layout problems
+	/// </summary>
+	public static String LogPath { get; } = System.IO.Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "unp4k", "dock.log");
+
+	private static Boolean _logStarted;
+
+	internal static void Log(String text)
+	{
+		try
+		{
+			System.IO.Directory.CreateDirectory(System.IO.Path.GetDirectoryName(LogPath)!);
+			if (!_logStarted)
+			{
+				_logStarted = true;
+				System.IO.File.WriteAllText(LogPath, $"unp4k dock log, {DateTime.Now:yyyy-MM-dd HH:mm:ss}{Environment.NewLine}");
+			}
+
+			System.IO.File.AppendAllText(LogPath, $"{DateTime.Now:HH:mm:ss.fff} {text}{Environment.NewLine}");
+		}
+		catch (Exception ex) when (ex is System.IO.IOException or UnauthorizedAccessException)
+		{
+		}
+	}
+
+	private static String Name(IDockable? dockable) => dockable == null ? "(none)" : $"{dockable.GetType().Name}\"{dockable.Id}\"";
+
+	private String Where(IDockable? dockable)
+	{
+		if (dockable == null) return "nowhere";
+
+		var chain = new List<String>();
+		for (var d = dockable.Owner; d != null; d = d.Owner) chain.Add(d.Id ?? d.GetType().Name);
+
+		var window = this.HostWindows.OfType<HostWindow>().FirstOrDefault(h => h.Window?.Layout is IDock root && this.FindDockable(root, x => x == dockable) != null);
+		return $"{String.Join(" < ", chain)}{(window != null ? $" in window #{window.Tag}" : String.Empty)}";
+	}
+
+	/// <summary>
+	/// The panes now: where the preview and explorer are, and every floating window
+	/// </summary>
+	public void LogState(String when)
+	{
+		var windows = String.Join("; ", this._created.Select(w => $"#{w.Tag} {(this.HostWindows.Contains(w) ? "tracked" : "UNTRACKED")} {(w.IsVisible ? "shown" : "hidden")} holds [{(w.Window?.Layout is IDock root ? String.Join(", ", Tools(root)) : String.Empty)}] previews {w.GetVisualDescendants().OfType<unp4k.gui.Views.PreviewView>().Count()}"));
+		Log($"  state after {when}: preview at {this.Where(this.Preview)}, explorer at {this.Where(this.Explorer)}, show preview {this.ShowPreview}, windows: {(windows.Length > 0 ? windows : "none")}");
+
+		IEnumerable<String> Tools(IDock dock)
+		{
+			foreach (var d in dock.VisibleDockables ?? new List<IDockable>())
+			{
+				if (d is Tool tool) yield return tool.Id;
+				else if (d is IDock inner) foreach (var name in Tools(inner)) yield return name;
+			}
+		}
+	}
+
+	public override void OnDockableClosed(IDockable? dockable)
+	{
+		Log($"closed {Name(dockable)}");
+		this.ClosedPane(dockable);
+	}
+
+	public override void OnDockableRemoved(IDockable? dockable) { base.OnDockableRemoved(dockable); Log($"removed {Name(dockable)}"); }
+	public override void OnDockableAdded(IDockable? dockable) { base.OnDockableAdded(dockable); Log($"added {Name(dockable)} to {Name(dockable?.Owner)}"); }
+	public override void OnDockableUndocked(IDockable? dockable, DockOperation operation) { base.OnDockableUndocked(dockable, operation); Log($"undocked {Name(dockable)} ({operation})"); }
+	public override void OnDockablePinned(IDockable? dockable) { base.OnDockablePinned(dockable); Log($"pinned {Name(dockable)}"); Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove); }
+	public override void OnDockableUnpinned(IDockable? dockable) { base.OnDockableUnpinned(dockable); Log($"unpinned {Name(dockable)}"); Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove); }
+	public override void OnWindowAdded(IDockWindow? window) { base.OnWindowAdded(window); Log($"window added ({window?.Id})"); }
+	public override void OnWindowRemoved(IDockWindow? window) { base.OnWindowRemoved(window); Log($"window removed ({window?.Id})"); Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove); }
+	public override void OnWindowClosed(IDockWindow? window) { base.OnWindowClosed(window); Log($"window closed ({window?.Id})"); Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove); }
+
+	#endregion
 
 	private ToolDock? _left;
 	private ToolDock? _right;
@@ -196,25 +299,30 @@ public sealed class DockFactory : Factory
 	public override void OnWindowOpened(IDockWindow? window)
 	{
 		base.OnWindowOpened(window);
+		Log($"window opened ({window?.Id})");
 		Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove);
 	}
 
 	public override void OnDockableMoved(IDockable? dockable)
 	{
 		base.OnDockableMoved(dockable);
+		Log($"moved {Name(dockable)} to {this.Where(dockable)}");
 		Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove);
 	}
 
 	public override void OnDockableDocked(IDockable? dockable, DockOperation operation)
 	{
 		base.OnDockableDocked(dockable, operation);
+		Log($"docked {Name(dockable)} ({operation}) at {this.Where(dockable)}");
 		Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove);
 	}
 
 	private void AfterMove()
 	{
+		this.CloseEmptyWindows();
 		this.ApplyAlwaysOnTop();
 		this.UpdateWindowTitles();
+		this.LogState("a change");
 	}
 
 	/// <summary>
@@ -228,6 +336,7 @@ public sealed class DockFactory : Factory
 		if (tool == null || home == null || this._mainDock is not { VisibleDockables: { } panes } main) return;
 
 		var shown = explorer ? this.ShowExplorer : this.ShowPreview;
+		Log($"View > Show {(explorer ? "Explorer" : "Preview")}: {(shown ? "hiding" : "showing")} it (now at {this.Where(tool)})");
 		if (shown)
 		{
 			if (tool.Owner != null) this.RemoveDockable(tool, true);
@@ -259,6 +368,7 @@ public sealed class DockFactory : Factory
 
 		this.SaveProportions();
 		this.PanesChanged?.Invoke();
+		Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove);
 	}
 
 	/// <summary>
@@ -276,9 +386,10 @@ public sealed class DockFactory : Factory
 	}
 
 	// Closing a pane's tab hides it until View > Show … or Reset Layout
-	public override void OnDockableClosed(IDockable? dockable)
+	private void ClosedPane(IDockable? dockable)
 	{
 		base.OnDockableClosed(dockable);
+		Avalonia.Threading.Dispatcher.UIThread.Post(this.AfterMove);
 		if (dockable == this.Explorer) this.ShowExplorer = false;
 		else if (dockable == this.Preview) { this.ShowPreview = false; this._main.Preview.AlwaysOnTop = false; }
 		else return;
@@ -315,6 +426,11 @@ public sealed class DockFactory : Factory
 			[nameof(IDockWindow)] = () =>
 			{
 				var window = new HostWindow { Title = "unp4k" };
+				this._created.Add(window);
+				var number = ++this._windowNumber;
+				window.Tag = number;
+				Log($"window #{number} created");
+				window.Closed += (_, _) => { this._created.Remove(window); Log($"window #{number} closed"); };
 
 				// The main window's typeface (a new window would otherwise take the platform default)
 				if (unp4k.gui.Views.MainWindow.Current is { } main) window.FontFamily = main.FontFamily;

@@ -109,6 +109,7 @@ public partial class MainWindow : Window
 		switch (e.PropertyName)
 		{
 			case nameof(PreviewViewModel.AlwaysOnTop):
+				DockFactory.Log($"Float Preview on Top turned {(this._viewModel!.Preview.AlwaysOnTop ? "on" : "off")}");
 				// Float on top is for the preview's own window: show it if hidden, float it out if docked
 				if (this._viewModel!.Preview.AlwaysOnTop && !factory.ShowPreview) factory.TogglePane(explorer: false);
 				if (this._viewModel!.Preview.AlwaysOnTop && !factory.IsPreviewFloating && factory.Preview != null)
@@ -136,6 +137,7 @@ public partial class MainWindow : Window
 	/// </summary>
 	private void FloatPreview(DockFactory factory)
 	{
+		DockFactory.Log($"Float Preview on Top: floating it (on top {this._viewModel?.Preview.AlwaysOnTop}, already floating {factory.IsPreviewFloating})");
 		if (factory != this.DockFactory || factory.Preview is not { } preview || factory.IsPreviewFloating || !this._viewModel!.Preview.AlwaysOnTop) return;
 
 		var scale = this.RenderScaling;
@@ -193,6 +195,7 @@ public partial class MainWindow : Window
 			settings.ExplorerProportion = settings.PreviewProportion = null;
 		}
 
+		DockFactory.Log(reset ? "View > Reset Layout" : "layout built");
 		var factory = this.DockFactory = new DockFactory(this._viewModel);
 		var layout = factory.CreateLayout();
 		factory.InitLayout(layout);
