@@ -270,6 +270,30 @@ public sealed class LoadoutTests : IDisposable
 
 			var animations = ModelLoader.FindShipAnimations(model, file)!;
 			Assert.Contains(animations.Actions, a => a.Contains("landing_gear", StringComparison.OrdinalIgnoreCase));
+
+			// The front leg holds together through its whole extend: its wheel's keys store two axes
+			// one after the other (read key by key, they played the motion twice and the wheel parted
+			// from the leg), and two tyre vertices weighted to the wheel's compression bone follow the
+			// piston around them
+			var front = animations.Members.Single(m => m.Name.Contains("front_landing_gear_front"));
+			var rig = front.Rig;
+			Assert.Equal(2, rig.Parts.Sum(p => p.StrayVertices));
+
+			var mesh = rig.Parts.First(p => p.IsSkinned).Skin!;
+			var clip = front.Clips["landing_gear_extend"];
+			for (var f = 0.05f; f < 1; f += 0.1f)
+			{
+				var moved = rig.Apply(IvoAnimation.PoseLayers(rig.Skeleton, new[] { (clip, clip.StartFrame + (clip.EndFrame - clip.StartFrame) * f) }, false));
+				for (var i = 0; i + 2 < mesh.Indices.Length; i += 3)
+				{
+					for (var e = 0; e < 3; e++)
+					{
+						Int32 a = mesh.Indices[i + e], b = mesh.Indices[i + (e + 1) % 3];
+						var rest = System.Numerics.Vector3.Distance(rig.BindPositions[a], rig.BindPositions[b]);
+						if (rest > 0.001f) Assert.InRange(System.Numerics.Vector3.Distance(moved[a], moved[b]) / rest, 0, 20);
+					}
+				}
+			}
 		}
 		finally
 		{

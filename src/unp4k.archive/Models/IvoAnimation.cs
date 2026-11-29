@@ -480,8 +480,10 @@ namespace unp4k.archive.Models
 
 		/// <summary>
 		/// Position keys, by the high byte of the format: 0xC0 = 3 floats; 0xC1 and 0xC2 = a scale and an
-		/// offset (3 floats each) then UInt16s decoded as value × scale + offset, all three axes (0xC1) or only
-		/// the axes whose scale is not float.MaxValue (0xC2; the others are the offset throughout)
+		/// offset (3 floats each) then UInt16s decoded as value × scale + offset: 0xC1 all three axes, key by
+		/// key (x, y, z); 0xC2 only the axes whose scale is not float.MaxValue (the others are the offset
+		/// throughout), axis by axis (every key's x, then every key's y…). Read key by key, a two-axis
+		/// track plays its motion twice at double speed (the Avenger's front wheel parted from its leg).
 		/// </summary>
 		private static Vector3[] ReadPositions(ReadOnlySpan<Byte> data, Int32 offset, Int32 count, UInt16 format)
 		{
@@ -509,6 +511,17 @@ namespace unp4k.archive.Models
 			var z = full || scale.Z != Single.MaxValue;
 			var stride = (x ? 2 : 0) + (y ? 2 : 0) + (z ? 2 : 0);
 			var keys = data.Slice(offset + 24);
+
+			// 0xC2 stores each axis's keys in turn (all the Ys, then all the Zs); 0xC1 a key's axes together
+			if (!full)
+			{
+				var axis = 0;
+				for (var k = 0; k < count; k++) positions[k] = origin;
+				if (x) { for (var k = 0; k < count; k++) positions[k].X += BinaryPrimitives.ReadUInt16LittleEndian(keys.Slice((axis * count + k) * 2)) * scale.X; axis++; }
+				if (y) { for (var k = 0; k < count; k++) positions[k].Y += BinaryPrimitives.ReadUInt16LittleEndian(keys.Slice((axis * count + k) * 2)) * scale.Y; axis++; }
+				if (z) { for (var k = 0; k < count; k++) positions[k].Z += BinaryPrimitives.ReadUInt16LittleEndian(keys.Slice((axis * count + k) * 2)) * scale.Z; }
+				return positions;
+			}
 
 			for (var k = 0; k < count; k++)
 			{

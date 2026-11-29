@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Linq;
 using System.Numerics;
 using System.Threading.Tasks;
 
@@ -108,6 +109,89 @@ namespace unp4k.archive.Models
 			this.Skin = skin;
 			this.BoneMap = boneMap;
 			this.Bone = bone;
+			if (this.IsSkinned) this._follow = Strays(skin!);
+		}
+
+		/// <summary>
+		/// For each vertex, the neighbour whose weights it takes instead of its own (-1: its own)
+		/// </summary>
+		private readonly Int32[]? _follow;
+
+		/// <summary>
+		/// How many stray vertices follow their neighbours rather than their own weights
+		/// </summary>
+		public Int32 StrayVertices => this._follow?.Count(f => f >= 0) ?? 0;
+
+		/// <summary>
+		/// Stray vertices: one weighted wholly away from every vertex around it (all of which follow
+		/// one other bone it has no weight on) is an authoring slip that tears the surface when the
+		/// bones part (two seam vertices of the Avenger's front tyre follow the wheel's compression
+		/// bone inside a patch that follows the piston). Such a vertex follows its neighbours.
+		/// Null if there are none.
+		/// </summary>
+		private static Int32[]? Strays(IvoModel mesh)
+		{
+			var n = mesh.SkinInfluences;
+			var count = Math.Min(mesh.Positions.Length, mesh.SkinWeights.Length / n);
+			if (count == 0) return null;
+
+			Int32 Main(Int32 v)
+			{
+				Int32 bone = -1, best = 0;
+				for (var k = 0; k < n; k++)
+				{
+					if (mesh.SkinWeights[v * n + k] > best) { best = mesh.SkinWeights[v * n + k]; bone = mesh.SkinBones[v * n + k]; }
+				}
+
+				return bone;
+			}
+
+			Boolean Weighs(Int32 v, Int32 bone)
+			{
+				for (var k = 0; k < n; k++) if (mesh.SkinWeights[v * n + k] > 0 && mesh.SkinBones[v * n + k] == bone) return true;
+				return false;
+			}
+
+			var main = new Int32[count];
+			for (var v = 0; v < count; v++) main[v] = Main(v);
+
+			// Per vertex: the bone its neighbours share (-2: they differ or one shares its own), and how many
+			var shared = new Int32[count];
+			var neighbours = new Int32[count];
+			var any = new Int32[count];
+			Array.Fill(shared, -1);
+			Array.Fill(any, -1);
+
+			void Edge(Int32 a, Int32 b)
+			{
+				if ((UInt32)a >= (UInt32)count || (UInt32)b >= (UInt32)count || shared[a] == -2) return;
+
+				var bone = main[b];
+				if (bone == main[a] || (shared[a] >= 0 && shared[a] != bone)) { shared[a] = -2; return; }
+
+				shared[a] = bone;
+				any[a] = b;
+				neighbours[a]++;
+			}
+
+			var indices = mesh.Indices;
+			for (var t = 0; t + 2 < indices.Length; t += 3)
+			{
+				Int32 a = indices[t], b = indices[t + 1], c = indices[t + 2];
+				Edge(a, b); Edge(a, c); Edge(b, a); Edge(b, c); Edge(c, a); Edge(c, b);
+			}
+
+			Int32[]? follow = null;
+			for (var v = 0; v < count; v++)
+			{
+				// Edges are counted once per triangle: three or more, from at least two triangles
+				if (shared[v] < 0 || neighbours[v] < 4 || Weighs(v, shared[v])) continue;
+
+				if (follow == null) { follow = new Int32[count]; Array.Fill(follow, -1); }
+				follow[v] = any[v];
+			}
+
+			return follow;
 		}
 
 		public Boolean IsSkinned => this.Skin is { SkinInfluences: > 0 } && this.BoneMap != null;
@@ -122,18 +206,22 @@ namespace unp4k.archive.Models
 				var n = mesh.SkinInfluences;
 				var count = Math.Min(this.VertexCount, mesh.SkinWeights.Length / n);
 
+				var follow = this._follow;
 				for (var v = 0; v < count; v++)
 				{
 					var position = bind[start + v];
 					var sum = Vector3.Zero;
 					var total = 0;
 
+					// A stray vertex takes a neighbour's weights
+					var w = follow != null && follow[v] >= 0 ? follow[v] : v;
+
 					for (var k = 0; k < n; k++)
 					{
-						var weight = mesh.SkinWeights[v * n + k];
+						var weight = mesh.SkinWeights[w * n + k];
 						if (weight == 0) continue;
 
-						var bone = mesh.SkinBones[v * n + k];
+						var bone = mesh.SkinBones[w * n + k];
 						var target = bone < map.Length ? map[bone] : -1;
 						if (target < 0) continue;
 

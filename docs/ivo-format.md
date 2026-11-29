@@ -273,7 +273,7 @@ Position format high byte:
 |---|---|
 | `0xC0` | 3 floats per key |
 | `0xC1` | scale (3 floats), offset (3 floats), then 3 × UInt16 per key: value × scale + offset |
-| `0xC2` | the same header; only axes whose scale is not `float.MaxValue` are stored (2 bytes each per key); the others are the offset throughout |
+| `0xC2` | the same header; only axes whose scale is not `float.MaxValue` are stored (2 bytes a key), **axis by axis**: every key's first stored axis, then every key's next (unlike `0xC1`, whose keys hold x, y, z together); the others are the offset throughout. Read key by key, a two-axis track plays its motion twice at double speed |
 
 **Values are the bone's transform relative to its parent** and replace the skeleton's bind values
 (they are not deltas), except in additive clips (flag bit 0), whose first keys are identity and which
