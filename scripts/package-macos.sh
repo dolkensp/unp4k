@@ -5,6 +5,7 @@
 #   scripts/package-macos.sh            # → artifacts/macos/unp4k.app
 #   scripts/package-macos.sh x64        # an Intel build
 #
+# It opens .p4k and .dcb files Finder sends it (Open With, a file dropped on its Dock icon).
 # The app is signed ad hoc (Apple Silicon will not run unsigned code). It is not notarised: on
 # another Mac, right-click it and choose Open the first time, or clear the quarantine flag with
 #   xattr -dr com.apple.quarantine unp4k.app
@@ -51,6 +52,39 @@ cat > "$app/Contents/Info.plist" <<PLIST
 	<key>NSHighResolutionCapable</key><true/>
 	<key>NSPrincipalClass</key><string>NSApplication</string>
 	<key>LSApplicationCategoryType</key><string>public.app-category.developer-tools</string>
+	<!-- Star Citizen's archives (.p4k) and game databases (.dcb): Open With, drop on the Dock icon -->
+	<key>CFBundleDocumentTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleTypeName</key><string>Star Citizen archive</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Default</string>
+			<key>LSItemContentTypes</key><array><string>io.github.unp4k.p4k</string></array>
+			<key>CFBundleTypeExtensions</key><array><string>p4k</string></array>
+		</dict>
+		<dict>
+			<key>CFBundleTypeName</key><string>Star Citizen game database</string>
+			<key>CFBundleTypeRole</key><string>Viewer</string>
+			<key>LSHandlerRank</key><string>Default</string>
+			<key>LSItemContentTypes</key><array><string>io.github.unp4k.dcb</string></array>
+			<key>CFBundleTypeExtensions</key><array><string>dcb</string></array>
+		</dict>
+	</array>
+	<key>UTImportedTypeDeclarations</key>
+	<array>
+		<dict>
+			<key>UTTypeIdentifier</key><string>io.github.unp4k.p4k</string>
+			<key>UTTypeDescription</key><string>Star Citizen archive</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string><string>public.archive</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>p4k</string></array></dict>
+		</dict>
+		<dict>
+			<key>UTTypeIdentifier</key><string>io.github.unp4k.dcb</string>
+			<key>UTTypeDescription</key><string>Star Citizen game database</string>
+			<key>UTTypeConformsTo</key><array><string>public.data</string></array>
+			<key>UTTypeTagSpecification</key><dict><key>public.filename-extension</key><array><string>dcb</string></array></dict>
+		</dict>
+	</array>
 </dict>
 </plist>
 PLIST

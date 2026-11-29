@@ -2,6 +2,7 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.ApplicationLifetimes;
 using Avalonia.Markup.Xaml;
+using Avalonia.Platform.Storage;
 using unp4k.gui.ViewModels;
 using unp4k.gui.Views;
 
@@ -41,6 +42,23 @@ public partial class App : Application
 			// after that is opened too ("Data.p4k Data/Objects/.../ship.cga")
 			var path = desktop.Args?.FirstOrDefault(File.Exists);
 			if (path != null) _ = OpenAsync(viewModel, path, desktop.Args!.SkipWhile(a => a != path).Skip(1).FirstOrDefault());
+
+			// macOS hands a file over by an event, not on the command line: Finder's Open With, a
+			// file dropped on the Dock icon, or `open -a unp4k Data.p4k` (at launch or while running)
+			if (this.TryGetFeature(typeof(IActivatableLifetime)) is IActivatableLifetime activatable)
+			{
+				activatable.Activated += (_, e) =>
+				{
+					if (e is not FileActivatedEventArgs { Files: { Count: > 0 } files }) return;
+					if (files.Select(f => f.TryGetLocalPath()).FirstOrDefault(File.Exists) is not { } opened) return;
+
+					Avalonia.Threading.Dispatcher.UIThread.Post(() =>
+					{
+						desktop.MainWindow?.Activate();
+						_ = OpenAsync(viewModel, opened, null);
+					});
+				};
+			}
 		}
 
 		base.OnFrameworkInitializationCompleted();
