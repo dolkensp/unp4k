@@ -249,4 +249,31 @@ public sealed class LoadoutTests : IDisposable
 			VfsOpen.Close(root);
 		}
 	}
+
+	/// <summary>
+	/// An item with no geometry of its own, placed last, has an empty range (the Avenger's loadout
+	/// threw); its moving parts play (UNP4K_LARGE_ARCHIVE: a Data.p4k)
+	/// </summary>
+	[Fact]
+	public void LoadsTheAvengerWithItsLoadout()
+	{
+		var path = Environment.GetEnvironmentVariable("UNP4K_LARGE_ARCHIVE");
+		if (path == null || !File.Exists(path)) Assert.Skip("Set UNP4K_LARGE_ARCHIVE to a Data.p4k to run");
+
+		var root = P4kFolder.OpenFile(path);
+		try
+		{
+			var file = (VfsFile)root.ResolveAsync("Data/Objects/Spaceships/Ships/AEGS/Avenger/AEGS_Avenger.cga").Result!;
+			var model = ModelLoader.Load(file, includeLoadout: true, maxTextureSize: 0, usePalette: false);
+			Assert.True(model.Attachments.Count > 20);
+			Assert.All(model.Attachments, a => Assert.InRange(a.FirstVertex + a.VertexCount, 0, model.Mesh.Positions.Length));
+
+			var animations = ModelLoader.FindShipAnimations(model, file)!;
+			Assert.Contains(animations.Actions, a => a.Contains("landing_gear", StringComparison.OrdinalIgnoreCase));
+		}
+		finally
+		{
+			VfsOpen.Close(root);
+		}
+	}
 }

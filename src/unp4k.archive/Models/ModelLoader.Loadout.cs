@@ -140,11 +140,12 @@ namespace unp4k.archive.Models
 
 			var starts = new List<(Int32 Vertex, Int32 Index, Int32 Submesh)>(placed.Count);
 			var (mesh, materials) = Merge(placed, starts, basePart.Mesh.Nodes);
-			var end = (mesh.Positions.Length, mesh.Indices.Length, mesh.Submeshes.Length);
+			(Int32 Vertex, Int32 Index, Int32 Submesh) end = (mesh.Positions.Length, mesh.Indices.Length, mesh.Submeshes.Length);
 
 			var result = attachments.Select(a =>
 			{
-				var first = starts[a.FirstPiece];
+				// An item with no pieces of its own (only nodes, for what is fitted to it) has an empty range
+				var first = a.FirstPiece < starts.Count ? starts[a.FirstPiece] : end;
 				var next = a.FirstPiece + a.PieceCount < starts.Count ? starts[a.FirstPiece + a.PieceCount] : end;
 				return new ModelAttachment(a.Entry, a.Parent, a.File.RelativePath, a.Local, a.World,
 					first.Vertex, next.Item1 - first.Vertex, first.Index, next.Item2 - first.Index, first.Submesh, next.Item3 - first.Submesh);
