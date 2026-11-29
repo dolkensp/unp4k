@@ -29,4 +29,9 @@
   <StreamGeometry x:Key="Icon.ZoomOut">M6.5 1A5.5 5.5 0 0 1 11 9.6L15 13.6 13.6 15 9.6 11A5.5 5.5 0 1 1 6.5 1ZM6.5 2.8A3.7 3.7 0 1 0 6.5 10.2 3.7 3.7 0 0 0 6.5 2.8ZM4 5.8H9V7.2H4Z</StreamGeometry>
   <StreamGeometry x:Key="Icon.Fit">M1 1H6V3H3V6H1ZM10 1H15V6H13V3H10ZM1 10H3V13H6V15H1ZM13 10H15V15H10V13H13Z</StreamGeometry>
   <StreamGeometry x:Key="Icon.Save">M2 1H12L15 4V15H1V1ZM4 2.5V6H11V2.5ZM4 9V13.5H12V9Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Audio">M1 5.5H4.5L8.5 2V14L4.5 10.5H1ZM10.5 5.2A3.6 3.6 0 0 1 10.5 10.8V9.1A2 2 0 0 0 10.5 6.9ZM10.5 1.8A7 7 0 0 1 10.5 14.2V12.6A5.4 5.4 0 0 0 10.5 3.4Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Video">M1 3.5H11V12.5H1ZM12 6.5 15.5 4.5V11.5L12 9.5Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Animation">M10 3.5A4.5 4.5 0 1 1 10 12.5 4.5 4.5 0 0 1 10 3.5ZM1 4.5H5.5V6H1ZM0 7.25H4.5V8.75H0ZM1 10H5.5V11.5H1Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Material">F1 M8 1A7 7 0 1 1 8 15 7 7 0 0 1 8 1ZM5.6 3.6A2.4 1.9 0 1 0 5.6 7.4 2.4 1.9 0 0 0 5.6 3.6Z</StreamGeometry>
+  <StreamGeometry x:Key="Icon.Filter">M1 2H15L9.5 8.5V14L6.5 12.5V8.5Z</StreamGeometry>
 </ResourceDictionary>

@@ -213,4 +213,20 @@
     <Setter Property="Opacity" Value="0.45" />
     <Setter Property="IsHitTestVisible" Value="False" />
   </Style>
+  <!-- The explorer's filter buttons: an icon each, filled when on -->
+  <Style Selector="ToggleButton.filter">
+    <Setter Property="Padding" Value="5" />
+    <Setter Property="MinWidth" Value="26" />
+    <Setter Property="MinHeight" Value="26" />
+    <Setter Property="Background" Value="Transparent" />
+    <Setter Property="BorderThickness" Value="0" />
+  </Style>
+  <Style Selector="ToggleButton.filter PathIcon">
+    <Setter Property="Width" Value="14" />
+    <Setter Property="Height" Value="14" />
+  </Style>
+  <Style Selector="ToggleButton.filter:checked /template/ ContentPresenter">
+    <Setter Property="Background" Value="{DynamicResource AccentButtonBackground}" />
+    <Setter Property="Foreground" Value="{DynamicResource AccentButtonForeground}" />
+  </Style>
 </Styles>

@@ -32,6 +32,11 @@ public sealed class AppSettings
 	public Boolean BlendDatabase { get; set; }
 
 	/// <summary>
+	/// The kinds of asset the folder tree is narrowed to (flags; 0: everything)
+	/// </summary>
+	public Int32 TreeFilter { get; set; }
+
+	/// <summary>
 	/// The one-time tip after the first file opened has been shown
 	/// </summary>
 	public Boolean SeenTip { get; set; }

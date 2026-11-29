@@ -20,6 +20,45 @@ public sealed class FolderTreeViewModel
 	/// </summary>
 	public Func<VfsFile, Task<VfsFolder?>>? OpenContainerAsync { get; set; }
 
+	/// <summary>
+	/// The kinds of asset the tree is narrowed to (folders show only if they hold one somewhere
+	/// beneath them, files only if they are one); none shows everything
+	/// </summary>
+	public AssetKinds Kinds { get; private set; }
+
+	internal Boolean Shows(VfsFolder folder) => this.Kinds == AssetKinds.None || (AssetIndex.Of(folder) & this.Kinds) != 0;
+
+	internal Boolean Shows(VfsFile file)
+	{
+		if (this.Kinds == AssetKinds.None) return true;
+
+		// An opened container by what is in it; one not yet opened by its name (.socpak: models)
+		if (file.IsContainer && file.IsMounted) return this.Shows(file.MountAsync().Result);
+		return (AssetIndex.Of(file) & this.Kinds) != 0;
+	}
+
+	/// <summary>
+	/// Narrows the tree to kinds of asset (none: everything), keeping open the folders that were
+	/// </summary>
+	public void Filter(AssetKinds kinds)
+	{
+		if (kinds == this.Kinds) return;
+
+		this.Kinds = kinds;
+		if (this.Root?.Folder is not { } root) return;
+
+		var expanded = this.Rows.Where(r => r.IsExpanded).Select(Key).OfType<VfsNode>().ToHashSet();
+		this.SetRoot(root);
+
+		// Rows open below the one being looked at, so this reaches the ones they show
+		for (var i = 1; i < this.Rows.Count; i++)
+		{
+			if (!this.Rows[i].IsExpanded && Key(this.Rows[i]) is { } key && expanded.Contains(key)) this.Rows[i].IsExpanded = true;
+		}
+
+		static VfsNode? Key(FolderNodeViewModel row) => (VfsNode?)row.File ?? (VfsNode?)row.Container ?? row.Folder;
+	}
+
 	public FolderNodeViewModel SetRoot(VfsFolder folder)
 	{
 		this.Rows.Clear();

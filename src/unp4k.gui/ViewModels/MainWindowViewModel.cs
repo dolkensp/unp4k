@@ -166,6 +166,69 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	[RelayCommand]
 	private void ToggleBlendDatabase() => this.BlendDatabase = !this.BlendDatabase;
 
+	#region Tree filter
+
+	/// <summary>
+	/// The kinds of asset the folder tree is narrowed to (the explorer's filter buttons; several can
+	/// be on): only folders holding one of them, somewhere beneath, are shown
+	/// </summary>
+	public AssetKinds TreeFilter
+	{
+		get => this._treeFilter;
+		set
+		{
+			if (value == this._treeFilter) return;
+			this._treeFilter = value;
+			this.OnPropertyChanged();
+			foreach (var name in new[] { nameof(this.TreeModels), nameof(this.TreeTextures), nameof(this.TreeMaterials), nameof(this.TreeAnimations), nameof(this.TreeAudio), nameof(this.TreeVideo), nameof(this.TreeData), nameof(this.IsTreeFiltered) }) this.OnPropertyChanged(name);
+			if (this.Settings is { } settings) { settings.TreeFilter = (Int32)value; settings.Save(); }
+			_ = this.ApplyTreeFilterAsync();
+		}
+	}
+
+	private AssetKinds _treeFilter;
+
+	public Boolean IsTreeFiltered => this._treeFilter != AssetKinds.None;
+	public Boolean TreeModels { get => this.HasTreeKind(AssetKinds.Models); set => this.SetTreeKind(AssetKinds.Models, value); }
+	public Boolean TreeTextures { get => this.HasTreeKind(AssetKinds.Textures); set => this.SetTreeKind(AssetKinds.Textures, value); }
+	public Boolean TreeMaterials { get => this.HasTreeKind(AssetKinds.Materials); set => this.SetTreeKind(AssetKinds.Materials, value); }
+	public Boolean TreeAnimations { get => this.HasTreeKind(AssetKinds.Animations); set => this.SetTreeKind(AssetKinds.Animations, value); }
+	public Boolean TreeAudio { get => this.HasTreeKind(AssetKinds.Audio); set => this.SetTreeKind(AssetKinds.Audio, value); }
+	public Boolean TreeVideo { get => this.HasTreeKind(AssetKinds.Video); set => this.SetTreeKind(AssetKinds.Video, value); }
+	public Boolean TreeData { get => this.HasTreeKind(AssetKinds.Data); set => this.SetTreeKind(AssetKinds.Data, value); }
+
+	private Boolean HasTreeKind(AssetKinds kind) => (this._treeFilter & kind) != 0;
+	private void SetTreeKind(AssetKinds kind, Boolean on) => this.TreeFilter = on ? this._treeFilter | kind : this._treeFilter & ~kind;
+
+	[RelayCommand]
+	private void ClearTreeFilter() => this.TreeFilter = AssetKinds.None;
+
+	private Int32 _treeFilterGeneration;
+
+	/// <summary>
+	/// Works out what each folder holds (once per archive, off the UI thread), then narrows the tree
+	/// and keeps it on the folder being looked at
+	/// </summary>
+	internal async Task ApplyTreeFilterAsync()
+	{
+		var generation = ++this._treeFilterGeneration;
+		var kinds = this._treeFilter;
+
+		if (kinds != AssetKinds.None && this.ViewRoot is { } root)
+		{
+			this.BlendingText = "Finding what each folder holds…";
+			try { await BackgroundWork.Shared.Run(() => AssetIndex.Of(root)); }
+			finally { if (generation == this._treeFilterGeneration) this.BlendingText = null; }
+		}
+
+		if (generation != this._treeFilterGeneration) return;
+
+		this.Tree.Filter(kinds);
+		if (this.CurrentFolder is { } current && !this.IsSearchMode) this.SyncTree(current);
+	}
+
+	#endregion
+
 	partial void OnBlendDatabaseChanged(Boolean value)
 	{
 		if (this.Settings is { } settings) { settings.BlendDatabase = value; settings.Save(); }
@@ -244,6 +307,8 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		this.Columns.Load(settings);
 		this.DecodeContents = settings.DecodeContents;
 		this._blendDatabase = settings.BlendDatabase;
+		this._treeFilter = (AssetKinds)settings.TreeFilter & (AssetKinds)127;
+		this.Tree.Filter(this._treeFilter);
 		this.ShowMemory = settings.ShowMemory;
 		this._sortColumn = settings.SortColumn is "Name" or "Location" or "Size" or "Packed" or "Type" or "Modified" ? settings.SortColumn : "Name";
 		this._sortAscending = settings.SortAscending;
@@ -329,7 +394,15 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 		try
 		{
 			var stopwatch = Stopwatch.StartNew();
-			var root = await Task.Run(() => VfsOpen.OpenFile(path), cancellation.Token);
+			var filter = this._treeFilter;
+			var root = await Task.Run(() =>
+			{
+				var opened = VfsOpen.OpenFile(path);
+
+				// The tree is narrowed to kinds of asset: find what each folder holds here, not on the UI thread
+				if (filter != AssetKinds.None) AssetIndex.Of(opened);
+				return opened;
+			}, cancellation.Token);
 
 			// Cancelled (or another file chosen) while it opened: this one is not wanted
 			if (cancellation.IsCancellationRequested)

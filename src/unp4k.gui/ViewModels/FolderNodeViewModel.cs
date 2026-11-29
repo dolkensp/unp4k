@@ -101,12 +101,15 @@ public sealed partial class FolderNodeViewModel : ObservableObject
 		if (this.Folder == null || this.IsLeaf) return new List<FolderNodeViewModel>();
 
 		var children = new List<FolderNodeViewModel>(this.Folder.Folders.Count + this.Folder.FileCount);
-		children.AddRange(this.Folder.Folders.Select(f => new FolderNodeViewModel(this._tree, f, this)));
+		children.AddRange(this.Folder.Folders.Where(this._tree.Shows).Select(f => new FolderNodeViewModel(this._tree, f, this)));
 		// Companion files (geometry, LODs, texture parts) nest under their model or texture, as in the list
 		var files = this.Folder.Files.OrderBy(f => f.Name, StringComparer.OrdinalIgnoreCase).ToList();
 
 		foreach (var (file, companions) in FileNesting.Group(files, f => f))
 		{
+			// Narrowed to kinds of asset: a file that is not one goes, with its companions
+			if (!this._tree.Shows(file)) continue;
+
 			var node = ForFile(this._tree, file, this);
 			children.Add(node);
 

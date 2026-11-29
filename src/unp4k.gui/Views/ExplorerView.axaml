@@ -5,6 +5,39 @@
              xmlns:views="using:unp4k.gui.Views"
              x:Class="unp4k.gui.Views.ExplorerView"
              x:DataType="vm:MainWindowViewModel">
+  <DockPanel>
+  <!-- Narrow the tree to kinds of asset: only folders with one somewhere beneath them, and those files -->
+  <Border DockPanel.Dock="Top" Padding="4,3" BorderThickness="0,0,0,1" BorderBrush="{DynamicResource PaneBorder}" Background="{DynamicResource PaneBackground}">
+    <DockPanel>
+      <Button DockPanel.Dock="Right" Classes="tool small" Command="{Binding ClearTreeFilterCommand}" IsVisible="{Binding IsTreeFiltered}"
+              ToolTip.Tip="Show everything" AutomationProperties.Name="Show everything in the tree">
+        <PathIcon Data="{StaticResource Icon.Close}" Width="10" Height="10" />
+      </Button>
+      <WrapPanel Name="TreeFilters">
+        <ToggleButton Classes="filter" IsChecked="{Binding TreeModels}" ToolTip.Tip="Models: only folders with models (.cgf, .cga, .chr, .skin, .cdf) and object containers" AutomationProperties.Name="Show only models">
+          <PathIcon Data="{StaticResource Icon.Model}" />
+        </ToggleButton>
+        <ToggleButton Classes="filter" IsChecked="{Binding TreeTextures}" ToolTip.Tip="Textures: only folders with images (.dds, .png, .tif, .svg…)" AutomationProperties.Name="Show only textures">
+          <PathIcon Data="{StaticResource Icon.Image}" />
+        </ToggleButton>
+        <ToggleButton Classes="filter" IsChecked="{Binding TreeMaterials}" ToolTip.Tip="Materials: only folders with materials (.mtl)" AutomationProperties.Name="Show only materials">
+          <PathIcon Data="{StaticResource Icon.Material}" />
+        </ToggleButton>
+        <ToggleButton Classes="filter" IsChecked="{Binding TreeAnimations}" ToolTip.Tip="Animations: only folders with clips and their databases (.caf, .dba, .chrparams, .adb, .animevents…)" AutomationProperties.Name="Show only animations">
+          <PathIcon Data="{StaticResource Icon.Animation}" />
+        </ToggleButton>
+        <ToggleButton Classes="filter" IsChecked="{Binding TreeAudio}" ToolTip.Tip="Audio: only folders with sounds and soundbanks (.wem, .bnk)" AutomationProperties.Name="Show only audio">
+          <PathIcon Data="{StaticResource Icon.Audio}" />
+        </ToggleButton>
+        <ToggleButton Classes="filter" IsChecked="{Binding TreeVideo}" ToolTip.Tip="Video: only folders with videos (.bk2, .usm)" AutomationProperties.Name="Show only video">
+          <PathIcon Data="{StaticResource Icon.Video}" />
+        </ToggleButton>
+        <ToggleButton Classes="filter" IsChecked="{Binding TreeData}" ToolTip.Tip="Data: only folders with XML, JSON, config files and game database records" AutomationProperties.Name="Show only data">
+          <PathIcon Data="{StaticResource Icon.Code}" />
+        </ToggleButton>
+      </WrapPanel>
+    </DockPanel>
+  </Border>
   <ListBox Name="FolderTree" ItemsSource="{Binding Tree.Rows}" SelectedItem="{Binding SelectedNode}"
            Background="{DynamicResource PaneBackground}" ScrollViewer.HorizontalScrollBarVisibility="Disabled">
     <ListBox.Styles>
@@ -32,4 +65,5 @@
       </DataTemplate>
     </ListBox.ItemTemplate>
   </ListBox>
+  </DockPanel>
 </UserControl>

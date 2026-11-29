@@ -715,6 +715,60 @@ public sealed class MainWindowTests : IDisposable
 	}
 
 	[AvaloniaFact]
+	public void TheTreeNarrowsToKindsOfAsset()
+	{
+		var (window, viewModel) = this.Open(this.BuildArchive());
+
+		try
+		{
+			String[] Shown()
+			{
+				// Everything open, so every row the filter lets through is listed
+				for (var i = 0; i < viewModel.Tree.Rows.Count; i++)
+				{
+					if (viewModel.Tree.Rows[i] is { HasChildren: true, IsExpanded: false, Container: null } row) row.IsExpanded = true;
+				}
+
+				return viewModel.Tree.Rows.Select(r => r.Name).ToArray();
+			}
+
+			Assert.Contains("Scripts", Shown());
+
+			// Models: their folders and object containers, not scripts or textures
+			viewModel.TreeModels = true;
+			WaitFor(() => viewModel.Tree.Kinds == AssetKinds.Models, "the tree to narrow");
+			var models = Shown();
+			Assert.Contains("gladius.cgf", models);
+			Assert.Contains("prop_000.cgf", models);
+			Assert.Contains("station.socpak", models);
+			Assert.DoesNotContain("Scripts", models);
+			Assert.DoesNotContain("Textures", models);
+			Assert.DoesNotContain("ship_gladius.xml", models);
+
+			// And textures: both kinds
+			viewModel.TreeTextures = true;
+			WaitFor(() => viewModel.Tree.Kinds == (AssetKinds.Models | AssetKinds.Textures), "the tree to widen");
+			var both = Shown();
+			Assert.Contains("gladius_diff.dds", both);
+			Assert.Contains("gladius.cgf", both);
+			Assert.DoesNotContain("Scripts", both);
+			Dispatcher.UIThread.RunJobs();
+			Screenshot(window, "14-tree-filter");
+
+			// Cleared with one click
+			viewModel.ClearTreeFilterCommand.Execute(null);
+			WaitFor(() => viewModel.Tree.Kinds == AssetKinds.None, "the tree to show everything");
+			Assert.Contains("Scripts", Shown());
+		}
+		finally
+		{
+			viewModel.TreeFilter = AssetKinds.None;
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
+	[AvaloniaFact]
 	public void PreviewPaneFloatsInItsOwnWindowAndDocksBack()
 	{
 		var path = Path.Combine(this._directory, "Models.p4k");
