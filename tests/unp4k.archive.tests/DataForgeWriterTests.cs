@@ -31,9 +31,9 @@ public sealed class DataForgeWriterTests : IDisposable
 		Assert.Equal(built, File.ReadAllBytes(DcbFixture.FixturePath));
 	}
 
-	private XElement Record(String path)
+	private XElement Record(String path, String? database = null)
 	{
-		var root = DataForgeFolder.OpenFile(DcbFixture.FixturePath);
+		var root = DataForgeFolder.OpenFile(database ?? DcbFixture.FixturePath);
 		try
 		{
 			var file = (DataForgeRecordFile)root.ResolveAsync(path).Result!;
@@ -164,6 +164,37 @@ public sealed class DataForgeWriterTests : IDisposable
 		{
 			DataForge.WeakPointerPaths = paths;
 		}
+	}
+
+	/// <summary>
+	/// A pointer's instance index is 32 bits: a pool can hold more than 65,536 instances (the game's
+	/// largest hold hundreds of thousands), and text is UTF-8
+	/// </summary>
+	[Fact]
+	public void PointsPastTheFirst65536InstancesAndReadsUtf8()
+	{
+		var dcb = new DataForgeWriter();
+		var tick = dcb.AddStruct("Tick").Property("Label", EDataType.varString);
+		var holder = dcb.AddStruct("Holder").Property("Text", EDataType.varString)
+			.Pointer("Owned", tick).Pointer("Owns", tick, array: true).Pointer("Linked", tick, strong: false);
+
+		const Int32 count = 70_000;
+		var ticks = new DataForgeInstance[count];
+		for (var i = 0; i < count; i++) ticks[i] = dcb.NewInstance(tick).Set("Label", i % 1000 == 0 || i >= count - 3 ? $"tick {i}" : "");
+
+		var root = dcb.NewInstance(holder).Set("Text", "Überraschung · naïve · ✓")
+			.Set("Owned", ticks[count - 1]).Set("Owns", new[] { ticks[count - 2], ticks[3000] }).Set("Linked", ticks[count - 3]);
+		const String path = "libs/foundry/records/test/big.xml";
+		dcb.AddRecord("Big", path, root, new Guid("00000000-0000-0000-0000-0000000000b1"));
+
+		var file = Path.Combine(this._directory, "big.dcb");
+		File.WriteAllBytes(file, dcb.ToArray());
+
+		var record = this.Record(path, file);
+		Assert.Equal("Überraschung · naïve · ✓", (String?)record.Attribute("Text"));
+		Assert.Equal($"tick {count - 1}", (String?)record.Element("Owned")!.Element("Tick")!.Attribute("Label"));
+		Assert.Equal(new[] { $"tick {count - 2}", "tick 3000" }, record.Element("Owns")!.Elements("Tick").Select(e => (String?)e.Attribute("Label")));
+		Assert.Equal($"Tick[{count - 3:X4}]", (String?)record.Element("Linked")!.Attribute("value"));
 	}
 
 	/// <summary>

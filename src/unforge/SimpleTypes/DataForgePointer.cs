@@ -9,25 +9,29 @@ namespace unforge
 
 
 		public DataForgeStructDefinition StructDefinition { get => this.StreamReader.ReadStructDefinitionAtIndex(this.StructIndex); }
-		public Boolean IsNull { get => this.StructIndex == 0xFFFFFFFF && this.VariantIndex == 0xFFFF; }
+		/// <summary>
+		/// Null is both fields all ones (an older reader saw only the instance index's low half)
+		/// </summary>
+		public Boolean IsNull { get => this.StructIndex == 0xFFFFFFFF && (this.VariantIndex & 0xFFFF) == 0xFFFF; }
 
 		public UInt32 StructIndex { get; }
-        public UInt16 VariantIndex { get; }
-        public UInt16 Padding { get; }
+
+		/// <summary>
+		/// The target's place in its struct's pool: 32 bits (pools can hold more than 65,536 instances)
+		/// </summary>
+		public UInt32 VariantIndex { get; }
 
         private DataForgePointer(DataForge reader) : base(reader)
         {
             this.StructIndex = this.StreamReader.ReadUInt32();
-
-			this.VariantIndex = this.StreamReader.ReadUInt16();
-			this.Padding = this.StreamReader.ReadUInt16();
+			this.VariantIndex = this.StreamReader.ReadUInt32();
 		}
 
 		public static DataForgePointer ReadFromStream(DataForge baseStream) => new DataForgePointer(baseStream);
 
         public override String ToString()
         {
-            return String.Format("0x{0:X8} 0x{1:X4} 0x{2:X4}", this.StructIndex, this.VariantIndex, this.Padding);
+            return String.Format("0x{0:X8} 0x{1:X8}", this.StructIndex, this.VariantIndex);
         }
     }
 }

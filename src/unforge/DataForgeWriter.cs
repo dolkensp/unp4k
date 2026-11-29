@@ -364,15 +364,13 @@ namespace unforge
 				{
 					if (target != null) throw new InvalidOperationException("A pointer's target must be made with NewInstance");
 					w.Write(UInt32.MaxValue);
-					w.Write(UInt16.MaxValue);
+					w.Write(UInt32.MaxValue);
 				}
 				else
 				{
 					w.Write((UInt32)target.Type.Index);
-					w.Write((UInt16)target.Variant);
+					w.Write((UInt32)target.Variant);
 				}
-
-				w.Write((UInt16)0);
 			}
 
 			private static void Write(Stream stream, UInt32 value)

@@ -824,13 +824,16 @@ namespace unforge
 			}
 		}
 
+		/// <summary>
+		/// A null-terminated UTF-8 string from the text or blob table
+		/// </summary>
 		private String ReadCString()
 		{
 			// Small, fast stack buffer for typical strings
-			Span<Char> initialBuffer = stackalloc Char[256];
-			Span<Char> buffer = initialBuffer;
+			Span<Byte> initialBuffer = stackalloc Byte[256];
+			Span<Byte> buffer = initialBuffer;
 
-			Char[] rented = null;
+			Byte[] rented = null;
 			Int32 length = 0;
 
 			try
@@ -841,26 +844,24 @@ namespace unforge
 					// Need more space? Rent a bigger buffer.
 					if (length == buffer.Length)
 					{
-						Int32 newSize = buffer.Length * 2;
-
-						Char[] newRented = ArrayPool<Char>.Shared.Rent(newSize);
+						var newRented = ArrayPool<Byte>.Shared.Rent(buffer.Length * 2);
 						buffer.CopyTo(newRented);
 
+						if (rented != null) ArrayPool<Byte>.Shared.Return(rented);
 						rented = newRented;
 						buffer = rented;
 					}
 
-					buffer[length++] = (Char)value;
+					buffer[length++] = (Byte)value;
 				}
 
-				// One String allocation from the final span slice
-				return new String(buffer.Slice(0, length));
+				return Encoding.UTF8.GetString(buffer.Slice(0, length));
 			}
 			finally
 			{
 				if (rented != null)
 				{
-					ArrayPool<Char>.Shared.Return(rented);
+					ArrayPool<Byte>.Shared.Return(rented);
 				}
 			}
 		}
