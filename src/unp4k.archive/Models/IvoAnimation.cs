@@ -150,7 +150,7 @@ namespace unp4k.archive.Models
 						Math.Abs(Quaternion.Dot(Quaternion.Normalize(key.Rotation), Quaternion.Normalize(bone.LocalRotation))) > 0.985f // within ~10°
 						&& Vector3.Distance(key.Position, bone.LocalPosition) < 0.02f;
 
-					if (!AtBind(first) && !AtBind(last))
+					if (!AtBind(first) && !AtBind(last) && Displaced(track, bone))
 					{
 						var rotation = Quaternion.Normalize(bone.LocalRotation) * Quaternion.Inverse(Quaternion.Normalize(first.Rotation));
 						result = (rotation, bone.LocalPosition - Vector3.Transform(first.Position, rotation));
@@ -160,6 +160,45 @@ namespace unp4k.archive.Models
 				cache[bone.Id] = result;
 				return result;
 			}
+		}
+
+		/// <summary>
+		/// Whether every key is further from the bind pose than the track moves in all: keys authored
+		/// in another frame sit off to one side (a joystick button 40 cm away, pressing by 1 cm). A
+		/// track that only happens to stop short of the bind pose (the Avenger's ladder holder, closing
+		/// 88 cm short over a 107 cm move) is not.
+		/// </summary>
+		private static Boolean Displaced(IvoAnimationTrack track, IvoBone bone)
+		{
+			if (track.Positions.Length > 0)
+			{
+				var spread = 0f;
+				var nearest = Single.MaxValue;
+				foreach (var p in track.Positions)
+				{
+					spread = MathF.Max(spread, Vector3.Distance(p, track.Positions[0]));
+					nearest = MathF.Min(nearest, Vector3.Distance(p, bone.LocalPosition));
+				}
+
+				if (nearest <= spread) return false;
+			}
+
+			if (track.Rotations.Length > 0)
+			{
+				static Single Angle(Quaternion a, Quaternion b) => 2 * MathF.Acos(MathF.Min(1, MathF.Abs(Quaternion.Dot(Quaternion.Normalize(a), Quaternion.Normalize(b)))));
+
+				var spread = 0f;
+				var nearest = Single.MaxValue;
+				foreach (var r in track.Rotations)
+				{
+					spread = MathF.Max(spread, Angle(r, track.Rotations[0]));
+					nearest = MathF.Min(nearest, Angle(r, bone.LocalRotation));
+				}
+
+				if (nearest <= spread) return false;
+			}
+
+			return true;
 		}
 
 		/// <summary>

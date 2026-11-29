@@ -793,13 +793,16 @@ public sealed partial class PreviewViewModel : ObservableObject
 		{
 			if (!task.IsCompletedSuccessfully || token.IsCancellationRequested || this.Model != model || task.Result is not { } animator) return;
 
+			// The same ship again (another paint or loadout): what was set up carries over
+			var same = this._animationSource == file && this.Clips.Count > 0;
+
 			this._shipAnimator = animator;
 			this._animationSource = file;
 			this.SetClips(ShipClips(animator, model), c => c.Fragment?.Fragment is { Scope: var scope, FragTags: var tags } && scope.Contains("Landing", StringComparison.OrdinalIgnoreCase) && tags.Equals("Retract", StringComparison.OrdinalIgnoreCase),
-				c => c.Label.StartsWith("Clip: landing gear retract", StringComparison.OrdinalIgnoreCase));
+				c => c.Label.StartsWith("Clip: landing gear retract", StringComparison.OrdinalIgnoreCase), keep: same);
 
 			// A ship's action plays once and holds (gear stays up)
-			this.AnimationMode = PlayMode.Once;
+			if (!same) this.AnimationMode = PlayMode.Once;
 		}, TaskScheduler.FromCurrentSynchronizationContext());
 	}
 
@@ -810,16 +813,43 @@ public sealed partial class PreviewViewModel : ObservableObject
 	/// </summary>
 	private VfsFile? _animationSource;
 
-	private void SetClips(IReadOnlyList<ClipChoice> clips, Func<ClipChoice, Boolean>? first = null, Func<ClipChoice, Boolean>? second = null)
+	/// <summary>
+	/// Sets the clips that can play. With <paramref name="keep"/> (the same model reloaded with
+	/// another paint or loadout) the composition, the clip shown, the tracks ticked and the time stay,
+	/// each moved to its clip in the new list; any the new list lacks (an item no longer fitted) go.
+	/// </summary>
+	private void SetClips(IReadOnlyList<ClipChoice> clips, Func<ClipChoice, Boolean>? first = null, Func<ClipChoice, Boolean>? second = null, Boolean keep = false)
 	{
+		var byKey = new Dictionary<String, ClipChoice>();
+		foreach (var clip in clips) byKey.TryAdd(Key(clip), clip);
+		ClipChoice? Match(ClipChoice? old) => old != null && byKey.TryGetValue(Key(old), out var found) ? found : null;
+
+		var composition = keep ? this.Composition.Select(p => (Choice: Match(p.Choice), p.Start, p.Reversed, p.Lane)).Where(p => p.Choice != null).ToList() : null;
+		var composing = keep && this.IsComposing;
+		var selected = keep ? Match(this.SelectedClip) : null;
+		var ticked = keep ? this.Tracks.Where(t => t.IsOn).Select(t => Match(t.Choice)).OfType<ClipChoice>().ToHashSet() : null;
+		var time = this.AnimationFrame;
+
 		this._settingClips = true;
 		this.Clips = clips;
 		this.Tracks = clips.Select(c => new TrackItem(c, this.OnTracksChanged)).ToList();
 		this.Composition.Clear();
 		this.IsComposing = false;
-		this.SelectedClip = (first != null ? clips.FirstOrDefault(first) : null) ?? (second != null ? clips.FirstOrDefault(second) : null) ?? clips.FirstOrDefault();
+		this.SelectedClip = selected ?? (first != null ? clips.FirstOrDefault(first) : null) ?? (second != null ? clips.FirstOrDefault(second) : null) ?? clips.FirstOrDefault();
+
+		if (keep)
+		{
+			foreach (var track in this.Tracks) if (ticked!.Contains(track.Choice)) track.IsOn = true;
+			foreach (var p in composition!) this.Compose(p.Choice!, p.Start, p.Lane, p.Reversed);
+			this.IsComposing = composing;
+		}
+
 		this._settingClips = false;
-		this.OnPlayingChanged(pose: false);
+		this.OnPlayingChanged(pose: keep, keepTime: keep);
+		if (keep) this.AnimationFrame = Math.Min(time, this.AnimationEnd);
+
+		// What a clip is, across reloads: its fragment, action or clip file (not the model it plays on)
+		static String Key(ClipChoice clip) => clip.Fragment is { } fragment ? $"fragment:{fragment.Label}" : clip.Action is { } action ? $"action:{action}" : $"clip:{clip.ClipPath}:{clip.Label}";
 	}
 
 	public Boolean IsCharacterClip => this.SelectedClip?.IsCharacter == true;
@@ -1755,6 +1785,18 @@ public sealed partial class PreviewViewModel : ObservableObject
 		}
 	}
 
+	/// <summary>
+	/// The model a geometry file belongs to: x.cgfm → x.cgf, x.cgam → x.cga, x.skinm → x.skin,
+	/// x.chrm → x.chr (beside it); null for any other file, or if the model is not there
+	/// </summary>
+	internal static VfsFile? MeshOwner(VfsFile file)
+	{
+		var extension = file.Extension.ToLowerInvariant();
+		if (extension is not (".cgfm" or ".cgam" or ".skinm" or ".chrm") || file.Parent is not { } folder) return null;
+
+		return folder.FindFile(file.Name[..^1]);
+	}
+
 	private static String Summarise(unp4k.archive.Models.LoadedModel model)
 	{
 		var textured = model.Materials.Count(m => m?.Texture != null);
@@ -1882,6 +1924,12 @@ public sealed partial class PreviewViewModel : ObservableObject
 			case VfsFile animation when animation.Extension.ToLowerInvariant() is ".caf" or ".dba":
 				var loaded = unp4k.archive.Models.ModelLoader.LoadAnimation(animation, cancellationToken: token);
 				return new Result(PreviewKind.Model, loaded.Description, Model: loaded.Model, File: animation, Animation: loaded);
+
+			// A model's geometry half (.cgfm, .cgam, .skinm, .chrm): its mesh data only, so the model it
+			// belongs to is shown
+			case VfsFile geometry when MeshOwner(geometry) is { } owner:
+				var whole = unp4k.archive.Models.ModelLoader.Load(owner, cancellationToken: token, includeLoadout: includeLoadout, includeInteriors: includeInteriors);
+				return new Result(PreviewKind.Model, $"The geometry of {owner.Name} (its vertices and triangles; the model's parts and materials are in {owner.Name}), shown as that model. {Summarise(whole)}", Model: whole, File: owner);
 
 			case VfsFile file:
 				var content = ContentInspector.Detect(file);

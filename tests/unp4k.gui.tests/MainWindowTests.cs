@@ -871,6 +871,32 @@ public sealed class MainWindowTests : IDisposable
 		}
 	}
 
+	/// <summary>
+	/// A model's geometry file (.cgfm) previews as the model it belongs to, not as hex
+	/// </summary>
+	[AvaloniaFact]
+	public void AGeometryFilePreviewsAsItsModel()
+	{
+		var path = Path.Combine(this._directory, "Models.p4k");
+		IvoBuilder.CubeArchive().Write(path);
+		var (window, viewModel) = this.Open(path);
+
+		try
+		{
+			viewModel.AddressText = "Data/Objects/test/cube.cgfm";
+			viewModel.GoToAddressCommand.Execute(null);
+			WaitFor(() => viewModel.Preview.Kind is PreviewKind.Model or PreviewKind.Hex, "the geometry preview");
+			Assert.Equal(PreviewKind.Model, viewModel.Preview.Kind);
+			Assert.Contains("The geometry of cube.cgf", viewModel.Preview.Message);
+			Assert.Equal(24, viewModel.Preview.Model!.Mesh.Positions.Length);
+		}
+		finally
+		{
+			window.Close();
+			viewModel.Dispose();
+		}
+	}
+
 	[AvaloniaFact]
 	public void ExportsAModelForEachChoice()
 	{
@@ -1334,6 +1360,18 @@ public sealed class MainWindowTests : IDisposable
 			preview.AnimationFrame = half;
 			WaitFor(() => !ReferenceEquals(preview.Model, before), "the composition halfway", timeoutMs: 30000);
 			Assert.Equal(halfway, preview.Model!.Mesh.Positions);
+
+			// Another paint reloads the ship: the composition, and the time, stay
+			Assert.True(preview.Variants.Count > 1);
+			{
+				var placements = preview.Composition.Select(p => (p.Choice.Label, p.Start)).ToList();
+				var clips = preview.Clips;
+				preview.SelectedVariant = preview.Variants.First(v => v != preview.SelectedVariant);
+				WaitFor(() => !ReferenceEquals(preview.Clips, clips), "the ship to reload with the new paint", timeoutMs: 120000);
+				Assert.True(preview.IsComposing);
+				Assert.Equal(placements, preview.Composition.Select(p => (p.Choice.Label, p.Start)));
+				Assert.Equal(half, preview.AnimationFrame, 3);
+			}
 		}
 		finally
 		{
