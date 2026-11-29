@@ -296,6 +296,18 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private CancellationTokenSource? _loadoutLookup;
 
 	/// <summary>
+	/// The paint a loadout comes with: the first paint of its record for a variant, the default for
+	/// the ship's own record (the first listed)
+	/// </summary>
+	private unp4k.archive.Models.ModelVariant? PaintFor(unp4k.archive.Models.LoadoutChoice chosen)
+	{
+		if (this.Variants.Count == 0) return null;
+		if (this.Loadouts.Count > 1 && this.Loadouts[1].Choice == chosen) return this.Variants[0];
+
+		return this.Variants.FirstOrDefault(v => String.Equals(v.Entity, chosen.EntityPath, StringComparison.OrdinalIgnoreCase));
+	}
+
+	/// <summary>
 	/// The record of the loadout chosen (null: the model's own record, or none)
 	/// </summary>
 	private String? LoadoutEntity => this.SelectedLoadout?.Choice?.EntityPath;
@@ -330,6 +342,16 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this._settingLoadouts = true;
 		this.IncludeLoadout = value.Choice != null;
 		this._settingLoadouts = false;
+
+		// Its own paint, as the game fits it: a variant's paint scheme (Procyon, Blacjac), or the
+		// default for the ship's own record. Paint can still be changed after.
+		if (value.Choice is { } chosen && this.PaintFor(chosen) is { } paint && paint != this.SelectedVariant)
+		{
+			this._settingVariants = true;
+			this.SelectedVariant = paint;
+			this._settingVariants = false;
+		}
+
 		this.ApplyModelOptions();
 	}
 

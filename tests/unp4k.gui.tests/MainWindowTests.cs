@@ -1148,7 +1148,7 @@ public sealed class MainWindowTests : IDisposable
 			preview.IncludeLoadout = false;
 			viewModel.AddressText = "Data/Objects/Spaceships/Ships/ANVL/Arrow/ANVL_Arrow.cga";
 			viewModel.GoToAddressCommand.Execute(null);
-			WaitFor(() => preview.HasLoadouts, "the loadouts", timeoutMs: 120000);
+			WaitFor(() => preview.HasLoadouts && preview.HasVariants, "the loadouts and paints", timeoutMs: 120000);
 
 			Assert.Equal("None (the model only)", preview.Loadouts[0].Label);
 			Assert.Same(preview.Loadouts[0], preview.SelectedLoadout);
@@ -1161,6 +1161,16 @@ public sealed class MainWindowTests : IDisposable
 			Assert.True(preview.IncludeLoadout);
 			WaitFor(() => !preview.IsReloading && preview.Model is { Attachments.Count: > 10 }, "the Blacjac loadout", timeoutMs: 120000);
 			Assert.Equal("libs/foundry/records/entities/spaceships/anvl_arrow_pu_ai_sec_blacjac.xml", preview.Model!.Loadout!.EntityPath, ignoreCase: true);
+
+			// It comes with its own paint (which can still be changed)
+			WaitFor(() => preview.HasVariants, "the paints", timeoutMs: 60000);
+			Assert.Equal("libs/foundry/records/entities/spaceships/anvl_arrow_pu_ai_sec_blacjac.xml", preview.SelectedVariant!.Entity, ignoreCase: true);
+			Assert.Same(preview.SelectedVariant, preview.Model!.Variant);
+
+			// The ship's own loadout: its default paint
+			preview.SelectedLoadout = preview.Loadouts.First(l => l.Choice?.RecordName == "anvl_arrow");
+			Assert.Same(preview.Variants[0], preview.SelectedVariant);
+			WaitFor(() => !preview.IsReloading && preview.Model!.Loadout?.EntityPath.EndsWith("/anvl_arrow.xml", StringComparison.OrdinalIgnoreCase) == true, "the Arrow's own loadout", timeoutMs: 120000);
 
 			// None: the hull alone
 			preview.SelectedLoadout = preview.Loadouts[0];
