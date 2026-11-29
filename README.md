@@ -117,7 +117,7 @@ Everything is read through memory-mapped files. The index stores one 8-byte offs
 
 Opening a compressed `.dcb` (such as `Data/Game2.dcb`) decodes it once into a memory-mapped cache file, which later opens reuse (about 0.7 s instead of 1.8 s). Mapped pages are file-backed, so the OS can drop them under memory pressure. A compact mode (`DecodedCacheMode.Compact`, about a tenth of the disk space, but slower) is available in the library. Caches are named after the file's SHA-256, so a patched `Data.p4k` builds a fresh one. They live in `~/Library/Caches/unp4k/decoded` (macOS), `~/.cache/unp4k/decoded` (Linux) or `%LOCALAPPDATA%\unp4k\cache\decoded` (Windows), and can be deleted at any time. unp4k.fs uses the same cache.
 
-The reading code lives in the `unp4k.archive` library, so it can be used without the GUI. `docs/p4k-format.md` describes the `.p4k` format byte by byte.
+The reading code lives in the `unp4k.archive` library, so it can be used without the GUI. The `unforge` library can also write a game database: `DataForgeWriter` builds a `.dcb` from enums, structs (every DataForge data type, single or as arrays, inline classes, references, strong and weak pointers), their instances and records. `docs/p4k-format.md` describes the `.p4k` format byte by byte.
 
 # Building from source
 

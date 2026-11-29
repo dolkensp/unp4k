@@ -263,3 +263,4 @@ paket-files/
 *.p4k
 !tests/**/Fixtures/*.p4k
 *.dcb
+!tests/**/Fixtures/*.dcb
