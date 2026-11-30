@@ -1258,17 +1258,68 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	public static Boolean IsModel(VfsNode node) => node is VfsFile file && Path.GetExtension(file.Name).ToLowerInvariant() is ".cgf" or ".cga" or ".skin" or ".chr" or ".cdf";
 
 	/// <summary>
+	/// The export dialog's starting choices: the last ones made, with the loadout, interior and
+	/// animations as the preview has them
+	/// </summary>
+	public ExportOptions DefaultExportOptions()
+	{
+		var settings = this.Settings;
+		var kind = Enum.TryParse<ModelExportKind>(settings?.ExportFormat, out var k) ? k : ModelExportKind.Blender;
+		var layout = Enum.TryParse<MeshLayout>(settings?.ExportLayout, out var l) ? l : MeshLayout.Separate;
+		return new ExportOptions(kind, this.Preview.IncludeLoadout, this.Preview.IncludeInteriors, settings?.ExportLights ?? true, this.Preview.ExportAnimations,
+			settings?.ExportSounds ?? true, layout, settings?.ExportTextureSize ?? unp4k.archive.Models.ModelExport.DefaultTextureSize);
+	}
+
+	/// <summary>
+	/// Keeps the export dialog's choices for next time (the loadout and interior stay as the preview has them)
+	/// </summary>
+	public void RememberExportOptions(ExportOptions options, Boolean animationFiles)
+	{
+		if (options.IsGltf && !animationFiles) this.Preview.ExportAnimations = options.Animations;
+		if (this.Settings is not { } settings) return;
+
+		settings.ExportFormat = options.Kind.ToString();
+		if (options.IsGltf)
+		{
+			if (!animationFiles) settings.ExportLights = options.Lights;
+			if (options.Animations) settings.ExportSounds = options.Sounds;
+			settings.ExportLayout = options.Layout.ToString();
+			settings.ExportTextureSize = options.TextureSize;
+		}
+
+		settings.Save();
+	}
+
+	/// <summary>
+	/// The options a quick export uses (the composer's, the tests'): the preview's loadout, interior
+	/// and animations, the rest as last chosen, laid out for <paramref name="kind"/>
+	/// </summary>
+	public ExportOptions OptionsFor(ModelExportKind kind)
+	{
+		var defaults = this.DefaultExportOptions();
+		var layout = kind == ModelExportKind.Unreal ? MeshLayout.Skinned : defaults.Layout == MeshLayout.Skinned ? MeshLayout.Separate : defaults.Layout;
+		return defaults with { Kind = kind, Layout = layout };
+	}
+
+	/// <summary>
 	/// Exports a model: the file as stored, it and everything it uses as a .zip, or glTF for a 3D
 	/// tool (with the paint chosen in the preview, if it is the model shown there)
 	/// </summary>
-	public async Task ExportModelAsync(VfsFile file, ModelExportKind kind, String target, IReadOnlyList<unp4k.archive.Models.ExportAnimation>? animations = null)
+	public Task ExportModelAsync(VfsFile file, ModelExportKind kind, String target, IReadOnlyList<unp4k.archive.Models.ExportAnimation>? animations = null) =>
+		this.ExportModelAsync(file, this.OptionsFor(kind) with { Animations = animations != null || this.Preview.ExportAnimations }, target, animations);
+
+	/// <summary>
+	/// Exports a model as <paramref name="options"/> say (with the paint chosen in the preview, if it
+	/// is the model shown there); <paramref name="animations"/> instead of all of its own (a composition)
+	/// </summary>
+	public async Task ExportModelAsync(VfsFile file, ExportOptions options, String target, IReadOnlyList<unp4k.archive.Models.ExportAnimation>? animations = null)
 	{
 		if (this.BeginExport($"Exporting {file.Name}…") is not { } cancellation) return;
 		var stopwatch = Stopwatch.StartNew();
 
 		try
 		{
-			var (summary, warnings) = await BackgroundWork.Shared.Run(() => this.ExportOne(file, kind, target, cancellation.Token, animations), cancellation.Token);
+			var (summary, warnings) = await BackgroundWork.Shared.Run(() => this.ExportOne(file, options, target, cancellation.Token, animations), cancellation.Token);
 			var text = $"Exported {file.Name} to {target} · {summary} · {stopwatch.Elapsed.TotalSeconds:0.0} s";
 			if (warnings.Count > 0) this.Notify($"{text} · {warnings.Count} warning{(warnings.Count == 1 ? "" : "s")}", reveal: target, details: warnings);
 			else this.Notify(text, reveal: target);
@@ -1290,8 +1341,14 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// <summary>
 	/// Exports several models into a folder, each named after its file
 	/// </summary>
-	public async Task ExportModelsAsync(IReadOnlyList<VfsFile> files, ModelExportKind kind, String folder)
+	public Task ExportModelsAsync(IReadOnlyList<VfsFile> files, ModelExportKind kind, String folder) => this.ExportModelsAsync(files, this.OptionsFor(kind), folder);
+
+	/// <summary>
+	/// Exports several models into a folder as <paramref name="options"/> say, each named after its file
+	/// </summary>
+	public async Task ExportModelsAsync(IReadOnlyList<VfsFile> files, ExportOptions options, String folder)
 	{
+		var kind = options.Kind;
 		if (this.BeginExport($"Exporting {files.Count:N0} models…") is not { } cancellation) return;
 		var stopwatch = Stopwatch.StartNew();
 		var problems = new List<String>();
@@ -1310,7 +1367,7 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 
 				try
 				{
-					var (_, warnings) = await BackgroundWork.Shared.Run(() => this.ExportOne(file, kind, target, cancellation.Token), cancellation.Token);
+					var (_, warnings) = await BackgroundWork.Shared.Run(() => this.ExportOne(file, options, target, cancellation.Token), cancellation.Token);
 					problems.AddRange(warnings.Select(w => $"{file.Name}: {w}"));
 					done++;
 				}
@@ -1349,8 +1406,9 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 	/// </summary>
 	public Boolean IncludeLoadout => this.Preview.IncludeLoadout;
 
-	private (String Summary, IReadOnlyList<String> Warnings) ExportOne(VfsFile file, ModelExportKind kind, String target, CancellationToken token, IReadOnlyList<unp4k.archive.Models.ExportAnimation>? animations = null)
+	private (String Summary, IReadOnlyList<String> Warnings) ExportOne(VfsFile file, ExportOptions options, String target, CancellationToken token, IReadOnlyList<unp4k.archive.Models.ExportAnimation>? animations = null)
 	{
+		var kind = options.Kind;
 		// The paint and loadout chosen in the preview, if this is the model shown there
 		var isShown = this.Preview.Model is { } shown && shown.Source == file.FullPath;
 		var variant = isShown ? this.Preview.Model!.Variant : null;
@@ -1364,20 +1422,20 @@ public sealed partial class MainWindowViewModel : ObservableObject, IDisposable
 				return ("1 file", Array.Empty<String>());
 
 			case ModelExportKind.Zip:
-				var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors, loadoutEntity: loadoutEntity);
+				var files = unp4k.archive.Models.ModelExport.RelatedFiles(file, variant, token, includeLoadout: options.Loadout, includeInteriors: options.Interiors, loadoutEntity: loadoutEntity);
 				using (var output = File.Create(target)) unp4k.archive.Models.ModelExport.WriteZip(files, output, token);
 				return ($"{files.Count:N0} files", Array.Empty<String>());
 
 			default:
 				// An animation file: the model its clips play on, rigged, with every clip
 				var result = IsAnimation(file)
-					? unp4k.archive.Models.ModelExport.WriteAnimationGltf(file, target, cancellationToken: token)
-					: unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, cancellationToken: token, includeLoadout: this.Preview.IncludeLoadout, includeInteriors: this.Preview.IncludeInteriors, loadoutEntity: loadoutEntity,
-						includeAnimations: this.Preview.ExportAnimations, animations: animations,
-						// Unreal takes a skeletal mesh best with everything skinned; the others keep items as their own nodes
-						rig: kind == ModelExportKind.Unreal ? unp4k.archive.Models.ExportRig.Skinned : unp4k.archive.Models.ExportRig.Nested);
+					? unp4k.archive.Models.ModelExport.WriteAnimationGltf(file, target, options.TextureSize, cancellationToken: token, includeSounds: options.Sounds)
+					: unp4k.archive.Models.ModelExport.WriteGltf(file, target, variant, options.TextureSize, cancellationToken: token, includeLoadout: options.Loadout, includeInteriors: options.Interiors, loadoutEntity: loadoutEntity,
+						includeAnimations: options.Animations, animations: options.Animations ? animations : null, rig: options.Rig,
+						includeLights: options.Lights, includeSounds: options.Sounds, mergeMeshes: options.Layout == MeshLayout.Merged);
 				var moving = result.Animations > 0 ? $"{result.Animations} animation{(result.Animations == 1 ? "" : "s")}, " : String.Empty;
-				return ($"{moving}{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}", result.Warnings);
+				var lit = result.Lights > 0 ? $"{result.Lights:N0} lights, " : String.Empty;
+				return ($"{moving}{lit}{result.Textures} textures{(result.Files > 1 ? $", {result.Files} files" : String.Empty)}", result.Warnings);
 		}
 	}
 

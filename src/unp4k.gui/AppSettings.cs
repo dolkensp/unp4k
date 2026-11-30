@@ -27,9 +27,29 @@ public sealed class AppSettings
 	public Boolean IncludeInteriors { get; set; }
 
 	/// <summary>
+	/// The 3D view lights ships with their interior lights (when the interior is shown)
+	/// </summary>
+	public Boolean ShowLights { get; set; } = true;
+
+	/// <summary>
+	/// How bright the 3D view draws interior lights (1: as authored)
+	/// </summary>
+	public Double LightBrightness { get; set; } = 1;
+
+	/// <summary>
 	/// glTF exports rig the model and include its animations (with their sounds beside it)
 	/// </summary>
 	public Boolean ExportAnimations { get; set; } = true;
+
+	/// <summary>
+	/// The export dialog's last choices: the format, interior lights, animation sounds, the mesh
+	/// layout and the largest texture side
+	/// </summary>
+	public String? ExportFormat { get; set; }
+	public Boolean ExportLights { get; set; } = true;
+	public Boolean ExportSounds { get; set; } = true;
+	public String? ExportLayout { get; set; }
+	public Int32 ExportTextureSize { get; set; } = 4096;
 
 	/// <summary>
 	/// Blend the game database's records into Data (the game sees them as one file system)

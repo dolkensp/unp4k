@@ -263,7 +263,7 @@ namespace unp4k.archive.Models
 		/// baked; the number of animations written
 		/// </summary>
 		private static Int32 WriteAnimated(GltfBuilder gltf, LoadedModel loaded, String name, ExportSkeleton skeleton, ShipAnimator animator,
-			IReadOnlyList<ExportAnimation> animations, Int32 baseSubmeshes, Func<String, ArraySegment<IvoSubmesh>, Matrix4x4?, Boolean, Int32?> mesh, ExportRig rig, CancellationToken cancellationToken)
+			IReadOnlyList<ExportAnimation> animations, Int32 baseSubmeshes, ArraySegment<IvoSubmesh> interior, Func<String, ArraySegment<IvoSubmesh>, Matrix4x4?, Boolean, Int32?> mesh, ExportRig rig, CancellationToken cancellationToken)
 		{
 			var rootNode = gltf.AddNode(name, null, null, null);
 
@@ -301,6 +301,13 @@ namespace unp4k.archive.Models
 
 				var itemMesh = mesh(itemName, submeshes, null, true);
 				if (itemMesh != null) gltf.SetMesh(gltf.AddNode(attachment.Port, null, null, rootNode), itemMesh, skin);
+			}
+
+			// The interior stays where it is: its own mesh (skinned to the root, for Unreal)
+			if (interior.Count > 0 && mesh("Interior", interior, null, rig == ExportRig.Skinned) is { } interiorMesh)
+			{
+				if (rig == ExportRig.Skinned) gltf.SetMesh(gltf.AddNode("Interior", null, null, rootNode), interiorMesh, skin);
+				else gltf.AddNode("Interior", interiorMesh, null, rootNode);
 			}
 
 			// Each animation: a key a frame for every joint that moves in it

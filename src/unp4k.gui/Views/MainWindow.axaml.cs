@@ -655,7 +655,7 @@ public partial class MainWindow : Window
 		var models = items.Select(i => i.Node).OfType<VfsFile>().Where(f => MainWindowViewModel.IsModel(f) || MainWindowViewModel.IsAnimation(f)).ToList();
 		if (models.Count > 0 && models.Count == items.Count)
 		{
-			this.ModelExportMenu(models).ShowAt(anchor);
+			await this.ExportModelsWithDialogAsync(models);
 			return;
 		}
 
@@ -672,74 +672,28 @@ public partial class MainWindow : Window
 	}
 
 	/// <summary>
-	/// The export choices for models: as stored, with related files, or glTF for a 3D tool
+	/// Asks how to export models (the export dialog: the format, what goes in and how), then where,
+	/// and exports them
 	/// </summary>
-	public MenuFlyout ModelExportMenu(IReadOnlyList<VfsFile> files)
+	public async Task ExportModelsWithDialogAsync(IReadOnlyList<VfsFile> files)
 	{
+		if (this._viewModel is not { } vm || files.Count == 0) return;
+		if (vm.IsExporting)
+		{
+			vm.Notify("An export is already running: wait for it to finish, or cancel it first", isError: true);
+			return;
+		}
+
+		// The paint shown in the preview goes with the model shown there
 		var single = files.Count == 1 ? files[0] : null;
-		var name = single != null ? Path.GetFileNameWithoutExtension(single.Name) : null;
-		var preview = this._viewModel!.Preview;
-
-		MenuItem Item(String header, String tip, ModelExportKind kind, String type) => new MenuItem
-		{
-			Header = single != null ? header : header.Replace("…", " (each)…"),
-			Command = new CommunityToolkit.Mvvm.Input.AsyncRelayCommand(() => this.SaveModelsAsync(files, kind, type)),
-			[ToolTip.TipProperty] = tip,
-		};
-
-		var menu = new MenuFlyout { Placement = PlacementMode.BottomEdgeAlignedRight };
-
-		// What the export will look like
-		var shownVariant = single != null && preview.Model is { } shown && shown.Source == single.FullPath ? shown.Variant : null;
-		var about = single != null ? $"{single.Name}{(shownVariant != null ? $" · paint: {shownVariant.Name}" : String.Empty)}" : $"{files.Count:N0} models";
-		menu.Items.Add(new MenuItem { Header = new TextBlock { Text = about }, IsEnabled = false });
-		menu.Items.Add(new Separator());
-
+		var shownVariant = single != null && vm.Preview.Model is { } shown && shown.Source == single.FullPath ? shown.Variant : null;
 		var animationFiles = files.All(MainWindowViewModel.IsAnimation);
-		menu.Items.Add(Item("Raw file…", "The file exactly as stored in the archive", ModelExportKind.Raw, animationFiles ? "Animation" : "Model"));
-		if (!animationFiles) menu.Items.Add(Item("Raw file + related files (.zip)…", "The model, its geometry and levels of detail, its materials and every texture they use, with their archive paths", ModelExportKind.Zip, "Zip archive"));
-		menu.Items.Add(new Separator());
-		menu.Items.Add(Item("Blender (.glb)…", "glTF 2.0, textures included: File > Import > glTF 2.0", ModelExportKind.Blender, "glTF binary"));
-		menu.Items.Add(Item("Unreal Engine (.gltf + textures)…", "glTF 2.0 with its textures beside it: drag into the Content Browser (Unreal 5 imports glTF natively)", ModelExportKind.Unreal, "glTF"));
-		menu.Items.Add(Item("Unity (.glb, needs glTFast)…", "glTF 2.0, textures included: import with Unity's glTFast package (com.unity.cloud.gltfast)", ModelExportKind.Unity, "glTF binary"));
-		menu.Items.Add(Item("Godot (.glb)…", "glTF 2.0, textures included: drop into the project (Godot imports glTF natively)", ModelExportKind.Godot, "glTF binary"));
-		menu.Items.Add(new Separator());
 
-		var loadout = new MenuItem
-		{
-			Header = "Include default loadout",
-			ToggleType = MenuItemToggleType.CheckBox,
-			IsChecked = preview.IncludeLoadout,
-			StaysOpenOnClick = true,
-			[ToolTip.TipProperty] = "Fit ships and vehicles with their default thrusters, seats, weapons and other parts (also View > Include Default Loadout)",
-		};
-		loadout.Click += (_, _) => preview.IncludeLoadout = !preview.IncludeLoadout;
-		menu.Items.Add(loadout);
+		var dialog = new ExportDialogViewModel(files.Select(f => f.Name).ToList(), animationFiles, shownVariant?.Name, vm.DefaultExportOptions());
+		if (await ExportDialog.AskAsync(this, dialog) is not { } options) return;
 
-		var interiors = new MenuItem
-		{
-			Header = "Include interiors",
-			ToggleType = MenuItemToggleType.CheckBox,
-			IsChecked = preview.IncludeInteriors,
-			StaysOpenOnClick = true,
-			[ToolTip.TipProperty] = "Put ships' interiors, hangars and bays in place (their object containers). Large ships make large files.",
-		};
-		interiors.Click += (_, _) => preview.IncludeInteriors = !preview.IncludeInteriors;
-		menu.Items.Add(interiors);
-
-		var animations = new MenuItem
-		{
-			Header = "Include animations",
-			ToggleType = MenuItemToggleType.CheckBox,
-			IsChecked = preview.ExportAnimations || animationFiles,
-			IsEnabled = !animationFiles,
-			StaysOpenOnClick = true,
-			[ToolTip.TipProperty] = "Rig the model and put in every animation it has (the game's actions, such as Canopy · Open, then each clip), baked at 30 fps; their sounds go beside it as .wav files. Animation files always export their clips.",
-		};
-		animations.Click += (_, _) => preview.ExportAnimations = !preview.ExportAnimations;
-		menu.Items.Add(animations);
-
-		return menu;
+		vm.RememberExportOptions(options, animationFiles);
+		await this.SaveModelsAsync(files, options);
 	}
 
 	/// <summary>
@@ -762,16 +716,25 @@ public partial class MainWindow : Window
 		await this._viewModel.ExportModelAsync(file, kind, path, composition);
 	}
 
-	private async Task SaveModelsAsync(IReadOnlyList<VfsFile> files, ModelExportKind kind, String type)
+	private async Task SaveModelsAsync(IReadOnlyList<VfsFile> files, ExportOptions options)
 	{
 		if (this._viewModel == null) return;
+		var kind = options.Kind;
 
 		if (files.Count > 1)
 		{
 			var folders = await this.StorageProvider.OpenFolderPickerAsync(new FolderPickerOpenOptions { Title = $"Export {files.Count:N0} models to…" });
-			if (folders.FirstOrDefault()?.TryGetLocalPath() is { } folder) await this._viewModel.ExportModelsAsync(files, kind, folder);
+			if (folders.FirstOrDefault()?.TryGetLocalPath() is { } folder) await this._viewModel.ExportModelsAsync(files, options, folder);
 			return;
 		}
+
+		var type = kind switch
+		{
+			ModelExportKind.Raw => MainWindowViewModel.IsAnimation(files[0]) ? "Animation" : "Model",
+			ModelExportKind.Zip => "Zip archive",
+			ModelExportKind.Unreal => "glTF",
+			_ => "glTF binary",
+		};
 
 		var file = files[0];
 		var extension = MainWindowViewModel.ExportExtension(kind, file);
@@ -784,7 +747,7 @@ public partial class MainWindow : Window
 		});
 
 		var path = target?.TryGetLocalPath();
-		if (path != null) await this._viewModel.ExportModelAsync(file, kind, path);
+		if (path != null) await this._viewModel.ExportModelAsync(file, options, path);
 	}
 
 	private async Task PickAndExportAsync(IReadOnlyList<ItemViewModel> items)
@@ -858,9 +821,7 @@ public partial class MainWindow : Window
 		var models = items.Select(i => i.Node).OfType<VfsFile>().Where(MainWindowViewModel.IsModel).ToList();
 		if (models.Count > 0 && models.Count == items.Count)
 		{
-			var export = new MenuItem { Header = items.Count == 1 ? "Export As" : $"Export {items.Count:N0} Models As" };
-			foreach (var entry in this.ModelExportMenu(models).Items) export.Items.Add(entry);
-			menu.Items.Add(export);
+			menu.Items.Add(Item(items.Count == 1 ? "Export As…" : $"Export {items.Count:N0} Models As…", () => _ = this.ExportModelsWithDialogAsync(models)));
 		}
 
 		menu.Items.Add(Item(items.Count == 1 ? "Export…" : $"Export {items.Count:N0} Items…", () => _ = this.PickAndExportAsync(items)));
@@ -906,9 +867,7 @@ public partial class MainWindow : Window
 			var item = new ItemViewModel(target);
 			if (target is VfsFile file && MainWindowViewModel.IsModel(file))
 			{
-				var export = new MenuItem { Header = "Export As" };
-				foreach (var entry in this.ModelExportMenu(new[] { file }).Items) export.Items.Add(entry);
-				menu.Items.Add(export);
+				menu.Items.Add(Item("Export As…", () => _ = this.ExportModelsWithDialogAsync(new[] { file })));
 			}
 
 			menu.Items.Add(Item("Export…", () => _ = this.PickAndExportAsync(new[] { item })));

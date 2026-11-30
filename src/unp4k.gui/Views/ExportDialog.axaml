@@ -1,0 +1,88 @@
+<Window xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:vm="using:unp4k.gui.ViewModels"
+        x:Class="unp4k.gui.Views.ExportDialog"
+        x:DataType="vm:ExportDialogViewModel"
+        Title="{Binding Title}"
+        Width="680" SizeToContent="Height" CanResize="False"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False">
+  <Window.Styles>
+    <Style Selector="TextBlock.section">
+      <Setter Property="FontWeight" Value="SemiBold" />
+      <Setter Property="Margin" Value="0,0,0,6" />
+    </Style>
+    <Style Selector="CheckBox, RadioButton">
+      <Setter Property="Margin" Value="0,1" />
+    </Style>
+    <Style Selector="ListBox#FormatList ListBoxItem">
+      <Setter Property="Padding" Value="10,6" />
+    </Style>
+  </Window.Styles>
+
+  <Grid RowDefinitions="Auto,*,Auto,Auto" Margin="20" RowSpacing="14">
+    <TextBlock Grid.Row="0" Text="{Binding About}" Classes="muted" TextTrimming="CharacterEllipsis" />
+
+    <Grid Grid.Row="1" ColumnDefinitions="240,*" ColumnSpacing="20">
+      <!-- The format -->
+      <StackPanel Grid.Column="0">
+        <TextBlock Classes="section" Text="Format" />
+        <ListBox Name="FormatList" ItemsSource="{Binding Formats}" SelectedItem="{Binding Format}" AutomationProperties.Name="Format">
+          <ListBox.ItemTemplate>
+            <DataTemplate x:DataType="vm:ExportFormat">
+              <StackPanel Spacing="1" ToolTip.Tip="{Binding Detail}">
+                <TextBlock Text="{Binding Title}" />
+              </StackPanel>
+            </DataTemplate>
+          </ListBox.ItemTemplate>
+        </ListBox>
+        <TextBlock Text="{Binding Format.Detail}" Classes="muted" TextWrapping="Wrap" Margin="2,8,0,0" FontSize="12" />
+      </StackPanel>
+
+      <!-- What goes in, and how -->
+      <StackPanel Grid.Column="1" Spacing="16">
+        <StackPanel>
+          <TextBlock Classes="section" Text="Include" />
+          <CheckBox Name="LoadoutBox" Content="Default loadout" IsChecked="{Binding IncludeLoadout}" IsEnabled="{Binding CanChooseContent}"
+                    ToolTip.Tip="Fit ships and vehicles with their default thrusters, seats, weapons and other parts" />
+          <CheckBox Name="InteriorsBox" Content="Interior" IsChecked="{Binding IncludeInteriors}" IsEnabled="{Binding CanChooseContent}"
+                    ToolTip.Tip="Put ships' interiors, hangars and bays in place (their object containers). Large ships make large files." />
+          <CheckBox Name="LightsBox" Content="Interior lights" IsChecked="{Binding IncludeLights}" IsEnabled="{Binding CanIncludeLights}" Margin="24,1,0,1"
+                    ToolTip.Tip="The interior's lights as glTF lights (KHR_lights_punctual: Blender, Godot, Unity and Unreal import them); needs the interior" />
+          <CheckBox Name="AnimationsBox" Content="Animations" IsChecked="{Binding AnimationsChecked}" IsEnabled="{Binding CanIncludeAnimations}"
+                    ToolTip.Tip="Rig the model and put in every animation it has (the game's actions, such as Canopy · Open, then each clip), baked at 30 fps. Animation files always export their clips. Not with one merged mesh." />
+          <CheckBox Name="SoundsBox" Content="Animation sounds (.wav)" IsChecked="{Binding IncludeSounds}" IsEnabled="{Binding CanIncludeSounds}" Margin="24,1,0,1"
+                    ToolTip.Tip="Each animation's sounds mixed into a .wav file beside the model, to place on a timeline; needs animations" />
+        </StackPanel>
+
+        <StackPanel>
+          <TextBlock Classes="section" Text="Meshes" />
+          <RadioButton Name="SeparateRadio" GroupName="Layout" Content="Each item its own mesh" IsChecked="{Binding IsSeparate}" IsEnabled="{Binding CanSeparate}"
+                       ToolTip.Tip="Fitted items (thrusters, seats, weapons) and the interior as meshes of their own, under the part they hang from, so they can be picked out, hidden or moved (Blender, Godot, Unity)" />
+          <RadioButton Name="SkinnedRadio" GroupName="Layout" Content="Skinned to one skeleton" IsChecked="{Binding IsSkinned}" IsEnabled="{Binding CanSkin}"
+                       ToolTip.Tip="Every mesh skinned to the one skeleton, as Unreal's glTF import takes an animated model best; needs animations" />
+          <RadioButton Name="MergedRadio" GroupName="Layout" Content="One merged mesh" IsChecked="{Binding IsMerged}" IsEnabled="{Binding CanMerge}"
+                       ToolTip.Tip="The whole model, items and interior included, as a single mesh; not with animations" />
+        </StackPanel>
+
+        <StackPanel Orientation="Horizontal" Spacing="10" IsEnabled="{Binding IsGltf}">
+          <TextBlock Classes="section" Text="Textures up to" VerticalAlignment="Center" Margin="0" />
+          <ComboBox Name="TextureSizeBox" ItemsSource="{Binding TextureSizeChoices}" SelectedItem="{Binding TextureSize}" MinWidth="110"
+                    ToolTip.Tip="The largest side of each texture written (the game's go up to 4096 px and beyond); smaller makes smaller files">
+            <ComboBox.ItemTemplate>
+              <DataTemplate x:DataType="x:Int32">
+                <TextBlock Text="{Binding StringFormat='{}{0} px'}" />
+              </DataTemplate>
+            </ComboBox.ItemTemplate>
+          </ComboBox>
+        </StackPanel>
+      </StackPanel>
+    </Grid>
+
+    <TextBlock Grid.Row="2" Text="{Binding Summary}" TextWrapping="Wrap" Classes="muted" />
+
+    <StackPanel Grid.Row="3" Orientation="Horizontal" Spacing="8" HorizontalAlignment="Right">
+      <Button Name="ExportButton" Content="Export…" Classes="accent" IsDefault="True" MinWidth="90" HorizontalContentAlignment="Center" />
+      <Button Name="CancelButton" Content="Cancel" IsCancel="True" MinWidth="90" HorizontalContentAlignment="Center" />
+    </StackPanel>
+  </Grid>
+</Window>

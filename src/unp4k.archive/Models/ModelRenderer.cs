@@ -109,15 +109,25 @@ namespace unp4k.archive.Models
 	/// </summary>
 	public static class ModelRenderer
 	{
+		private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<System.Collections.Generic.IReadOnlyList<PlacedLight>, PreviewLight[]> PreviewLights = new();
+
 		/// <summary>
-		/// Renders into <paramref name="pixels"/> (RGBA, little-endian: red in the low byte)
+		/// The model's interior lights as the preview draws them (worked out once per model)
 		/// </summary>
-		public static void Render(LoadedModel model, ModelCamera camera, Int32 width, Int32 height, UInt32[] pixels, ModelViewMode mode = ModelViewMode.Textured)
+		public static PreviewLight[] LightsOf(LoadedModel model) => model.Lights.Count == 0 ? Array.Empty<PreviewLight>() : PreviewLights.GetValue(model.Lights, PreviewLighting.Of);
+
+		/// <summary>
+		/// Renders into <paramref name="pixels"/> (RGBA, little-endian: red in the low byte), lit by
+		/// the model's interior lights when <paramref name="lights"/> is set and it has any
+		/// </summary>
+		public static void Render(LoadedModel model, ModelCamera camera, Int32 width, Int32 height, UInt32[] pixels, ModelViewMode mode = ModelViewMode.Textured, Boolean lights = false, Single lightBrightness = 1)
 		{
 			if (pixels.Length < width * height) throw new ArgumentException("Pixel buffer is too small", nameof(pixels));
 
 			var mesh = model.Mesh;
-			var (viewProjection, _, light, near) = camera.ViewFor(model, width / (Single)height);
+			var (viewProjection, eye, light, near) = camera.ViewFor(model, width / (Single)height);
+			var lit = lights && mode != ModelViewMode.Wireframe ? PreviewLighting.Nearest(LightsOf(model), eye) : Array.Empty<PreviewLight>();
+			var gain = PreviewLighting.Gain * lightBrightness;
 
 			// Project every vertex once
 			var count = mesh.Positions.Length;
@@ -157,15 +167,28 @@ namespace unp4k.archive.Models
 				var top = band * bandHeight;
 				var bottom = Math.Min(height, top + bandHeight);
 
-				// Opaque first, then glass blended over it (as the GPU view does)
-				for (var pass = 0; pass < 2; pass++)
+				// Opaque first, then glass and see-through materials blended over it, then holograms
+				// added over everything (as the GPU view does)
+				for (var pass = 0; pass < 3; pass++)
 				foreach (var submesh in mesh.Submeshes)
 				{
 					var material = model.MaterialFor(submesh);
 					if (material?.Hidden == true) continue;
 
-					var glass = mode == ModelViewMode.Textured && material?.IsGlass == true;
-					if (glass != (pass == 1)) continue;
+					var textured = mode == ModelViewMode.Textured;
+					var hologram = textured && material?.IsHologram == true;
+					var see = material is { IsGlass: true } or { IsTranslucent: true } || (!textured && material?.IsHologram == true);
+					var kind = hologram ? 2 : see && mode != ModelViewMode.Wireframe ? 1 : 0;
+					if (kind != pass) continue;
+
+					// How much of it shows over what is behind (of 256)
+					var opacity = material switch
+					{
+						{ IsGlass: true } => GlassOpacity,
+						{ IsHologram: true } => hologram ? (UInt32)Math.Clamp((Math.Max(material.Opacity, 0.05f) + material.Glow) * 256, 1, 256) : 38u,
+						{ IsTranslucent: true } => (UInt32)Math.Clamp(material.Opacity * 256, 1, 256),
+						_ => 256u,
+					};
 
 					// Solid: one grey for everything
 					if (mode == ModelViewMode.Solid) material = SolidMaterial;
@@ -188,7 +211,7 @@ namespace unp4k.archive.Models
 						}
 						else
 						{
-							DrawTriangle(mesh, material, screen, a, b, c, light, width, top, bottom, pixels, depth, glass);
+							DrawTriangle(mesh, material, screen, a, b, c, light, width, top, bottom, pixels, depth, kind == 0 ? 256u : opacity, hologram, lit, eye, gain);
 						}
 					}
 				}
@@ -227,17 +250,31 @@ namespace unp4k.archive.Models
 		/// </summary>
 		private const UInt32 GlassOpacity = 77; // of 256
 
-		private static UInt32 Blend(UInt32 under, UInt32 over)
+		/// <summary>
+		/// <paramref name="over"/> laid on <paramref name="under"/> at <paramref name="opacity"/> (of
+		/// 256), or added to it (a hologram's light)
+		/// </summary>
+		private static UInt32 Blend(UInt32 under, UInt32 over, UInt32 opacity = GlassOpacity, Boolean additive = false)
 		{
-			const UInt32 keep = 256 - GlassOpacity;
-			var r = ((under & 0xFF) * keep + (over & 0xFF) * GlassOpacity) >> 8;
-			var g = (((under >> 8) & 0xFF) * keep + ((over >> 8) & 0xFF) * GlassOpacity) >> 8;
-			var b = (((under >> 16) & 0xFF) * keep + ((over >> 16) & 0xFF) * GlassOpacity) >> 8;
+			if (additive)
+			{
+				var ar = Math.Min(255u, (under & 0xFF) + (((over & 0xFF) * opacity) >> 8));
+				var ag = Math.Min(255u, ((under >> 8) & 0xFF) + ((((over >> 8) & 0xFF) * opacity) >> 8));
+				var ab = Math.Min(255u, ((under >> 16) & 0xFF) + ((((over >> 16) & 0xFF) * opacity) >> 8));
+				return 0xFF000000u | ab << 16 | ag << 8 | ar;
+			}
+
+			var keep = 256 - opacity;
+			var r = ((under & 0xFF) * keep + (over & 0xFF) * opacity) >> 8;
+			var g = (((under >> 8) & 0xFF) * keep + ((over >> 8) & 0xFF) * opacity) >> 8;
+			var b = (((under >> 16) & 0xFF) * keep + ((over >> 16) & 0xFF) * opacity) >> 8;
 			return 0xFF000000u | b << 16 | g << 8 | r;
 		}
 
-		private static void DrawTriangle(IvoModel mesh, ModelMaterial? material, Vector4[] screen, Int32 a, Int32 b, Int32 c, Vector3 light, Int32 width, Int32 top, Int32 bottom, UInt32[] pixels, Single[] depth, Boolean glass = false)
+		private static void DrawTriangle(IvoModel mesh, ModelMaterial? material, Vector4[] screen, Int32 a, Int32 b, Int32 c, Vector3 light, Int32 width, Int32 top, Int32 bottom, UInt32[] pixels, Single[] depth, UInt32 opacity, Boolean hologram, PreviewLight[] lights, Vector3 eye, Single gain)
 		{
+			// Blended (glass, see-through, holograms): over what is drawn, without hiding what comes later
+			var glass = opacity < 256 || hologram;
 			var s0 = screen[a];
 			var s1 = screen[b];
 			var s2 = screen[c];
@@ -262,6 +299,23 @@ namespace unp4k.archive.Models
 			var normal = Vector3.Cross(mesh.Positions[b] - p0, mesh.Positions[c] - p0);
 			var length = normal.Length();
 			var shade = length > 0 ? 0.28f + 0.72f * MathF.Abs(Vector3.Dot(normal / length, light)) : 0.6f;
+
+			// Interior lights: worked out at each corner (the face's normal turned to the viewer) and
+			// blended across the face
+			Vector3 lightA = default, lightB = default, lightC = default;
+			var corners = lights.Length > 0 && !hologram;
+			if (hologram) shade = 1;
+			if (corners)
+			{
+				var facing = length > 0 ? normal / length : Vector3.UnitZ;
+				if (Vector3.Dot(facing, eye - p0) < 0) facing = -facing;
+
+				var baseLight = new Vector3(PreviewLighting.LitAmbient + PreviewLighting.LitDiffuse * MathF.Abs(Vector3.Dot(facing, light)));
+				lightA = baseLight + PreviewLighting.At(lights, mesh.Positions[a], facing, gain);
+				lightB = baseLight + PreviewLighting.At(lights, mesh.Positions[b], facing, gain);
+				lightC = baseLight + PreviewLighting.At(lights, mesh.Positions[c], facing, gain);
+				shade = 1;
+			}
 
 			var texture = material?.Texture;
 			var color = (material?.Color ?? new Vector3(0.75f)) * shade * 255;
@@ -300,9 +354,37 @@ namespace unp4k.archive.Models
 					var index = row + x;
 					if (z >= depth[index]) continue;
 
+					if (corners)
+					{
+						var lightHere = w0 * lightA + w1 * lightB + w2 * lightC;
+						Vector3 surface;
+						if (texture == null)
+						{
+							surface = material?.Color ?? new Vector3(0.75f);
+						}
+						else
+						{
+							var iw = w0 * s0.W + w1 * s1.W + w2 * s2.W;
+							var tu = (w0 * uv0.X + w1 * uv1.X + w2 * uv2.X) / iw;
+							var tv = (w0 * uv0.Y + w1 * uv1.Y + w2 * uv2.Y) / iw;
+							tu -= MathF.Floor(tu);
+							tv -= MathF.Floor(tv);
+							var sample = texture[Math.Min(textureHeight - 1, (Int32)(tv * textureHeight)) * textureWidth + Math.Min(textureWidth - 1, (Int32)(tu * textureWidth))];
+							if ((sample >> 24) < cutoff) continue;
+							surface = new Vector3(sample & 0xFF, (sample >> 8) & 0xFF, (sample >> 16) & 0xFF) / 255 * (material?.Color ?? Vector3.One);
+						}
+
+						var shaded = surface * lightHere * 255;
+						var pixel = 0xFF000000u | (UInt32)Math.Clamp(shaded.Z, 0, 255) << 16 | (UInt32)Math.Clamp(shaded.Y, 0, 255) << 8 | (UInt32)Math.Clamp(shaded.X, 0, 255);
+						if (glass) { pixels[index] = Blend(pixels[index], pixel, opacity, hologram); continue; }
+						depth[index] = z;
+						pixels[index] = pixel;
+						continue;
+					}
+
 					if (texture == null)
 					{
-						if (glass) { pixels[index] = Blend(pixels[index], flat); continue; }
+						if (glass) { pixels[index] = Blend(pixels[index], flat, opacity, hologram); continue; }
 						depth[index] = z;
 						pixels[index] = flat;
 						continue;
@@ -325,7 +407,7 @@ namespace unp4k.archive.Models
 					var g = (((texel >> 8) & 0xFF) * tintG) >> 8;
 					var bl = (((texel >> 16) & 0xFF) * tintB) >> 8;
 					var colour = 0xFF000000u | Math.Min(255u, bl) << 16 | Math.Min(255u, g) << 8 | Math.Min(255u, r);
-					pixels[index] = glass ? Blend(pixels[index], colour) : colour;
+					pixels[index] = glass ? Blend(pixels[index], colour, opacity, hologram) : colour;
 				}
 			}
 		}

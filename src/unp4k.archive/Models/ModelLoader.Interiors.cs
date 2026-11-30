@@ -34,8 +34,11 @@ namespace unp4k.archive.Models
 
 			// Entities (doors, panels) mostly take their geometry from their class's record
 			var byClass = new ConcurrentDictionary<Guid, (String, String?)?>();
+			var lightDefaults = new ConcurrentDictionary<Guid, System.Xml.XmlElement?>();
 			var options = new ObjectContainerOptions
 			{
+				LightDefaults = guid => lightDefaults.GetOrAdd(guid, g => records.PathOf(g) is { } path && records.Read(path) is { } classRecord
+					? classRecord.SelectSingleNode("Components/LightComponentParams") as System.Xml.XmlElement : null),
 				EntityGeometry = entity => byClass.GetOrAdd(entity.ClassGuid, guid =>
 				{
 					var path = records.PathOf(guid);
@@ -44,7 +47,15 @@ namespace unp4k.archive.Models
 			};
 
 			var notes = new List<String>();
-			var placements = ObjectContainer.ReadVehicle(record, modelFile, options, notes);
+			var lights = new List<PlacedLight>();
+			var placements = ObjectContainer.ReadVehicle(record, modelFile, options, notes, lights);
+
+			// Some interiors place the ship's own hull again (an occluder shell, never real interior
+			// geometry): it is drawn already
+			var hull = ObjectContainer.DataPath((LevelOfDetailBase(modelFile) ?? modelFile).RelativePath);
+			var withoutHull = placements.Where(p => !String.Equals(p.Path, hull, StringComparison.OrdinalIgnoreCase)).ToList();
+			var hullCopies = placements.Count - withoutHull.Count;
+			placements = withoutHull;
 			cancellationToken.ThrowIfCancellationRequested();
 			if (placements.Count == 0)
 			{
@@ -98,15 +109,16 @@ namespace unp4k.archive.Models
 			var (mesh, materials) = Merge(placed);
 			var (min, max, radius) = VisibleBounds(mesh, materials);
 
-			warnings.Add($"Interior: {placed.Count - 1:N0} placements of {interiorParts.Count:N0} models from {placements.Select(p => p.Container).Distinct().Count():N0} containers"
-				+ (missing > 0 ? $"; {missing:N0} model files not in the archive" : String.Empty));
+			warnings.Add($"Interior: {placed.Count - 1:N0} placements of {interiorParts.Count:N0} models from {placements.Select(p => p.Container).Distinct().Count():N0} containers, {lights.Count:N0} lights"
+				+ (missing > 0 ? $"; {missing:N0} model files not in the archive" : String.Empty)
+				+ (hullCopies > 0 ? $"; {hullCopies:N0} copies of the hull left out" : String.Empty));
 			warnings.AddRange(notes.Take(5));
 
 			return new LoadedModel
 			{
 				Mesh = mesh, Materials = materials, MaterialFile = model.MaterialFile, Palette = model.Palette, Warnings = warnings,
 				VisibleMin = min, VisibleMax = max, VisibleRadius = radius, Source = model.Source, Variant = model.Variant,
-				PartCount = model.PartCount + interiorParts.Count, Loadout = model.Loadout, Attachments = model.Attachments,
+				PartCount = model.PartCount + interiorParts.Count, Loadout = model.Loadout, Attachments = model.Attachments, Lights = lights,
 				MaterialFiles = model.MaterialFiles.Concat(MaterialFilesOf(root, interiorParts)).Distinct().ToList(),
 				Parts = (model.Parts.Count > 0 ? model.Parts : new[] { LevelOfDetailBase(modelFile) ?? modelFile }).Concat(interiorParts.Select(p => p.File).Where(f => f != null).Select(f => f!))
 					.Concat(placements.Select(p => p.Container).Distinct().Select(c => ResolveData(root, c)).Where(f => f != null).Select(f => f!)).Distinct().ToList(),
