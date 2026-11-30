@@ -33,6 +33,17 @@ public sealed class ModelPreview : Border
 	}
 
 	/// <summary>
+	/// How bright the interior lights are drawn (1: as authored)
+	/// </summary>
+	public static readonly StyledProperty<Double> LightBrightnessProperty = AvaloniaProperty.Register<ModelPreview, Double>(nameof(LightBrightness), defaultValue: 1);
+
+	public Double LightBrightness
+	{
+		get => this.GetValue(LightBrightnessProperty);
+		set => this.SetValue(LightBrightnessProperty, value);
+	}
+
+	/// <summary>
 	/// Use the GPU view when it works (the default); false always uses the CPU view
 	/// </summary>
 	public static readonly StyledProperty<Boolean> PreferGpuProperty = AvaloniaProperty.Register<ModelPreview, Boolean>(nameof(PreferGpu), defaultValue: true);
@@ -143,7 +154,7 @@ public sealed class ModelPreview : Border
 	{
 		if (this.Child is GlModelView) return;
 
-		var view = new GlModelView { Model = this.Model, Camera = this._camera, Mode = this.Mode, ShowLights = this.ShowLights };
+		var view = new GlModelView { Model = this.Model, Camera = this._camera, Mode = this.Mode, ShowLights = this.ShowLights, LightBrightness = (Single)this.LightBrightness };
 		view.Failed += reason =>
 		{
 			GpuFailure = reason;
@@ -161,7 +172,7 @@ public sealed class ModelPreview : Border
 	{
 		if (this.Child is ModelView) return;
 
-		this.Child = new ModelView { Model = this.Model, Camera = this._camera, Mode = this.Mode, ShowLights = this.ShowLights };
+		this.Child = new ModelView { Model = this.Model, Camera = this._camera, Mode = this.Mode, ShowLights = this.ShowLights, LightBrightness = (Single)this.LightBrightness };
 		this.UpdateRendererName();
 	}
 
@@ -184,12 +195,14 @@ public sealed class ModelPreview : Border
 			case GlModelView gpu:
 				gpu.Mode = this.Mode;
 				gpu.ShowLights = this.ShowLights;
+				gpu.LightBrightness = (Single)this.LightBrightness;
 				gpu.Refresh();
 				break;
 
 			case ModelView cpu:
 				cpu.Mode = this.Mode;
 				cpu.ShowLights = this.ShowLights;
+				cpu.LightBrightness = (Single)this.LightBrightness;
 				// Half resolution while moving keeps the CPU renderer smooth
 				cpu.Dragging = this._dragFrom != null || this.AutoOrbit;
 				cpu.Refresh();
@@ -216,7 +229,7 @@ public sealed class ModelPreview : Border
 
 			this.UpdateRendererName();
 		}
-		else if (change.Property == ModeProperty || change.Property == ShowLightsProperty)
+		else if (change.Property == ModeProperty || change.Property == ShowLightsProperty || change.Property == LightBrightnessProperty)
 		{
 			this.Refresh();
 		}

@@ -133,6 +133,21 @@ public sealed partial class PreviewViewModel : ObservableObject
 	private void ToggleShowLights() => this.ShowLights = !this.ShowLights;
 
 	partial void OnShowLightsChanged(Boolean value) => this.SaveSettings();
+
+	/// <summary>
+	/// How bright the interior lights are drawn (the slider beside Lights): 1 as authored, from a
+	/// quarter to four times
+	/// </summary>
+	[ObservableProperty]
+	[NotifyPropertyChangedFor(nameof(LightBrightnessText))]
+	private Double _lightBrightness = 1;
+
+	public String LightBrightnessText => $"×{this.LightBrightness:0.##}";
+
+	partial void OnLightBrightnessChanged(Double value) => this.SaveSettings();
+
+	[CommunityToolkit.Mvvm.Input.RelayCommand]
+	private void ResetLightBrightness() => this.LightBrightness = 1;
 	[ObservableProperty] private IReadOnlyList<MaterialCardViewModel>? _materials;
 
 	/// <summary>
@@ -250,6 +265,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		this.IncludeLoadout = settings.IncludeLoadout;
 		this.IncludeInteriors = settings.IncludeInteriors;
 		this.ShowLights = settings.ShowLights;
+		this.LightBrightness = settings.LightBrightness is >= 0.25 and <= 4 ? settings.LightBrightness : 1;
 		this.ExportAnimations = settings.ExportAnimations;
 		this.AutoPlayAudio = settings.AutoPlayAudio;
 		this.LoopAudio = settings.LoopAudio;
@@ -269,6 +285,7 @@ public sealed partial class PreviewViewModel : ObservableObject
 		settings.IncludeLoadout = this.IncludeLoadout;
 		settings.IncludeInteriors = this.IncludeInteriors;
 		settings.ShowLights = this.ShowLights;
+		settings.LightBrightness = this.LightBrightness;
 		settings.ExportAnimations = this.ExportAnimations;
 		settings.AutoPlayAudio = this.AutoPlayAudio;
 		settings.LoopAudio = this.LoopAudio;

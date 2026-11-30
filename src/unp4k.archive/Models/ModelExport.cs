@@ -249,7 +249,7 @@ namespace unp4k.archive.Models
 
 			// Each material when first used; materials alike in everything glTF keeps written once
 			// (an interior repeats the same few across hundreds of parts)
-			var alike = new Dictionary<(String, Vector3, Byte, Boolean, Boolean, Int32?, Int32?), Int32>();
+			var alike = new Dictionary<(String, Vector3, Byte, Boolean, Boolean, Single, Int32?, Int32?), Int32>();
 			Int32 MaterialOf(Int32 m)
 			{
 				if (materialIndex.TryGetValue(m, out var existing)) return existing;
@@ -257,7 +257,7 @@ namespace unp4k.archive.Models
 
 				var diffuse = material.Texture != null ? Texture(material.TexturePath) : null;
 				var normal = Texture(material.Textures.FirstOrDefault(t => IsNormalMap(t.File))?.File);
-				var key = (material.Name, material.Color, material.AlphaCutoff, material.IsGlass, material.IsDecal, diffuse, normal);
+				var key = (material.Name, material.Color, material.AlphaCutoff, material.IsGlass, material.IsDecal, material.Opacity, diffuse, normal);
 				if (!alike.TryGetValue(key, out var index)) alike[key] = index = gltf.AddMaterial(material, diffuse, normal);
 				return materialIndex[m] = index;
 			}
@@ -723,7 +723,9 @@ namespace unp4k.archive.Models
 				var color = SrgbToLinear(material.Color);
 				var glass = material.IsGlass;
 				var decal = material.IsDecal;
-				var alpha = glass ? 0.3f : 1f;
+				// Holograms glow (emissive, in their own colour) and are mostly see-through
+				var hologram = material.IsHologram;
+				var alpha = glass ? 0.3f : hologram ? Math.Clamp(material.Opacity + material.Glow, 0.05f, 1) : material.IsTranslucent ? material.Opacity : 1f;
 
 				this._materials.Add(w =>
 				{
@@ -740,8 +742,14 @@ namespace unp4k.archive.Models
 
 					if (normal is { } n) { w.WriteStartObject("normalTexture"); w.WriteNumber("index", n); w.WriteEndObject(); }
 
-					// Glass and decals blend; alpha-tested materials cut out
-					if (glass || decal) w.WriteString("alphaMode", "BLEND");
+					if (hologram)
+					{
+						w.WriteStartArray("emissiveFactor"); w.WriteNumberValue(color.X); w.WriteNumberValue(color.Y); w.WriteNumberValue(color.Z); w.WriteEndArray();
+						if (diffuse is { } e) { w.WriteStartObject("emissiveTexture"); w.WriteNumber("index", e); w.WriteEndObject(); }
+					}
+
+					// Glass, decals and see-through materials blend; alpha-tested materials cut out
+					if (glass || decal || hologram || alpha < 1) w.WriteString("alphaMode", "BLEND");
 					else if (material.AlphaCutoff > 0 && diffuse != null) { w.WriteString("alphaMode", "MASK"); w.WriteNumber("alphaCutoff", Math.Round(material.AlphaCutoff / 255.0, 3)); }
 
 					w.WriteEndObject();

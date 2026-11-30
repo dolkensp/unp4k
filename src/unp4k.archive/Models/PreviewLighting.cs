@@ -74,9 +74,10 @@ namespace unp4k.archive.Models
 
 		/// <summary>
 		/// The light falling on a point of a surface: <paramref name="normal"/> is the surface's
-		/// normal turned to face the viewer
+		/// normal turned to face the viewer; <paramref name="gain"/> how bright an authored intensity
+		/// of 1 is (<see cref="Gain"/> times the viewer's brightness)
 		/// </summary>
-		public static Vector3 At(ReadOnlySpan<PreviewLight> lights, Vector3 point, Vector3 normal)
+		public static Vector3 At(ReadOnlySpan<PreviewLight> lights, Vector3 point, Vector3 normal, Single gain = Gain)
 		{
 			var sum = Vector3.Zero;
 			foreach (var light in lights)
@@ -102,7 +103,7 @@ namespace unp4k.archive.Models
 					if (cone <= 0) continue;
 				}
 
-				sum += light.Color * (reach * facing * cone * Gain);
+				sum += light.Color * (reach * facing * cone * gain);
 			}
 
 			return sum;

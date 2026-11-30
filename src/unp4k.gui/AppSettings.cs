@@ -32,6 +32,11 @@ public sealed class AppSettings
 	public Boolean ShowLights { get; set; } = true;
 
 	/// <summary>
+	/// How bright the 3D view draws interior lights (1: as authored)
+	/// </summary>
+	public Double LightBrightness { get; set; } = 1;
+
+	/// <summary>
 	/// glTF exports rig the model and include its animations (with their sounds beside it)
 	/// </summary>
 	public Boolean ExportAnimations { get; set; } = true;

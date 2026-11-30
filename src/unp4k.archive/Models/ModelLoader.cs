@@ -74,6 +74,27 @@ namespace unp4k.archive.Models
 		/// </summary>
 		public Boolean Hidden { get; init; }
 
+		/// <summary>
+		/// How opaque it is (the .mtl's Opacity, 0-1): below 1, CryEngine blends it over what is behind
+		/// </summary>
+		public Single Opacity { get; init; } = 1;
+
+		/// <summary>
+		/// How much it glows (the .mtl's Glow)
+		/// </summary>
+		public Single Glow { get; init; }
+
+		/// <summary>
+		/// A hologram or UI surface (UIMesh shader: holo globes, displays): it gives light rather than
+		/// taking it, added over what is behind it
+		/// </summary>
+		public Boolean IsHologram => this.Shader.Equals("UIMesh", StringComparison.OrdinalIgnoreCase);
+
+		/// <summary>
+		/// See-through by its opacity (not glass or a decal, which blend their own way): drawn blended
+		/// </summary>
+		public Boolean IsTranslucent => !this.IsGlass && !this.IsDecal && !this.IsHologram && this.Opacity < 0.995f;
+
 		public Vector3 Color { get; init; } = Vector3.One;
 
 		/// <summary>
@@ -806,6 +827,8 @@ namespace unp4k.archive.Models
 				PaletteSlot = paletteSlot,
 				UvTiling = uvTiling,
 				AlphaCutoff = (Byte)Math.Clamp(alphaTest * 255, 0, 255),
+				Opacity = Single.TryParse(element.GetAttribute("Opacity"), NumberStyles.Float, CultureInfo.InvariantCulture, out var opacity) ? Math.Clamp(opacity, 0, 1) : 1,
+				Glow = Single.TryParse(element.GetAttribute("Glow"), NumberStyles.Float, CultureInfo.InvariantCulture, out var glow) ? Math.Max(0, glow) : 0,
 				// Mesh decals without a diffuse map (stencils, paint masks) would draw as solid overlays
 				Hidden = shader.Equals("NoDraw", StringComparison.OrdinalIgnoreCase) || (texture == null && shader.Equals("MeshDecal", StringComparison.OrdinalIgnoreCase)),
 				Color = LinearToSrgb(color) * srgbTint,

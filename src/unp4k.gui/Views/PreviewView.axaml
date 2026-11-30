@@ -162,7 +162,7 @@
       <!-- 3D models, with the animation composer under them (shown with Compose; resizable) -->
       <Grid Name="ModelArea" RowDefinitions="*,Auto,Auto" IsVisible="{Binding Kind, Converter={x:Static vm:PreviewKindIs.Model}}">
       <Panel>
-        <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" ShowLights="{Binding ShowLights}" PreferGpu="{Binding UseGpu}" AutoOrbit="{Binding AutoOrbit}" Name="ModelPreview"
+        <views:ModelPreview Model="{Binding Model}" Mode="{Binding ViewMode}" ShowLights="{Binding ShowLights}" LightBrightness="{Binding LightBrightness}" PreferGpu="{Binding UseGpu}" AutoOrbit="{Binding AutoOrbit}" Name="ModelPreview"
                             AutomationProperties.Name="3D view" />
 
         <!-- View controls on the model: the view mode top left, the rest top right (wrapping when narrow) -->
@@ -178,6 +178,12 @@
             <ToggleButton IsChecked="{Binding IncludeLoadout}" ToolTip.Tip="Fit the default loadout: thrusters, seats, weapons and other parts (ships and vehicles)" Content="Loadout" IsVisible="{Binding !IsAnimationFile}" />
             <ToggleButton IsChecked="{Binding IncludeInteriors}" ToolTip.Tip="Put the interior, hangars and bays in place (ships' object containers); large ships take a while" Content="Interior" IsVisible="{Binding !IsAnimationFile}" />
             <ToggleButton IsChecked="{Binding ShowLights}" ToolTip.Tip="Light the ship with its interior lights, the rest dimmed so they show (the nearest 48 to the view)" Content="Lights" IsVisible="{Binding HasLights}" AutomationProperties.Name="Interior lights" />
+            <StackPanel Orientation="Horizontal" Spacing="4" IsVisible="{Binding HasLights}" IsEnabled="{Binding ShowLights}"
+                        ToolTip.Tip="How bright the interior lights are (double-click the value for as authored)">
+              <Slider Name="LightBrightnessSlider" Minimum="0.25" Maximum="4" Value="{Binding LightBrightness}" Width="90" VerticalAlignment="Center"
+                      SmallChange="0.05" LargeChange="0.25" AutomationProperties.Name="Light brightness" />
+              <TextBlock Name="LightBrightnessValue" Text="{Binding LightBrightnessText}" MinWidth="34" VerticalAlignment="Center" FontSize="12" />
+            </StackPanel>
             <ToggleButton IsChecked="{Binding AutoOrbit, Mode=OneWay}" Command="{Binding ToggleAutoOrbitCommand}" Name="OrbitToggle" ToolTip.Tip="Turn slowly around the model (O); drag or pan to stop, zooming keeps it turning">
               <StackPanel Orientation="Horizontal" Spacing="4">
                 <PathIcon Data="{StaticResource Icon.Loop}" Width="10" Height="10" />

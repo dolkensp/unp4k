@@ -65,6 +65,7 @@ public partial class PreviewView : UserControl
 		this.ActualSizeButton.Click += (_, _) => this.ImageView.ActualSize();
 		this.SaveImageButton.Click += async (_, _) => await this.SaveImageAsync();
 		this.ResetCameraButton.Click += (_, _) => this.ResetCamera();
+		this.LightBrightnessValue.DoubleTapped += (_, _) => this._preview?.ResetLightBrightnessCommand.Execute(null);
 		this.ExportModelButton.Click += (_, _) =>
 		{
 			if (MainWindow.Current is { } window && this._preview?.ModelFile is { } file) _ = window.ExportModelsWithDialogAsync(new[] { file });

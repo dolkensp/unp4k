@@ -49,7 +49,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 	private const Int32 GL_TEXTURE_2D = 0x0DE1, GL_TEXTURE0 = 0x84C0, GL_RGBA = 0x1908, GL_RGBA8 = 0x8058;
 	private const Int32 GL_TEXTURE_MIN_FILTER = 0x2801, GL_TEXTURE_MAG_FILTER = 0x2800, GL_TEXTURE_WRAP_S = 0x2802, GL_TEXTURE_WRAP_T = 0x2803;
 	private const Int32 GL_REPEAT = 0x2901, GL_LINEAR = 0x2601, GL_LINEAR_MIPMAP_LINEAR = 0x2703;
-	private const Int32 GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_FRAMEBUFFER = 0x8D40;
+	private const Int32 GL_ONE = 1, GL_SRC_ALPHA = 0x0302, GL_ONE_MINUS_SRC_ALPHA = 0x0303, GL_FRAMEBUFFER = 0x8D40;
 	private const Int32 GL_VERTEX_SHADER = 0x8B31, GL_FRAGMENT_SHADER = 0x8B30, GL_VERSION = 0x1F02, GL_RENDERER = 0x1F01;
 
 	private const Int32 AttributePosition = 0, AttributeUv = 1;
@@ -65,7 +65,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 	private delegate* unmanaged<Int32, IntPtr> _getString;
 
 	private Int32 _program, _vertexArray, _vertexBuffer, _indexBuffer;
-	private Int32 _uViewProjection, _uTexture, _uHasTexture, _uColor, _uCutoff, _uLight, _uEye, _uBlend, _uUnlit, _uUvScale, _uLights, _uLightCount, _uBase;
+	private Int32 _uViewProjection, _uTexture, _uHasTexture, _uColor, _uCutoff, _uLight, _uEye, _uBlend, _uUnlit, _uUvScale, _uLights, _uLightCount, _uBase, _uGain, _uEmissive;
 
 	// Interior lights for the shader: three vec4s each (position and radius; colour and the cone's
 	// inner cosine; direction and the outer cosine, -1 for every way, -2 for ambient)
@@ -92,6 +92,11 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 	/// Light the model with its interior lights (when it has any)
 	/// </summary>
 	public Boolean ShowLights { get; set; }
+
+	/// <summary>
+	/// How bright the interior lights are drawn (1: as authored, times <see cref="PreviewLighting.Gain"/>)
+	/// </summary>
+	public Single LightBrightness { get; set; } = 1;
 
 	/// <summary>
 	/// Draws the current camera and mode
@@ -247,6 +252,8 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			uniform vec3 uLight;
 			uniform vec3 uEye;
 			uniform vec2 uBase;
+			uniform float uGain;
+			uniform int uEmissive;
 			uniform int uLightCount;
 			uniform vec4 uLights[MAX_LIGHTS * 3];
 			out vec4 fragColor;
@@ -255,6 +262,9 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 				vec4 texel = uHasTexture == 1 ? texture(uTexture, vUv * uUvScale) : vec4(1.0);
 				if (texel.a < uCutoff) discard;
 				if (uUnlit == 1) { fragColor = uColor; return; }
+
+				// Holograms give light rather than take it: their colour as is, added over what is behind
+				if (uEmissive == 1) { fragColor = vec4(texel.rgb * uColor.rgb * uColor.a, 1.0); return; }
 
 				vec3 normal = normalize(cross(dFdx(vPosition), dFdy(vPosition)));
 				float diffuse = abs(dot(normal, uLight));
@@ -282,14 +292,14 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 						float window = 1.0 - distanceSquared / radiusSquared;
 						float catches = aim.w < -1.5 ? 0.6 : max(dot(facing, direction), 0.0);
 						float cone = aim.w > -0.999 ? smoothstep(aim.w, colour.w, dot(-direction, aim.xyz)) : 1.0;
-						lit += colour.rgb * (window * window * catches * cone * GAIN);
+						lit += colour.rgb * (window * window * catches * cone * uGain);
 					}
 				}
 
 				vec3 color = texel.rgb * uColor.rgb * lit + specular;
 				fragColor = vec4(color, uBlend == 1 ? uColor.a * texel.a : 1.0);
 			}
-			""".Replace("MAX_LIGHTS", PreviewLighting.MaxLights.ToString(CultureInfo.InvariantCulture)).Replace("GAIN", PreviewLighting.Gain.ToString("0.0###", CultureInfo.InvariantCulture));
+			""".Replace("MAX_LIGHTS", PreviewLighting.MaxLights.ToString(CultureInfo.InvariantCulture));
 
 		var vertexShader = gl.CreateShader(GL_VERTEX_SHADER);
 		var error = gl.CompileShaderAndGetError(vertexShader, header + vertex);
@@ -323,6 +333,8 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 		this._uBase = gl.GetUniformLocationString(program, "uBase");
 		this._uLightCount = gl.GetUniformLocationString(program, "uLightCount");
 		this._uLights = gl.GetUniformLocationString(program, "uLights");
+		this._uGain = gl.GetUniformLocationString(program, "uGain");
+		this._uEmissive = gl.GetUniformLocationString(program, "uEmissive");
 		return program;
 	}
 
@@ -450,6 +462,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			this._uniform3f(this._uLight, view.Light.X, view.Light.Y, view.Light.Z);
 			this._uniform3f(this._uEye, view.Eye.X, view.Eye.Y, view.Eye.Z);
 			this.SetLights(gl, model, view.Eye);
+			gl.Uniform1i(this._uEmissive, 0);
 			gl.Uniform1i(this._uTexture, 0);
 			gl.ActiveTexture(GL_TEXTURE0);
 
@@ -470,15 +483,15 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			// 1. Opaque surfaces (alpha-tested ones cut out); in solid mode, everything but glass
 			gl.Disable(GL_BLEND);
 			gl.DepthMask(1);
-			this.DrawPass(gl, model, m => !m.IsGlass && (solid || !m.IsDecal), blend: false, solid);
+			this.DrawPass(gl, model, m => !m.IsGlass && !m.IsTranslucent && !m.IsHologram && (solid || !m.IsDecal), blend: false, solid);
 
 			if (solid)
 			{
-				// Glass stays see-through, so the shape inside shows
+				// Glass (and anything see-through) stays see-through, so the shape inside shows
 				gl.Enable(GL_BLEND);
 				this._blendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 				gl.DepthMask(0);
-				this.DrawPass(gl, model, m => m.IsGlass, blend: true, solid);
+				this.DrawPass(gl, model, m => m.IsGlass || m.IsTranslucent || m.IsHologram, blend: true, solid);
 				gl.DepthMask(1);
 				gl.Disable(GL_BLEND);
 				gl.Disable(GL_DEPTH_TEST);
@@ -495,8 +508,14 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			this.DrawPass(gl, model, m => m.IsDecal, blend: true, solid: false);
 			gl.Disable(GL_POLYGON_OFFSET_FILL);
 
-			// 3. Glass, see-through
-			this.DrawPass(gl, model, m => m.IsGlass, blend: true, solid: false);
+			// 3. Glass and see-through materials, blended by their opacity
+			this.DrawPass(gl, model, m => m.IsGlass || m.IsTranslucent, blend: true, solid: false);
+
+			// 4. Holograms, added over everything (they give light)
+			this._blendFunc(GL_SRC_ALPHA, GL_ONE);
+			gl.Uniform1i(this._uEmissive, 1);
+			this.DrawPass(gl, model, m => m.IsHologram, blend: true, solid: false);
+			gl.Uniform1i(this._uEmissive, 0);
 
 			gl.DepthMask(1);
 			gl.Disable(GL_BLEND);
@@ -535,6 +554,7 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 
 		fixed (Single* pointer = data) this._uniform4fv(this._uLights, lights.Length * 3, pointer);
 		gl.Uniform1i(this._uLightCount, lights.Length);
+		gl.Uniform1f(this._uGain, PreviewLighting.Gain * this.LightBrightness);
 		this._uniform2f(this._uBase, PreviewLighting.LitAmbient, PreviewLighting.LitDiffuse);
 	}
 
@@ -636,7 +656,14 @@ public sealed unsafe class GlModelView : OpenGlControlBase
 			gl.Uniform1f(this._uUvScale, material?.UvTiling ?? 1);
 
 			var color = solid ? new Vector3(0.78f) : material?.Color ?? new Vector3(0.75f);
-			var opacity = material?.IsGlass == true ? 0.3f : 1f;
+			var opacity = material switch
+			{
+				{ IsGlass: true } => 0.3f,
+				// In solid mode a hologram is a faint shell, so what is inside it shows
+				{ IsHologram: true } => solid ? 0.15f : Math.Max(material.Opacity, 0.05f) + material.Glow,
+				{ IsTranslucent: true } => material.Opacity,
+				_ => 1f,
+			};
 			this._uniform4f(this._uColor, color.X, color.Y, color.Z, opacity);
 
 			// Opaque: the material's alpha test. Decals: skip almost-clear texels so they don't
